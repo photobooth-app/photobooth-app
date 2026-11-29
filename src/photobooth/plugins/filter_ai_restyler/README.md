@@ -21,8 +21,8 @@ models are predefined by the plugin and are not configurable:
 
 | Model | Replicate | fal.ai | Reference images |
 |---|---|---|---|
-| **FLUX.1 Kontext Pro** (default) | `black-forest-labs/flux-kontext-pro` | `fal-ai/flux-pro/kontext` | no |
-| **Nano Banana** | `google/nano-banana` | `fal-ai/nano-banana/edit` | yes |
+| **FLUX.1 Kontext Pro** | `black-forest-labs/flux-kontext-pro` | `fal-ai/flux-pro/kontext` | no |
+| **Nano Banana** (default) | `google/nano-banana` | `fal-ai/nano-banana/edit` | yes |
 
 Each model also defines the prompt additions that are sent with every style
 (see below). On ComfyUI, the workflow defines which model runs; the selected

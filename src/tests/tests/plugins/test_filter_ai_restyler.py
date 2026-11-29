@@ -275,7 +275,7 @@ def test_rgba_alpha_preserved(plugin: FilterAiRestyler, httpserver: HTTPServer):
 
 def test_provider_error_raises(plugin: FilterAiRestyler, image, httpserver: HTTPServer):
     plugin._config.provider = FalProviderConfig(api_key=SecretStr("testkey"), base_url=HttpUrl(httpserver.url_for("/")))
-    httpserver.expect_request("/fal-ai/flux-pro/kontext").respond_with_data("quota exceeded", status=402)
+    httpserver.expect_request(f"/{MODELS[plugin._config.common.model].fal.model_id}").respond_with_data("quota exceeded", status=402)
 
     with pytest.raises(Exception, match="402"):
         plugin.mp_filter_pipeline_step(image, "FilterAiRestyler.cartoon", preview=False)
@@ -328,8 +328,8 @@ def test_missing_api_key_raises(
 
 
 def test_replicate_polling(plugin: FilterAiRestyler, image, httpserver: HTTPServer, input_jpegs: list[bytes]):
-    # default model
     plugin._config.provider = ReplicateProviderConfig(api_key=SecretStr("token"), base_url=HttpUrl(httpserver.url_for("/v1")))
+    plugin._config.common.model = "flux-kontext-pro"
     httpserver.expect_request(
         "/v1/models/black-forest-labs/flux-kontext-pro/predictions", method="POST", headers={"Authorization": "Bearer token"}
     ).respond_with_json({"status": "processing", "urls": {"get": httpserver.url_for("/v1/predictions/abc"), "cancel": ""}})
@@ -455,7 +455,7 @@ def test_default_prompts_are_self_contained(plugin: FilterAiRestyler):
 
 
 def test_models(plugin: FilterAiRestyler):
-    assert plugin._config.common.model == "flux-kontext-pro"
+    assert plugin._config.common.model == "nano-banana"
     assert set(MODELS) == {"flux-kontext-pro", "nano-banana"}
     assert all(model_id == model.id for model_id, model in MODELS.items())
     assert not MODELS["flux-kontext-pro"].supports_reference_images
