@@ -1,4 +1,4 @@
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import (
     BaseModel,
@@ -19,13 +19,12 @@ from pydantic_settings import SettingsConfigDict
 from ... import CONFIG_PATH
 from ...services.config.baseconfig import BaseConfig
 from ...services.config.serializer import contextual_serializer_password
+from .models import ModelId
 
+MAX_REFERENCE_IMAGES = 3
+REFERENCE_IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp")
 
-class ProviderParameter(BaseModel):
-    model_config = ConfigDict(title="Parameter")
-
-    key: str = Field(description="Name of the parameter sent to the provider.")
-    value: str = Field(description="Value of the parameter. Numbers, booleans and JSON objects are sent with their JSON type.")
+ReferenceImage = Annotated[FilePath, Field(json_schema_extra={"list_api": "/api/admin/enumerate/userfiles"})]
 
 
 class AiStyle(BaseModel):
@@ -36,7 +35,14 @@ class AiStyle(BaseModel):
         description="Unique identifier of the style (lowercase letters, numbers, '-' and '_' only). Used to reference the filter in actions.",
     )
     name: str = Field(description="Display name of the style.")
-    prompt: str = Field(description="Description of the style. It is inserted into the prompt template at {style}.")
+    prompt: str = Field(description="Complete prompt of the style sent to the model.")
+    reference_images: list[ReferenceImage] = Field(
+        default=[],
+        max_length=MAX_REFERENCE_IMAGES,
+        description=f"Optional style reference images (up to {MAX_REFERENCE_IMAGES}, jpg, png or webp) sent along with the photo, "
+        "so the model can copy their look. On Replicate and fal.ai this needs a model that supports reference images (Nano Banana). "
+        "ComfyUI workflows receive them at the placeholders {{reference_1}} to {{reference_3}}.",
+    )
     negative_prompt: str = Field(
         default="", description="Optional negative prompt. Only used by ComfyUI workflows with a {{negative_prompt}} placeholder."
     )
@@ -47,31 +53,22 @@ class AiStyle(BaseModel):
         json_schema_extra={"list_api": "/api/admin/enumerate/userfiles"},
     )
 
+    @field_validator("reference_images")
+    @classmethod
+    def reference_image_types(cls, images: list[FilePath]) -> list[FilePath]:
+        for image in images:
+            if image.suffix.lower() not in REFERENCE_IMAGE_SUFFIXES:
+                raise ValueError(f"reference image {image} is not supported, use one of {', '.join(REFERENCE_IMAGE_SUFFIXES)}")
+        return images
+
 
 class _ApiKeyProviderConfig(BaseModel):
     api_key: SecretStr = Field(default=SecretStr(""), description="API key of the provider.")
     timeout: PositiveFloat = Field(default=30.0, description="Maximum time in seconds to wait for a result.")
-    extra_params: list[ProviderParameter] = Field(default=[], description="Additional parameters sent to the model.")
-    image_param_as_list: bool = Field(
-        default=False,
-        description="Send the input image as a list. Required by models that accept multiple input images, "
-        "for example nano-banana ('image_input' on Replicate, 'image_urls' on fal.ai).",
-    )
 
     @field_serializer("api_key")
     def contextual_serializer(self, value, info: SerializationInfo):
         return contextual_serializer_password(value, info)
-
-
-class FalProviderConfig(_ApiKeyProviderConfig):
-    model_config = ConfigDict(title="fal.ai")
-    provider_type: Literal["fal"] = "fal"
-
-    base_url: HttpUrl = Field(default=HttpUrl("https://fal.run"), description="fal.ai synchronous API endpoint.")
-    model_id: str = Field(
-        default="fal-ai/flux-pro/kontext", description="fal.ai model id of an image-edit model, for example 'fal-ai/flux-pro/kontext'."
-    )
-    image_param_name: str = Field(default="image_url", description="Name of the input image parameter of the model.")
 
 
 class ReplicateProviderConfig(_ApiKeyProviderConfig):
@@ -79,18 +76,13 @@ class ReplicateProviderConfig(_ApiKeyProviderConfig):
     provider_type: Literal["replicate"] = "replicate"
 
     base_url: HttpUrl = Field(default=HttpUrl("https://api.replicate.com/v1"), description="Replicate API endpoint.")
-    model_id: str = Field(
-        default="black-forest-labs/flux-kontext-pro",
-        description="Replicate model as 'owner/model' or a specific version as 'owner/model:version'.",
-    )
-    image_param_name: str = Field(default="input_image", description="Name of the input image parameter of the model.")
-    extra_params: list[ProviderParameter] = Field(
-        default=[
-            ProviderParameter(key="aspect_ratio", value="match_input_image"),
-            ProviderParameter(key="output_format", value="jpg"),
-        ],
-        description="Additional parameters sent to the model.",
-    )
+
+
+class FalProviderConfig(_ApiKeyProviderConfig):
+    model_config = ConfigDict(title="fal.ai")
+    provider_type: Literal["fal"] = "fal"
+
+    base_url: HttpUrl = Field(default=HttpUrl("https://fal.run"), description="fal.ai synchronous API endpoint.")
 
 
 class ComfyUIProviderConfig(BaseModel):
@@ -101,7 +93,9 @@ class ComfyUIProviderConfig(BaseModel):
     api_key: SecretStr = Field(default=SecretStr(""), description="Optional bearer token if ComfyUI is behind an authenticating proxy.")
     workflow_file: FilePath | None = Field(
         default=None,
-        description="Workflow exported from ComfyUI in API format. Use the placeholders {{image}}, {{prompt}}, {{negative_prompt}} and {{seed}}.",
+        description="Workflow exported from ComfyUI in API format. The workflow defines the model that runs, the selected model only sets the "
+        "prompt additions. Use the placeholders {{image}}, {{prompt}}, {{negative_prompt}} and {{seed}}. "
+        "Style reference images are available at {{reference_1}} to {{reference_3}}.",
         json_schema_extra={"list_api": "/api/admin/enumerate/userfiles"},
     )
     timeout: PositiveFloat = Field(default=60.0, description="Maximum time in seconds to wait for a result.")
@@ -114,68 +108,246 @@ class ComfyUIProviderConfig(BaseModel):
 ProviderConfig = ReplicateProviderConfig | FalProviderConfig | ComfyUIProviderConfig
 
 
+# shared sentences of the default prompts. Every style prompt is complete on its own, so each style can be tuned independently.
+_KEEP_COMPOSITION = "Keep every person in the exact same position, scale and pose, with identical camera angle, framing and perspective."
+_RESTYLE_ONLY = "Only change the artistic rendering, clothing and background to match the style."
+
 DEFAULT_STYLES = [
     AiStyle(
         id="vintage-1920s",
         name="1920s",
         prompt=(
-            "a black-and-white 1920s photograph with period-appropriate clothing and surroundings, "
-            "while preserving each person's face, hairstyle, facial hair, age and gender presentation"
+            "Turn this photo into a black-and-white 1920s photograph with period-appropriate clothing and surroundings, soft film grain "
+            f"and a gentle vignette, while preserving each person's face, hairstyle, facial hair, age and gender presentation. {_KEEP_COMPOSITION}"
         ),
     ),
-    AiStyle(id="pixar-3d", name="3D Animation", prompt="a 3D animated movie character render with soft lighting"),
+    AiStyle(
+        id="disposable-1996",
+        name="1996 Disposable Camera",
+        prompt=(
+            "Turn this photo into an authentic mid-1990s disposable camera snapshot. Keep every person's face, expression, hairstyle and pose "
+            "identical, and keep the framing, camera angle and subject placement unchanged. "
+            "Dress everyone in typical mid-1990s fashion such as oversized graphic T-shirts, color-blocked windbreakers, flannel shirts, "
+            "baggy jeans or denim jackets. Use the harsh direct flash of a point-and-shoot camera, visible 35mm film grain, slight plastic-lens "
+            "softness and chromatic aberration, warm skin tones and slightly washed-out shadows. "
+            'Add a glowing orange retro LED date stamp reading "08 10 \'96" in the bottom-right corner.'
+        ),
+    ),
+    AiStyle(
+        id="pixar-3d",
+        name="3D Animation",
+        prompt=(
+            "Convert this photo into a scene from a 3D animated movie, with every person rendered as a stylized 3D animated character "
+            f"with smooth shading, expressive eyes and soft lighting. {_KEEP_COMPOSITION} {_RESTYLE_ONLY}"
+        ),
+    ),
+    AiStyle(
+        id="pixel-rpg",
+        name="8-bit RPG",
+        prompt=(
+            "Redraw everyone in this photo as a party of characters in an 8-bit role-playing video game, seen from a slightly elevated "
+            "top-down view. Use a limited retro color palette, crisp square pixels and simple pixel-art backgrounds. Keep each person "
+            "recognizable through their hairstyle, hair color, skin tone, glasses and clothing colors. Do not add names or text."
+        ),
+    ),
+    AiStyle(
+        id="gekiga",
+        name="80s Action Manga",
+        prompt=(
+            "Redraw this photo as a hyper-detailed 1980s action manga illustration with heavy black ink cross-hatching, dramatic "
+            "high-contrast shadows, cinematic wasteland lighting and a subtle film grain texture. Make the poses slightly more heroic, "
+            "but keep every person in the same position, with the same camera angle and framing."
+        ),
+    ),
     AiStyle(
         id="anime",
         name="Anime",
-        prompt="a Japanese anime illustration with clean line art, large expressive eyes, flat cel shading and vibrant colors",
+        prompt=(
+            "Redraw this photo as a Japanese anime illustration with clean line art, large expressive eyes, flat cel shading and vibrant colors. "
+            f"{_KEEP_COMPOSITION} {_RESTYLE_ONLY}"
+        ),
     ),
-    AiStyle(id="astronaut", name="Astronaut", prompt="a realistic photo with astronaut spacesuits and faces clearly visible"),
-    AiStyle(id="lego", name="Brick Figures", prompt="toy brick minifigures built from plastic bricks"),
-    AiStyle(id="cartoon", name="Cartoon", prompt="a colorful 2D cartoon illustration with bold outlines"),
-    AiStyle(id="clay", name="Clay Figure", prompt="a stop-motion clay animation with handcrafted figures and textured surfaces"),
-    AiStyle(id="comic", name="Comic Book", prompt="a comic book panel with ink lines and halftone shading"),
-    AiStyle(id="cyberpunk", name="Cyberpunk", prompt="a cyberpunk scene with neon lights and futuristic clothing"),
-    AiStyle(id="impasto", name="Impasto Painting", prompt="an oil painting with thick, textured brushstrokes"),
+    AiStyle(
+        id="astronaut",
+        name="Astronaut",
+        prompt=(
+            "Turn this photo into a realistic photo of astronauts. Dress everyone in detailed spacesuits with open or clear visors, so their "
+            f"faces stay clearly visible. {_KEEP_COMPOSITION} {_RESTYLE_ONLY}"
+        ),
+    ),
+    AiStyle(
+        id="lego",
+        name="Brick Figures",
+        prompt=(
+            "Rebuild this photo as a scene made of toy plastic bricks, with every person turned into a toy brick minifigure that keeps their "
+            f"hairstyle, hair color, facial hair, glasses and clothing colors. {_KEEP_COMPOSITION}"
+        ),
+    ),
+    AiStyle(
+        id="cartoon",
+        name="Cartoon",
+        prompt=f"Redraw this photo as a colorful 2D cartoon illustration with bold outlines and flat colors. {_KEEP_COMPOSITION} {_RESTYLE_ONLY}",
+    ),
+    AiStyle(
+        id="chibi",
+        name="Chibi",
+        prompt=(
+            "Transform every person in this photo into a cute super-deformed chibi character with an oversized head, small body and "
+            "big expressive eyes, drawn as a clean, colorful anime-style illustration. Keep each person's hairstyle, hair color, "
+            "skin tone, glasses and clothing colors recognizable, and keep their poses and positions. Always show the full "
+            "body of every character, even if it is cut off in the photo."
+        ),
+    ),
+    AiStyle(
+        id="clay",
+        name="Clay Figure",
+        prompt=(
+            "Turn this photo into a still from a stop-motion clay animation, with handcrafted plasticine figures and textured surfaces. "
+            f"{_KEEP_COMPOSITION} {_RESTYLE_ONLY}"
+        ),
+    ),
+    AiStyle(
+        id="comic",
+        name="Comic Book",
+        prompt=f"Redraw this photo as a comic book panel with bold ink lines and halftone shading. {_KEEP_COMPOSITION} {_RESTYLE_ONLY}",
+    ),
+    AiStyle(
+        id="cyberpunk",
+        name="Cyberpunk",
+        prompt=f"Turn this photo into a cyberpunk scene with neon lights and futuristic clothing. {_KEEP_COMPOSITION} {_RESTYLE_ONLY}",
+    ),
+    AiStyle(
+        id="elven-fantasy",
+        name="Elven Fantasy",
+        prompt=(
+            "Turn this photo into a photorealistic high-fantasy film still. Dress everyone in elegant elven clothing and give them subtly "
+            "pointed elven ears. Use soft, ethereal low-contrast lighting, shimmering highlights and a cinematic film grain and color palette. "
+            f"{_KEEP_COMPOSITION}"
+        ),
+    ),
+    AiStyle(
+        id="fashion-doll",
+        name="Fashion Doll",
+        prompt=(
+            "Turn everyone in this photo into glossy plastic fashion dolls with molded hair and fashionable outfits, in vibrant "
+            f"pink-accented colors in front of a playful toy-box backdrop. {_KEEP_COMPOSITION}"
+        ),
+    ),
+    AiStyle(
+        id="impasto",
+        name="Impasto Painting",
+        prompt=f"Repaint this photo as an oil painting with thick, textured brushstrokes. {_KEEP_COMPOSITION} {_RESTYLE_ONLY}",
+    ),
+    AiStyle(
+        id="impressionist",
+        name="Impressionist Painting",
+        prompt=(
+            "Repaint this photo as an impressionist oil painting with visible short brushstrokes, soft natural light and vibrant colors "
+            f"that capture the atmosphere rather than fine detail. {_KEEP_COMPOSITION} {_RESTYLE_ONLY}"
+        ),
+    ),
+    AiStyle(
+        id="kaleidoscope",
+        name="Kaleidoscope",
+        prompt=(
+            "Turn this photo into a symmetrical kaleidoscope artwork with repeating geometric mirror patterns and vivid colors. "
+            "Keep the people in the center of the image with their faces fully recognizable."
+        ),
+    ),
     AiStyle(
         id="kids",
         name="Kids' Illustration",
-        prompt="a whimsical children's storybook illustration with soft pastels and hand-drawn details, keeping people their original ages",
+        prompt=(
+            "Redraw this photo as a whimsical children's storybook illustration with soft pastels and hand-drawn details, keeping people "
+            f"their original ages. {_KEEP_COMPOSITION} {_RESTYLE_ONLY}"
+        ),
     ),
     AiStyle(
         id="marble",
         name="Marble Sculpture",
-        prompt="a white Carrara marble sculpture with finely chiseled details, natural stone veins and soft museum lighting",
+        prompt=(
+            "Turn this photo into a white Carrara marble sculpture with finely chiseled details, natural stone veins and soft museum lighting. "
+            f"{_KEEP_COMPOSITION}"
+        ),
     ),
-    AiStyle(id="medieval", name="Medieval", prompt="a medieval painting, people dressed in medieval clothing in a castle setting"),
+    AiStyle(
+        id="medieval",
+        name="Medieval",
+        prompt=(
+            f"Repaint this photo as a medieval painting, with people dressed in medieval clothing in a castle setting. {_KEEP_COMPOSITION} {_RESTYLE_ONLY}"
+        ),
+    ),
+    AiStyle(
+        id="mountain",
+        name="Mountain Adventure",
+        prompt=(
+            "Turn this photo into a realistic outdoor adventure photo. Dress everyone in technical hiking gear with backpacks and replace the "
+            f"background with a scenic alpine mountain landscape on a clear day. {_KEEP_COMPOSITION}"
+        ),
+    ),
     AiStyle(
         id="neotokyo",
         name="Neo Tokyo",
-        prompt="a 1990s hand-drawn cyberpunk anime scene with cel shading and neon-lit Japanese city details",
+        prompt=(
+            "Redraw this photo as a 1990s hand-drawn cyberpunk anime scene with cel shading and neon-lit Japanese city details. "
+            f"{_KEEP_COMPOSITION} {_RESTYLE_ONLY}"
+        ),
     ),
     AiStyle(
         id="pencil-sketch",
         name="Pencil Sketch",
-        prompt="a detailed graphite pencil sketch with fine cross-hatching and soft shading on white paper",
+        prompt=(
+            "Redraw this photo as a detailed graphite pencil sketch with fine cross-hatching and soft shading on white paper. "
+            f"{_KEEP_COMPOSITION} {_RESTYLE_ONLY}"
+        ),
     ),
-    AiStyle(id="pop-art", name="Pop Art", prompt="a pop art print with bright flat colors and ben-day dots"),
-    AiStyle(id="renaissance", name="Renaissance", prompt="a renaissance oil painting with dramatic chiaroscuro lighting"),
+    AiStyle(
+        id="pop-art",
+        name="Pop Art",
+        prompt=f"Turn this photo into a pop art print with bright flat colors and ben-day dots. {_KEEP_COMPOSITION} {_RESTYLE_ONLY}",
+    ),
+    AiStyle(
+        id="renaissance",
+        name="Renaissance",
+        prompt=f"Repaint this photo as a renaissance oil painting with dramatic chiaroscuro lighting. {_KEEP_COMPOSITION} {_RESTYLE_ONLY}",
+    ),
     AiStyle(
         id="retro",
         name="Retro Illustration",
-        prompt="a mid-century retro illustration with flat pastel colors, geometric shapes and vintage print texture",
+        prompt=(
+            "Redraw this photo as a mid-century retro illustration with flat pastel colors, geometric shapes and vintage print texture. "
+            f"{_KEEP_COMPOSITION} {_RESTYLE_ONLY}"
+        ),
     ),
     AiStyle(
         id="scifi",
         name="Sci-Fi",
-        prompt="a bright science-fiction film scene with clean futuristic architecture, metallic details and cool lighting",
+        prompt=(
+            "Turn this photo into a bright science-fiction film scene with clean futuristic architecture, metallic details and cool lighting. "
+            f"{_KEEP_COMPOSITION} {_RESTYLE_ONLY}"
+        ),
     ),
     AiStyle(
         id="superhero",
         name="Superhero",
-        prompt="a cinematic superhero scene with colorful heroic costumes and capes, keeping each person's face uncovered and recognizable",
+        prompt=(
+            "Turn this photo into a cinematic superhero scene with colorful heroic costumes and capes, keeping each person's face uncovered "
+            f"and recognizable. {_KEEP_COMPOSITION} {_RESTYLE_ONLY}"
+        ),
     ),
-    AiStyle(id="vaporwave", name="Vaporwave", prompt="a vaporwave illustration with pastel pink and turquoise colors and retro digital textures"),
-    AiStyle(id="watercolor", name="Watercolor", prompt="a soft watercolor painting on textured paper"),
+    AiStyle(
+        id="vaporwave",
+        name="Vaporwave",
+        prompt=(
+            "Redraw this photo as a vaporwave illustration with pastel pink and turquoise colors and retro digital textures. "
+            f"{_KEEP_COMPOSITION} {_RESTYLE_ONLY}"
+        ),
+    ),
+    AiStyle(
+        id="watercolor",
+        name="Watercolor",
+        prompt=f"Repaint this photo as a soft watercolor painting on textured paper. {_KEEP_COMPOSITION} {_RESTYLE_ONLY}",
+    ),
 ]
 
 
@@ -185,14 +357,10 @@ class Common(BaseModel):
         description="Enable AI restyling. Images are sent to the selected provider. If you use a cloud provider, each processed image is billed "
         "by the provider and personal data leaves the device, so inform your guests.",
     )
-    prompt_template: str = Field(
-        default=(
-            "Convert this photo into {style}. Keep every person in the exact same position, scale and pose, with identical camera angle, "
-            "framing and perspective. Preserve each person's facial features, face shape, eyes, nose, jawline, hairstyle, facial hair, skin tone, "
-            "age and gender presentation so they stay clearly recognizable. Keep the number of people and their expressions unchanged. "
-            "Only change the artistic rendering, clothing and background to match the style."
-        ),
-        description="Prompt sent to the model. {style} is replaced by the prompt of the selected style.",
+    model: ModelId = Field(
+        default="nano-banana",
+        description="Model used to restyle images. FLUX.1 Kontext Pro is fast and keeps people well, "
+        "Nano Banana also supports style reference images. On ComfyUI the workflow defines the model, the selection only sets the prompt additions.",
     )
     max_input_size: PositiveInt = Field(
         default=1024,

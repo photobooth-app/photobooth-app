@@ -1,44 +1,48 @@
 import time
+from collections.abc import Sequence
 
 import requests
 from PIL import Image
 
 from ..config import ReplicateProviderConfig
-from .base import BaseProvider, ProviderError, load_image_from_uri, parse_params, to_data_uri
+from ..models import AiModel
+from .base import BaseProvider, ProviderError, image_input, load_image_from_uri
 
 POLL_INTERVAL = 0.25
 
 
 class ReplicateProvider(BaseProvider):
-    def __init__(self, config: ReplicateProviderConfig):
+    def __init__(self, config: ReplicateProviderConfig, model: AiModel):
         if not config.api_key.get_secret_value():
             raise ProviderError("Replicate API token is missing")
 
         self._config = config
+        self._model = model
 
     @property
     def cache_identifier(self) -> str:
-        return f"replicate:{self._config.model_id}"
+        return f"replicate:{self._model.replicate.model_id}"
 
-    def restyle(self, jpeg: bytes, prompt: str, negative_prompt: str) -> Image.Image:
+    def restyle(self, jpeg: bytes, prompt: str, negative_prompt: str, references: Sequence[bytes] = ()) -> Image.Image:
         cfg = self._config
+        model = self._model.replicate
         deadline = time.monotonic() + cfg.timeout
         base_url = str(cfg.base_url).rstrip("/")
         headers = {"Authorization": f"Bearer {cfg.api_key.get_secret_value()}"}
 
         body: dict = {
             "input": {
-                **parse_params(cfg.extra_params),
+                **model.extra_params,
                 "prompt": prompt,
-                cfg.image_param_name: [to_data_uri(jpeg)] if cfg.image_param_as_list else to_data_uri(jpeg),
+                model.image_param_name: image_input(jpeg, references, model, self._model.name),
             }
         }
-        if ":" in cfg.model_id:
+        if ":" in model.model_id:
             # community models need to be addressed by version
             url = f"{base_url}/predictions"
-            body["version"] = cfg.model_id.split(":", 1)[1]
+            body["version"] = model.model_id.split(":", 1)[1]
         else:
-            url = f"{base_url}/models/{cfg.model_id}/predictions"
+            url = f"{base_url}/models/{model.model_id}/predictions"
 
         r = requests.post(
             url,

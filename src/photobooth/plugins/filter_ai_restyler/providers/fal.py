@@ -1,33 +1,38 @@
+from collections.abc import Sequence
+
 import requests
 from PIL import Image
 
 from ..config import FalProviderConfig
-from .base import BaseProvider, ProviderError, load_image_from_uri, parse_params, to_data_uri
+from ..models import AiModel
+from .base import BaseProvider, ProviderError, image_input, load_image_from_uri
 
 
 class FalProvider(BaseProvider):
-    def __init__(self, config: FalProviderConfig):
+    def __init__(self, config: FalProviderConfig, model: AiModel):
         if not config.api_key.get_secret_value():
             raise ProviderError("fal.ai API key is missing")
 
         self._config = config
+        self._model = model
 
     @property
     def cache_identifier(self) -> str:
-        return f"fal:{self._config.model_id}"
+        return f"fal:{self._model.fal.model_id}"
 
-    def restyle(self, jpeg: bytes, prompt: str, negative_prompt: str) -> Image.Image:
+    def restyle(self, jpeg: bytes, prompt: str, negative_prompt: str, references: Sequence[bytes] = ()) -> Image.Image:
         cfg = self._config
+        model = self._model.fal
         payload = {
-            **parse_params(cfg.extra_params),
+            **model.extra_params,
             "prompt": prompt,
-            cfg.image_param_name: [to_data_uri(jpeg)] if cfg.image_param_as_list else to_data_uri(jpeg),
+            model.image_param_name: image_input(jpeg, references, model, self._model.name),
             "num_images": 1,
             "sync_mode": True,
         }
 
         r = requests.post(
-            f"{str(cfg.base_url).rstrip('/')}/{cfg.model_id}",
+            f"{str(cfg.base_url).rstrip('/')}/{model.model_id}",
             json=payload,
             headers={"Authorization": f"Key {cfg.api_key.get_secret_value()}"},
             timeout=cfg.timeout,
