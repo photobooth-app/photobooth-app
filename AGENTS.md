@@ -11,6 +11,7 @@ This repository contains the Python backend for photobooth-app, a FastAPI applic
   - `services/`: application services, camera backends, configuration, and media processing
   - `plugins/`: built-in plugins
   - `database/`: SQLAlchemy models, schemas, and Alembic migrations
+  - `utils/`: Smaller helper functions that could be reused and imported by other modules any time.
 - `src/tests/tests/`: pytest tests, organized around the application areas
 - `src/tests/benchmarks/`: performance benchmarks
 - `src/web/`: web assets served by the backend
