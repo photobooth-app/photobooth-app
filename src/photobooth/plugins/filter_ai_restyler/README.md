@@ -13,16 +13,29 @@ are shown:
 
 - **Replicate** — cloud inference using a Replicate API token.
 - **fal.ai** — cloud inference using a fal.ai API key.
+- **Runware** — cloud inference using a Runware API key.
 - **ComfyUI** — local inference using a ComfyUI API server and an API-format
   workflow.
 
 Independent of the provider, select the model in **Common > Model**. The
 models are predefined by the plugin and are not configurable:
 
-| Model | Replicate | fal.ai | Reference images |
-|---|---|---|---|
-| **FLUX.1 Kontext Pro** | `black-forest-labs/flux-kontext-pro` | `fal-ai/flux-pro/kontext` | no |
-| **Nano Banana** (default) | `google/nano-banana` | `fal-ai/nano-banana/edit` | yes |
+| Model | Replicate | fal.ai | Runware | Reference images |
+|---|---|---|---|---|
+| **FLUX.1 Kontext Pro** | `black-forest-labs/flux-kontext-pro` | `fal-ai/flux-pro/kontext` | `bfl:3@1` | no |
+| **Nano Banana** (default) | `google/nano-banana` | `fal-ai/nano-banana/edit` | `google:nano-banana@2.1` | yes |
+| **FLUX.2 [klein] 9B KV** | — | — | `runware:400@6` | yes |
+
+Runware does not offer the original Nano Banana, so its successor Nano Banana
+2.1 is used there. FLUX.2 [klein] 9B KV is only available on Runware; selecting
+it with another cloud provider fails with an error. On Runware, the FLUX models
+only accept fixed output sizes, so the plugin requests the size closest to the
+photo's aspect ratio. Nano Banana matches the aspect ratio of the photo on its
+own.
+
+Runware runs third-party models (FLUX.1 Kontext Pro, Nano Banana) only after the
+account has a paid top-up; models hosted by Runware itself, like FLUX.2 [klein],
+also work with the free trial credit.
 
 Each model also defines the prompt additions that are sent with every style
 (see below). On ComfyUI, the workflow defines which model runs; the selected
@@ -62,7 +75,7 @@ results. When a style has reference images, the model's reference prompt is
 appended to the prompt so the model knows that the first image is the photo
 and the others are style examples only.
 
-- **Replicate / fal.ai** — the photo and the references are sent as one list.
+- **Replicate / fal.ai / Runware** — the photo and the references are sent as one list.
   This needs a model that supports reference images (Nano Banana). With
   FLUX.1 Kontext Pro the request is rejected with an error before anything is
   sent.
@@ -99,6 +112,15 @@ The `common` configuration group contains:
 
 Processed results are cached locally to avoid repeat requests for the same
 image, prompt, and model.
+
+## Runware test result
+
+FLUX.2 [klein] 9B KV was tested on Runware with this plugin. A 1024 px input
+took about **4.5 seconds** and cost approximately **$0.002**; with three
+reference images it took about 10 seconds. People, poses, props, and framing
+were kept well, but faces may drift slightly more than with larger models,
+for example by adding facial hair. These are observed results, not a
+performance or price guarantee.
 
 ## Replicate test result
 

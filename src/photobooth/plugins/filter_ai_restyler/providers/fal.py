@@ -4,7 +4,7 @@ import requests
 from PIL import Image
 
 from ..config import FalProviderConfig
-from ..models import AiModel
+from ..models import AiModel, ProviderModel
 from .base import BaseProvider, ProviderError, image_input, load_image_from_uri
 
 
@@ -13,16 +13,20 @@ class FalProvider(BaseProvider):
         if not config.api_key.get_secret_value():
             raise ProviderError("fal.ai API key is missing")
 
+        if model.fal is None:
+            raise ProviderError(f"the model {model.name} is not available on fal.ai, select another model")
+
         self._config = config
         self._model = model
+        self._provider_model: ProviderModel = model.fal
 
     @property
     def cache_identifier(self) -> str:
-        return f"fal:{self._model.fal.model_id}"
+        return f"fal:{self._provider_model.model_id}"
 
     def restyle(self, jpeg: bytes, prompt: str, negative_prompt: str, references: Sequence[bytes] = ()) -> Image.Image:
         cfg = self._config
-        model = self._model.fal
+        model = self._provider_model
         payload = {
             **model.extra_params,
             "prompt": prompt,

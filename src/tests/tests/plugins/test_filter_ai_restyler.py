@@ -19,11 +19,13 @@ from photobooth.plugins.filter_ai_restyler.config import (
     FalProviderConfig,
     FilterAiRestylerConfig,
     ReplicateProviderConfig,
+    RunwareProviderConfig,
 )
 from photobooth.plugins.filter_ai_restyler.filter_ai_restyler import SHIPPED_PREVIEWS, FilterAiRestyler
 from photobooth.plugins.filter_ai_restyler.models import MODELS, ModelId
 from photobooth.plugins.filter_ai_restyler.providers.base import ProviderError, encode_jpeg
 from photobooth.plugins.filter_ai_restyler.providers.comfyui import fill_placeholders
+from photobooth.plugins.filter_ai_restyler.providers.runware import closest_size
 
 INPUT_SIZE = (400, 300)
 
@@ -69,11 +71,17 @@ def input_jpegs(monkeypatch: pytest.MonkeyPatch):
     return encoded_inputs
 
 
+def _fal_model_id(model: ModelId) -> str:
+    fal = MODELS[model].fal
+    assert fal
+    return fal.model_id
+
+
 def _setup_fal(plugin: FilterAiRestyler, httpserver: HTTPServer, model: ModelId = "flux-kontext-pro"):
     plugin._config.provider = FalProviderConfig(api_key=SecretStr("testkey"), base_url=HttpUrl(httpserver.url_for("/")))
     plugin._config.common.model = model
     result_uri = f"data:image/jpeg;base64,{base64.b64encode(_jpeg()).decode()}"
-    httpserver.expect_request(f"/{MODELS[model].fal.model_id}", method="POST", headers={"Authorization": "Key testkey"}).respond_with_json(
+    httpserver.expect_request(f"/{_fal_model_id(model)}", method="POST", headers={"Authorization": "Key testkey"}).respond_with_json(
         {"images": [{"url": result_uri}]}
     )
 
@@ -275,7 +283,7 @@ def test_rgba_alpha_preserved(plugin: FilterAiRestyler, httpserver: HTTPServer):
 
 def test_provider_error_raises(plugin: FilterAiRestyler, image, httpserver: HTTPServer):
     plugin._config.provider = FalProviderConfig(api_key=SecretStr("testkey"), base_url=HttpUrl(httpserver.url_for("/")))
-    httpserver.expect_request(f"/{MODELS[plugin._config.common.model].fal.model_id}").respond_with_data("quota exceeded", status=402)
+    httpserver.expect_request(f"/{_fal_model_id(plugin._config.common.model)}").respond_with_data("quota exceeded", status=402)
 
     with pytest.raises(Exception, match="402"):
         plugin.mp_filter_pipeline_step(image, "FilterAiRestyler.cartoon", preview=False)
@@ -309,13 +317,14 @@ def test_plugin_fixture_ignores_local_credentials(request: pytest.FixtureRequest
     [
         (ReplicateProviderConfig(api_key=SecretStr("")), "Replicate API token is missing"),
         (FalProviderConfig(api_key=SecretStr("")), r"fal\.ai API key is missing"),
+        (RunwareProviderConfig(api_key=SecretStr("")), "Runware API key is missing"),
     ],
 )
 def test_missing_api_key_raises(
     plugin: FilterAiRestyler,
     image: Image.Image,
     monkeypatch: pytest.MonkeyPatch,
-    provider: ReplicateProviderConfig | FalProviderConfig,
+    provider: ReplicateProviderConfig | FalProviderConfig | RunwareProviderConfig,
     message: str,
 ):
     def fail_request(*args, **kwargs):
@@ -368,6 +377,128 @@ def test_replicate_nano_banana(plugin: FilterAiRestyler, image, httpserver: HTTP
     assert "input_image" not in payload
     assert isinstance(payload["image_input"], list) and len(payload["image_input"]) == 1
     assert base64.b64decode(payload["image_input"][0].split(",", 1)[1]) == input_jpegs[0]
+
+
+def _use_runware(plugin: FilterAiRestyler, httpserver: HTTPServer, model: ModelId):
+    plugin._config.provider = RunwareProviderConfig(api_key=SecretStr("key"), base_url=HttpUrl(httpserver.url_for("/v1")))
+    plugin._config.common.model = model
+    httpserver.expect_request("/out.jpg").respond_with_data(_jpeg(), content_type="image/jpeg")
+
+
+def _runware_result(request, status: str | None = None) -> Response:
+    task = request.get_json()[0]
+    result = {"taskType": "imageInference", "taskUUID": task["taskUUID"], "imageURL": request.host_url + "out.jpg", "cost": 0.04}
+    if status:
+        result = {"taskType": task["taskType"], "taskUUID": task["taskUUID"], "status": status}
+    return Response(json.dumps({"data": [result]}), content_type="application/json")
+
+
+def test_runware_flux_kontext(plugin: FilterAiRestyler, image, httpserver: HTTPServer, input_jpegs: list[bytes]):
+    _use_runware(plugin, httpserver, "flux-kontext-pro")
+    httpserver.expect_request("/v1", method="POST", headers={"Authorization": "Bearer key"}).respond_with_handler(_runware_result)
+
+    result = plugin.mp_filter_pipeline_step(image, "FilterAiRestyler.cartoon", preview=False)
+
+    assert result and result.size == INPUT_SIZE
+    task = httpserver.log[0][0].get_json()[0]
+    assert task["taskType"] == "imageInference" and task["model"] == "bfl:3@1"
+    assert "cartoon" in task["positivePrompt"]
+    assert (task["width"], task["height"]) == (1184, 880)  # closest to the 4:3 input
+    assert len(task["inputs"]["referenceImages"]) == 1
+    assert base64.b64decode(task["inputs"]["referenceImages"][0].split(",", 1)[1]) == input_jpegs[0]
+    assert "Authorization" not in httpserver.log[1][0].headers  # the key is not sent to the image host
+
+
+def test_runware_nano_banana_references_and_polling(
+    plugin: FilterAiRestyler, image, httpserver: HTTPServer, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr("photobooth.plugins.filter_ai_restyler.providers.runware.POLL_INTERVAL", 0.01)
+    _use_runware(plugin, httpserver, "nano-banana")
+    plugin._config.styles = [AiStyle(id="ref", name="Ref", prompt="r", reference_images=[_reference(tmp_path)])]
+    responses = iter([lambda r: _runware_result(r, "processing"), lambda r: _runware_result(r, "processing"), _runware_result])
+    httpserver.expect_request("/v1", method="POST").respond_with_handler(lambda request: next(responses)(request))
+
+    result = plugin.mp_filter_pipeline_step(image, "FilterAiRestyler.ref", preview=False)
+
+    assert result and result.size == INPUT_SIZE
+    task = httpserver.log[0][0].get_json()[0]
+    assert task["model"] == "google:nano-banana@2.1"
+    assert task["resolution"] == "1K"
+    assert "width" not in task and "height" not in task
+    assert len(task["inputs"]["referenceImages"]) == 2
+    assert task["positivePrompt"].endswith(MODELS["nano-banana"].reference_prompt)
+    poll = httpserver.log[1][0].get_json()
+    assert poll == [{"taskType": "getResponse", "taskUUID": task["taskUUID"]}]
+
+
+def test_runware_flux_klein_references(plugin: FilterAiRestyler, image, httpserver: HTTPServer, tmp_path: Path):
+    _use_runware(plugin, httpserver, "flux-2-klein-9b-kv")
+    plugin._config.styles = [AiStyle(id="ref", name="Ref", prompt="r", reference_images=[_reference(tmp_path)] * 3)]
+    httpserver.expect_request("/v1", method="POST").respond_with_handler(_runware_result)
+
+    result = plugin.mp_filter_pipeline_step(image, "FilterAiRestyler.ref", preview=False)
+
+    assert result and result.size == INPUT_SIZE
+    task = httpserver.log[0][0].get_json()[0]
+    assert task["model"] == "runware:400@6"
+    assert (task["width"], task["height"]) == (1184, 880)
+    assert len(task["inputs"]["referenceImages"]) == 4
+    assert task["positivePrompt"].endswith(MODELS["flux-2-klein-9b-kv"].reference_prompt)
+
+
+@pytest.mark.parametrize(
+    ("provider", "message"),
+    [
+        (ReplicateProviderConfig(api_key=SecretStr("token")), "not available on Replicate"),
+        (FalProviderConfig(api_key=SecretStr("key")), r"not available on fal\.ai"),
+    ],
+)
+def test_model_not_available_on_provider(
+    plugin: FilterAiRestyler,
+    image,
+    monkeypatch: pytest.MonkeyPatch,
+    provider: ReplicateProviderConfig | FalProviderConfig,
+    message: str,
+):
+    def fail_request(*args, **kwargs):
+        raise AssertionError("Unexpected provider request")
+
+    monkeypatch.setattr("requests.post", fail_request)
+    plugin._config.provider = provider
+    plugin._config.common.model = "flux-2-klein-9b-kv"
+
+    with pytest.raises(ProviderError, match=f"the model FLUX.2 \\[klein\\] 9B KV is {message}"):
+        plugin.mp_filter_pipeline_step(image, "FilterAiRestyler.cartoon", preview=False)
+
+
+def test_runware_error(plugin: FilterAiRestyler, image, httpserver: HTTPServer):
+    _use_runware(plugin, httpserver, "nano-banana")
+    httpserver.expect_request("/v1", method="POST").respond_with_json(
+        {"errors": [{"code": "insufficientCredits", "message": "Not enough credits"}]}, status=402
+    )
+
+    with pytest.raises(ProviderError, match="402: insufficientCredits: Not enough credits"):
+        plugin.mp_filter_pipeline_step(image, "FilterAiRestyler.cartoon", preview=False)
+
+
+def test_runware_timeout(plugin: FilterAiRestyler, image, httpserver: HTTPServer, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr("photobooth.plugins.filter_ai_restyler.providers.runware.POLL_INTERVAL", 0.01)
+    _use_runware(plugin, httpserver, "nano-banana")
+    cast(RunwareProviderConfig, plugin._config.provider).timeout = 0.05
+    httpserver.expect_request("/v1", method="POST").respond_with_handler(lambda request: _runware_result(request, "processing"))
+
+    with pytest.raises(ProviderError, match="did not finish within"):
+        plugin.mp_filter_pipeline_step(image, "FilterAiRestyler.cartoon", preview=False)
+
+
+def test_closest_size():
+    runware = MODELS["flux-kontext-pro"].runware
+    assert runware
+    sizes = runware.output_sizes
+    assert closest_size(1000, 1000, sizes) == (1024, 1024)
+    assert closest_size(1920, 1080, sizes) == (1392, 752)
+    assert closest_size(1080, 1920, sizes) == (752, 1392)
+    assert closest_size(3000, 2000, sizes) == (1248, 832)
 
 
 def _use_comfyui(plugin: FilterAiRestyler, httpserver: HTTPServer, workflow: Path):
@@ -456,10 +587,14 @@ def test_default_prompts_are_self_contained(plugin: FilterAiRestyler):
 
 def test_models(plugin: FilterAiRestyler):
     assert plugin._config.common.model == "nano-banana"
-    assert set(MODELS) == {"flux-kontext-pro", "nano-banana"}
+    assert set(MODELS) == {"flux-kontext-pro", "nano-banana", "flux-2-klein-9b-kv"}
     assert all(model_id == model.id for model_id, model in MODELS.items())
     assert not MODELS["flux-kontext-pro"].supports_reference_images
     assert MODELS["nano-banana"].supports_reference_images and MODELS["nano-banana"].reference_prompt
+    # only offered by Runware, the missing providers do not prevent reference images
+    klein = MODELS["flux-2-klein-9b-kv"]
+    assert klein.replicate is None and klein.fal is None
+    assert klein.supports_reference_images and klein.reference_prompt
 
 
 def test_model_selection_is_limited():
@@ -467,7 +602,7 @@ def test_model_selection_is_limited():
         FilterAiRestylerConfig(common={"model": "some-other-model"})
 
     schema = FilterAiRestylerConfig.model_json_schema()
-    assert schema["$defs"]["Common"]["properties"]["model"]["enum"] == ["flux-kontext-pro", "nano-banana"]
+    assert schema["$defs"]["Common"]["properties"]["model"]["enum"] == ["flux-kontext-pro", "nano-banana", "flux-2-klein-9b-kv"]
     assert "models" not in schema["properties"]
 
 
@@ -512,14 +647,18 @@ def test_reference_prompt_only_with_references(plugin: FilterAiRestyler, tmp_pat
 
 @pytest.mark.parametrize(
     "provider",
-    [ReplicateProviderConfig(api_key=SecretStr("token")), FalProviderConfig(api_key=SecretStr("key"))],
+    [
+        ReplicateProviderConfig(api_key=SecretStr("token")),
+        FalProviderConfig(api_key=SecretStr("key")),
+        RunwareProviderConfig(api_key=SecretStr("key")),
+    ],
 )
 def test_reference_images_need_supporting_model(
     plugin: FilterAiRestyler,
     image,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    provider: ReplicateProviderConfig | FalProviderConfig,
+    provider: ReplicateProviderConfig | FalProviderConfig | RunwareProviderConfig,
 ):
     def fail_request(*args, **kwargs):
         raise AssertionError("Unexpected provider request")

@@ -40,7 +40,7 @@ class AiStyle(BaseModel):
         default=[],
         max_length=MAX_REFERENCE_IMAGES,
         description=f"Optional style reference images (up to {MAX_REFERENCE_IMAGES}, jpg, png or webp) sent along with the photo, "
-        "so the model can copy their look. On Replicate and fal.ai this needs a model that supports reference images (Nano Banana). "
+        "so the model can copy their look. On Replicate, fal.ai and Runware this needs a model that supports reference images (Nano Banana, FLUX.2 [klein] 9B KV). "
         "ComfyUI workflows receive them at the placeholders {{reference_1}} to {{reference_3}}.",
     )
     negative_prompt: str = Field(
@@ -85,6 +85,13 @@ class FalProviderConfig(_ApiKeyProviderConfig):
     base_url: HttpUrl = Field(default=HttpUrl("https://fal.run"), description="fal.ai synchronous API endpoint.")
 
 
+class RunwareProviderConfig(_ApiKeyProviderConfig):
+    model_config = ConfigDict(title="Runware")
+    provider_type: Literal["runware"] = "runware"
+
+    base_url: HttpUrl = Field(default=HttpUrl("https://api.runware.ai/v1"), description="Runware API endpoint.")
+
+
 class ComfyUIProviderConfig(BaseModel):
     model_config = ConfigDict(title="ComfyUI (local)")
     provider_type: Literal["comfyui"] = "comfyui"
@@ -105,7 +112,7 @@ class ComfyUIProviderConfig(BaseModel):
         return contextual_serializer_password(value, info)
 
 
-ProviderConfig = ReplicateProviderConfig | FalProviderConfig | ComfyUIProviderConfig
+ProviderConfig = ReplicateProviderConfig | FalProviderConfig | RunwareProviderConfig | ComfyUIProviderConfig
 
 
 # shared sentences of the default prompts. Every style prompt is complete on its own, so each style can be tuned independently.
@@ -360,7 +367,9 @@ class Common(BaseModel):
     model: ModelId = Field(
         default="nano-banana",
         description="Model used to restyle images. FLUX.1 Kontext Pro is fast and keeps people well, "
-        "Nano Banana also supports style reference images. On ComfyUI the workflow defines the model, the selection only sets the prompt additions.",
+        "Nano Banana also supports style reference images (on Runware, Nano Banana 2.1 is used). "
+        "FLUX.2 [klein] 9B KV is only available on Runware, very fast and low-cost, and supports style reference images. "
+        "On ComfyUI the workflow defines the model, the selection only sets the prompt additions.",
     )
     max_input_size: PositiveInt = Field(
         default=1024,

@@ -5,7 +5,7 @@ import requests
 from PIL import Image
 
 from ..config import ReplicateProviderConfig
-from ..models import AiModel
+from ..models import AiModel, ProviderModel
 from .base import BaseProvider, ProviderError, image_input, load_image_from_uri
 
 POLL_INTERVAL = 0.25
@@ -16,16 +16,20 @@ class ReplicateProvider(BaseProvider):
         if not config.api_key.get_secret_value():
             raise ProviderError("Replicate API token is missing")
 
+        if model.replicate is None:
+            raise ProviderError(f"the model {model.name} is not available on Replicate, select another model")
+
         self._config = config
         self._model = model
+        self._provider_model: ProviderModel = model.replicate
 
     @property
     def cache_identifier(self) -> str:
-        return f"replicate:{self._model.replicate.model_id}"
+        return f"replicate:{self._provider_model.model_id}"
 
     def restyle(self, jpeg: bytes, prompt: str, negative_prompt: str, references: Sequence[bytes] = ()) -> Image.Image:
         cfg = self._config
-        model = self._model.replicate
+        model = self._provider_model
         deadline = time.monotonic() + cfg.timeout
         base_url = str(cfg.base_url).rstrip("/")
         headers = {"Authorization": f"Bearer {cfg.api_key.get_secret_value()}"}
