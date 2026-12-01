@@ -319,6 +319,22 @@ class GroupCameraWigglecam(BaseModelCamera):
 
     backend_type: Literal["Wigglecam"] = "Wigglecam"
 
+    synchronized_capture: bool = Field(
+        default=False,
+        description="Schedule all nodes to select the same synchronized frame. Requires updated wigglecam nodes, camera synchronization and synchronized system clocks; leave disabled for older nodes.",
+    )
+    capture_lead_time_ms: int = Field(
+        default=500,
+        ge=100,
+        le=1500,
+        description="Minimum time to schedule a synchronized capture ahead of the selected frame. Keep all system clocks synchronized with NTP or, if needed, PTP.",
+    )
+    max_frame_skew_ms: int = Field(
+        default=10,
+        ge=1,
+        le=100,
+        description="Maximum allowed difference between synchronized node frame timestamps. A stricter per-frame window is also applied when needed to prevent selecting adjacent frames.",
+    )
     index_cam_stills: int = Field(
         default=0,
         description="Index of one node below to capture stills.",

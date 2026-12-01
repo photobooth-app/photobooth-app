@@ -1,14 +1,42 @@
 import logging
 import subprocess
 import sys
+import time
 
 import pytest
 
-from photobooth.services.backends.wigglecam import WigglecamBackend
+from photobooth.services.backends.wigglecam import (
+    _TRIGGER_HEADER,
+    _TRIGGER_MAGIC,
+    WigglecamBackend,
+    _encode_capture_trigger,
+    _validate_capture_timestamps,
+)
 from photobooth.services.config.groups.cameras import GroupCameraWigglecam, WigglecamNodes
 from tests.tests.util import block_until_device_is_running, get_images
 
 logger = logging.getLogger(name=None)
+
+
+def test_capture_trigger_encodes_shared_future_timestamp():
+    target_timestamp_ns = time.time_ns() + 500_000_000
+
+    payload = _encode_capture_trigger(target_timestamp_ns)
+
+    magic, encoded_target_ms, random_token = _TRIGGER_HEADER.unpack(payload)
+    assert magic == _TRIGGER_MAGIC
+    assert int.from_bytes(encoded_target_ms, "big") * 1_000_000 == target_timestamp_ns // 1_000_000 * 1_000_000
+    assert len(random_token) == 7
+    assert len(payload) == 16
+
+
+def test_capture_timestamps_reject_adjacent_frames():
+    with pytest.raises(RuntimeError, match="timestamps differ"):
+        _validate_capture_timestamps({0: 1_000_000_000, 1: 1_125_000_000}, max_skew_ms=10)
+
+
+def test_capture_timestamps_accept_synced_frames():
+    _validate_capture_timestamps({0: 1_000_000_000, 1: 1_005_000_000}, max_skew_ms=10)
 
 
 @pytest.fixture(scope="module")

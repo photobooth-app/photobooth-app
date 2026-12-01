@@ -1,4 +1,5 @@
 import logging
+import struct
 import time
 import uuid
 from pathlib import Path
@@ -12,6 +13,22 @@ from .abstractbackend import AbstractBackend, MulticamRequest, StillRequest
 
 logger = logging.getLogger(__name__)
 CALIBRATION_DATA_PATH = Path(DATABASE_PATH, "multicam_calibration_data")
+_TRIGGER_HEADER = struct.Struct("!3s6s7s")
+_TRIGGER_MAGIC = b"WGC"
+
+
+def _encode_capture_trigger(target_timestamp_ns: int) -> bytes:
+    target_timestamp_ms = target_timestamp_ns // 1_000_000
+    return _TRIGGER_HEADER.pack(_TRIGGER_MAGIC, target_timestamp_ms.to_bytes(6, "big"), uuid.uuid4().bytes[:7])
+
+
+def _validate_capture_timestamps(timestamps: dict[int, int], max_skew_ms: int) -> None:
+    if len(timestamps) < 2:
+        return
+
+    skew_ns = max(timestamps.values()) - min(timestamps.values())
+    if skew_ns > max_skew_ms * 1_000_000:
+        raise RuntimeError(f"wigglecam frame timestamps differ by {skew_ns / 1_000_000:.2f} ms, exceeding the {max_skew_ms} ms limit")
 
 
 class WigglecamBackend(AbstractBackend):
@@ -70,7 +87,7 @@ class WigglecamBackend(AbstractBackend):
         self._sub_hires.add_post_pipe_connect_cb(cb_connected)
         self._sub_hires.subscribe(b"")
         self._sub_hires.tcp_keepalive = True  # after several hours network connection could be dropped without data, TODO: check if fixes
-        self._sub_hires.recv_timeout = 3000
+        self._sub_hires.recv_timeout = 6000
         self._sub_hires.recv_max_size = 0  # 0 indicates indefinite max_size, otherwise >1MB is silently ignored
         for node in self._config.devices:
             self._sub_hires.dial(f"tcp://{node.address}:{node.base_port + 2}", block=False)
@@ -108,8 +125,14 @@ class WigglecamBackend(AbstractBackend):
         assert self._sub_hires
         expected_device_ids = self.expected_device_ids()
 
-        job_uuid = uuid.uuid4()
-        self._pub_trigger.send(job_uuid.bytes)
+        if self._config.synchronized_capture:
+            target_timestamp_ns = time.time_ns() + self._config.capture_lead_time_ms * 1_000_000
+            trigger = _encode_capture_trigger(target_timestamp_ns)
+            job_uuid = uuid.UUID(bytes=trigger)
+        else:
+            job_uuid = uuid.uuid4()
+            trigger = job_uuid.bytes
+        self._pub_trigger.send(trigger)
 
         job_folder = Path(TMP_PATH, f"multicam_job_{job_uuid}")
         job_folder.mkdir(exist_ok=True)
@@ -129,9 +152,16 @@ class WigglecamBackend(AbstractBackend):
                     logger.warning(f"warning, old job result received, expected {job_uuid=}, decoded {msg.device_id=}, {msg.job_id=}")
                     continue
 
+                if msg.device_id not in expected_device_ids:
+                    logger.warning(f"unexpected device_id {msg.device_id} result received, ignored")
+                    continue
+
                 if msg.device_id in results:
                     logger.warning(f"warning, duplicate device_id {msg.device_id} result received, ignored! Maybe wrong configuration?")
                     continue
+
+                if self._config.synchronized_capture and (not msg.jpg_bytes or not msg.timestamp):
+                    raise RuntimeError(f"wigglecam node {msg.device_id} failed to capture a synchronized frame")
 
                 # filename no guarantee for uniqueness, in subfolder it's unique though
                 fname = f"wigglenode_device_id-{msg.device_id}-{msg.timestamp}.jpg"
@@ -153,6 +183,8 @@ class WigglecamBackend(AbstractBackend):
 
         logger.info(f"Finished receiving captures. Results from device-ids '{set(results)}' saved to {job_folder}")
         logger.info(f"timestamps of received images: {timestamps}")
+        if self._config.synchronized_capture:
+            _validate_capture_timestamps(timestamps, self._config.max_frame_skew_ms)
 
         # Build ordered list according to config.devices
         files_out = [results[i] for i in range(len(self._config.devices)) if i in results]
@@ -191,15 +223,29 @@ class WigglecamBackend(AbstractBackend):
                     self._mode_machine.process_switchmode("still")
 
                     if isinstance(req, StillRequest):
-                        file = self._capture_still(req.subdevice_index)
-                        with req.condition:
-                            req.result_file = file
-                            req.condition.notify_all()
+                        try:
+                            file = self._capture_still(req.subdevice_index)
+                        except Exception as exc:
+                            logger.exception("failed to capture wigglecam still")
+                            with req.condition:
+                                req.error = exc
+                                req.condition.notify_all()
+                        else:
+                            with req.condition:
+                                req.result_file = file
+                                req.condition.notify_all()
                     elif isinstance(req, MulticamRequest):
-                        files = self._capture_multicam()
-                        with req.condition:
-                            req.result_files = files
-                            req.condition.notify_all()
+                        try:
+                            files = self._capture_multicam()
+                        except Exception as exc:
+                            logger.exception("failed to capture synchronized wigglecam frames")
+                            with req.condition:
+                                req.error = exc
+                                req.condition.notify_all()
+                        else:
+                            with req.condition:
+                                req.result_files = files
+                                req.condition.notify_all()
                     else:
                         logger.warning(f"this backend does not support {type(req)} requests")
                         continue

@@ -44,7 +44,7 @@ class StillRequest:
     id: uuid.UUID
     subdevice_index: int
     result_file: Path | None = None
-    # error: Exception | None = None
+    error: Exception | None = None
     condition: threading.Condition = field(default_factory=threading.Condition)
 
 
@@ -52,7 +52,7 @@ class StillRequest:
 class MulticamRequest:
     id: uuid.UUID
     result_files: list[Path] | None = None
-    # error: Exception | None = None
+    error: Exception | None = None
     condition: threading.Condition = field(default_factory=threading.Condition)
 
 
@@ -339,10 +339,13 @@ class AbstractBackend(ResilientService, ABC):
             self._hires_queue.append(req)
 
         with req.condition:
-            ok = req.condition.wait(timeout=8)
+            ok = req.condition.wait_for(lambda: req.result_files is not None or req.error is not None, timeout=self._multicam_wait_timeout())
 
             if not ok:
                 raise TimeoutError("timeout waiting for hires frame")
+
+            if req.error:
+                raise req.error
 
             filepaths = req.result_files
             assert filepaths
@@ -361,10 +364,13 @@ class AbstractBackend(ResilientService, ABC):
             self._hires_queue.append(req)
 
         with req.condition:
-            ok = req.condition.wait(timeout=self._still_wait_timeout())
+            ok = req.condition.wait_for(lambda: req.result_file is not None or req.error is not None, timeout=self._still_wait_timeout())
 
             if not ok:
                 raise TimeoutError("timeout waiting for hires frame")
+
+            if req.error:
+                raise req.error
 
             filepath = req.result_file
             assert filepath
@@ -374,6 +380,9 @@ class AbstractBackend(ResilientService, ABC):
             return filepath
 
     def _still_wait_timeout(self) -> float:
+        return 8.0
+
+    def _multicam_wait_timeout(self) -> float:
         return 8.0
 
     def wait_for_lores_image(self, index_subdevice: int = 0) -> bytes:
