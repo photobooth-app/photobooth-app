@@ -235,7 +235,7 @@ class InformationService(BaseService):
 
         # https://psutil.readthedocs.io/en/latest/index.html#psutil.sensors_temperatures
         try:
-            psutil_temperatures = psutil.sensors_temperatures()  # type: ignore
+            psutil_temperatures = psutil.sensors_temperatures()
         except AttributeError:
             # ignore, not supported on win
             pass

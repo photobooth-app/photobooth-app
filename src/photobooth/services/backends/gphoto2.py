@@ -54,22 +54,22 @@ class Gphoto2Backend(AbstractBackend):
         if gp is None:
             raise ModuleNotFoundError("Backend is not available - either wrong platform or not installed!")
 
-        self._camera = gp.Camera()  # pyrefly: ignore [missing-attribute]
+        self._camera = gp.Camera()
         self._camera_context = gp.Context()
 
         logger.info(f"python-gphoto2: {gp.__version__}")
-        logger.info(f"libgphoto2: {gp.gp_library_version(gp.GP_VERSION_VERBOSE)}")  # pyrefly: ignore [missing-attribute]
-        logger.info(f"libgphoto2_port: {gp.gp_port_library_version(gp.GP_VERSION_VERBOSE)}")  # pyrefly: ignore [missing-attribute]
+        logger.info(f"libgphoto2: {gp.gp_library_version(gp.GP_VERSION_VERBOSE)}")
+        logger.info(f"libgphoto2_port: {gp.gp_port_library_version(gp.GP_VERSION_VERBOSE)}")
 
         # enable logging to python. need to store callback, otherwise logging does not work.
         # gphoto2 logging is too verbose, reduce mapping
         self._logger_callback = gp.check_result(
             gp.use_python_logging(
                 mapping={
-                    gp.GP_LOG_ERROR: logging.INFO,  # pyrefly: ignore [missing-attribute]
-                    gp.GP_LOG_DEBUG: logging.DEBUG - 1,  # pyrefly: ignore [missing-attribute]
-                    gp.GP_LOG_VERBOSE: logging.DEBUG - 3,  # pyrefly: ignore [missing-attribute]
-                    gp.GP_LOG_DATA: logging.DEBUG - 6,  # pyrefly: ignore [missing-attribute]
+                    gp.GP_LOG_ERROR: logging.INFO,
+                    gp.GP_LOG_DEBUG: logging.DEBUG - 1,
+                    gp.GP_LOG_VERBOSE: logging.DEBUG - 3,
+                    gp.GP_LOG_DATA: logging.DEBUG - 6,
                 }
             )
         )
@@ -153,7 +153,7 @@ class Gphoto2Backend(AbstractBackend):
 
         # try open cam. if fails it raises an exception and the supvervisor tries to restart.
         # better use fresh object.
-        self._camera = gp.Camera()  # pyrefly: ignore [missing-attribute]
+        self._camera = gp.Camera()
         try:
             self._camera.init()  # if init was success, the backend is ready to deliver, no additional later checks needed.
         except gp.GPhoto2Error as exc:
@@ -264,7 +264,7 @@ class Gphoto2Backend(AbstractBackend):
                             ).name
                         )
 
-                        camera_file = self._camera.file_get(file_to_download[0], file_to_download[1], gp.GP_FILE_TYPE_NORMAL)  # pyrefly: ignore [missing-attribute]
+                        camera_file = self._camera.file_get(file_to_download[0], file_to_download[1], gp.GP_FILE_TYPE_NORMAL)
                         camera_file.save(str(filepath))
 
                     except gp.GPhoto2Error as exc:

@@ -39,8 +39,8 @@ def _jpeg(size=(256, 256), color=(255, 0, 0)) -> bytes:
 @pytest.fixture()
 def plugin(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     # Never load local plugin settings, which may contain real API keys.
-    monkeypatch.setitem(FilterAiRestylerConfig.model_config, "json_file", str(tmp_path / "nonexistent.json"))
-    monkeypatch.setitem(FilterAiRestylerConfig.model_config, "env_file", None)
+    monkeypatch.setitem(FilterAiRestylerConfig.model_config, "json_file", str(tmp_path / "nonexistent.json"))  # ty: ignore[invalid-argument-type]
+    monkeypatch.setitem(FilterAiRestylerConfig.model_config, "env_file", None)  # ty: ignore[invalid-argument-type]
     for key in list(os.environ):
         if key.casefold().startswith("filter-ai-restyler-"):
             monkeypatch.delenv(key)
