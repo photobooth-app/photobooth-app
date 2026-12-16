@@ -11,6 +11,7 @@ from ...models.genericstats import GenericStats, SubStats
 from .. import hookimpl
 from ..base_plugin import BaseFilter
 from .config import AiStyle, FilterAiRestylerConfig
+from .models import MODELS, AiModel
 from .providers import create_provider
 from .providers.base import encode_jpeg
 
@@ -74,6 +75,7 @@ class FilterAiRestyler(BaseFilter[FilterAiRestylerConfig]):
             name="AI Restyler",
             stats=[
                 SubStats("provider", self._config.provider.provider_type),
+                SubStats("model", MODELS[self._config.common.model].name),
                 SubStats("requests", self._stats_requests),
                 SubStats("cache hits", self._stats_cache_hits),
                 SubStats("errors", self._stats_errors),
@@ -106,15 +108,15 @@ class FilterAiRestyler(BaseFilter[FilterAiRestylerConfig]):
         return image.copy()
 
     def do_filter(self, image: Image.Image, style: AiStyle) -> Image.Image:
-        provider = create_provider(self._config.provider)
-        prompt = self._config.common.prompt_template.replace("{style}", style.prompt)
+        model = MODELS[self._config.common.model]
+        provider = create_provider(self._config.provider, model)
+        prompt = self.build_prompt(style, model)
 
-        input_image = image.convert("RGB")
-        input_image.thumbnail((self._config.common.max_input_size, self._config.common.max_input_size), Image.Resampling.BICUBIC)
-        input_jpeg = encode_jpeg(input_image)
+        input_jpeg = self._encode_input(image)
+        reference_jpegs = [self._load_reference(path) for path in style.reference_images]
 
         cache_key = hashlib.sha256(
-            b"\0".join([input_jpeg, prompt.encode(), style.negative_prompt.encode(), provider.cache_identifier.encode()])
+            b"\0".join([input_jpeg, *reference_jpegs, prompt.encode(), style.negative_prompt.encode(), provider.cache_identifier.encode()])
         ).hexdigest()
 
         result = self._cache_get(cache_key)
@@ -126,14 +128,14 @@ class FilterAiRestyler(BaseFilter[FilterAiRestylerConfig]):
             self._stats_requests += 1
             try:
                 with self._get_semaphore():
-                    result = provider.restyle(input_jpeg, prompt, style.negative_prompt)
+                    result = provider.restyle(input_jpeg, prompt, style.negative_prompt, reference_jpegs)
             except Exception:
                 self._stats_errors += 1
                 raise
             finally:
                 self._stats_last_duration = time.monotonic() - start
 
-            logger.info(f"AI style {style.id} applied by {self._config.provider.provider_type} in {self._stats_last_duration:.1f}s")
+            logger.info(f"AI style {style.id} applied by {model.name} on {self._config.provider.provider_type} in {self._stats_last_duration:.1f}s")
             self._cache_put(cache_key, result)
 
         # the result needs to match the original size so frames, collages and other pipeline steps still fit.
@@ -143,6 +145,26 @@ class FilterAiRestyler(BaseFilter[FilterAiRestylerConfig]):
             filtered_image.putalpha(image.getchannel("A"))
 
         return filtered_image
+
+    @staticmethod
+    def build_prompt(style: AiStyle, model: AiModel) -> str:
+        parts = [*model.prompt_prefixes, style.prompt, *model.prompt_suffixes]
+        if style.reference_images and model.supports_reference_images:
+            parts.append(model.reference_prompt)
+
+        return "\n\n".join(part.strip() for part in parts if part.strip())
+
+    def _encode_input(self, image: Image.Image) -> bytes:
+        input_image = image.convert("RGB")
+        input_image.thumbnail((self._config.common.max_input_size, self._config.common.max_input_size), Image.Resampling.BICUBIC)
+        return encode_jpeg(input_image)
+
+    def _load_reference(self, path: Path) -> bytes:
+        try:
+            with Image.open(path) as reference:
+                return self._encode_input(reference)
+        except Exception as exc:
+            raise RuntimeError(f"cannot load reference image {path}: {exc}") from exc
 
     def _get_semaphore(self) -> BoundedSemaphore:
         with self._lock:

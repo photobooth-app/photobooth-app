@@ -190,7 +190,7 @@ def test_camera_call_queue_remains_bounded():
     pool = _CameraCallPool(max_workers=1)
     started = threading.Event()
     release = threading.Event()
-    pending = [{"done": threading.Event(), "error": None} for _ in range(64)]
+    pending: list[dict] = [{"done": threading.Event(), "error": None} for _ in range(64)]
 
     def block():
         started.set()

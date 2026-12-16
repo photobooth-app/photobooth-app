@@ -103,8 +103,12 @@ concurrency = ["thread", "multiprocessing"]
 #[tool.zuban] 
 #mode = "default"
 
-[tool.pyrefly]
-project-excludes = ["experimental/**"]
+[tool.ty.src]
+exclude = ["experimental/**"]
+
+[tool.ty.analysis]
+# gphoto2 is a SWIG extension without type information
+replace-imports-with-any = ["gphoto2"]
 
 
 [tool.ruff]
@@ -143,7 +147,7 @@ dev = [
   "httpx2",
   "pydot",
   # "pre-commit",
-  "pyrefly",
+  "ty",
   # "zuban>=0.9.0",
   "poethepoet",
   "wigglecam[node]",
@@ -162,7 +166,7 @@ default-groups = [
 # uv does not yet support [tool.pdm.scripts], so we skip this for now... https://github.com/astral-sh/uv/issues/5903
 [tool.poe.tasks]
 lint = [
-  { cmd = "uv run pyrefly check" },
+  { cmd = "uv run ty check" },
   { cmd = "uv run ruff check" },
   { cmd = "uv run ruff format --check" },
 ]

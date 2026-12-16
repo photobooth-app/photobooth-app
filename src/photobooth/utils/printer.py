@@ -75,8 +75,8 @@ def classify_windows(status_flags: int):
 
 
 def get_printer_status_windows(printer_name: str) -> tuple[PrinterStatus, int]:
-    import pywintypes  # pyrefly: ignore [missing-import]
-    import win32print  # pyrefly: ignore [missing-import]
+    import pywintypes  # ty: ignore[import-not-found]
+    import win32print  # ty: ignore[import-not-found]
 
     try:
         handle = win32print.OpenPrinter(printer_name)

@@ -100,7 +100,7 @@ def dslr_gphoto2() -> list[int]:
 
         import gphoto2 as gp
 
-        camera_list = gp.Camera.autodetect()  # pyrefly: ignore [missing-attribute]
+        camera_list = gp.Camera.autodetect()
         if len(camera_list) == 0:
             logger.info("no camera detected")
             return []

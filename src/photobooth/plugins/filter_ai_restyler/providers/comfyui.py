@@ -1,16 +1,22 @@
 import io
 import json
+import logging
 import random
 import time
 import uuid
+from collections.abc import Sequence
 
 import requests
 from PIL import Image
 
 from ..config import ComfyUIProviderConfig
+from ..models import AiModel
 from .base import BaseProvider, ProviderError
 
+logger = logging.getLogger(__name__)
+
 POLL_INTERVAL = 0.25
+MAX_REFERENCE_PLACEHOLDERS = 3
 
 
 def fill_placeholders(node, values: dict[str, str | int]):
@@ -29,7 +35,8 @@ def fill_placeholders(node, values: dict[str, str | int]):
 
 
 class ComfyuiProvider(BaseProvider):
-    def __init__(self, config: ComfyUIProviderConfig):
+    def __init__(self, config: ComfyUIProviderConfig, model: AiModel):
+        # the workflow defines the model that runs, the selected model only sets the prompt additions.
         if not config.workflow_file:
             raise ProviderError("no ComfyUI workflow file configured")
 
@@ -48,26 +55,32 @@ class ComfyuiProvider(BaseProvider):
     def cache_identifier(self) -> str:
         return f"comfyui:{self._base_url}:{json.dumps(self._workflow, sort_keys=True)}"
 
-    def restyle(self, jpeg: bytes, prompt: str, negative_prompt: str) -> Image.Image:
+    def restyle(self, jpeg: bytes, prompt: str, negative_prompt: str, references: Sequence[bytes] = ()) -> Image.Image:
         cfg = self._config
         deadline = time.monotonic() + cfg.timeout
         client_id = uuid.uuid4().hex
 
-        r = self._session.post(
-            f"{self._base_url}/upload/image",
-            files={"image": (f"photobooth_{client_id}.jpg", jpeg, "image/jpeg")},
-            data={"overwrite": "true"},
-            timeout=cfg.timeout,
-        )
-        if not r.ok:
-            raise ProviderError(f"ComfyUI image upload failed with status {r.status_code}: {r.text[:300]}")
-        uploaded = r.json()
-        image_name = f"{uploaded['subfolder']}/{uploaded['name']}" if uploaded.get("subfolder") else uploaded["name"]
+        # check before uploading anything, so a misconfiguration does not leave orphaned uploads on the server.
+        workflow_json = json.dumps(self._workflow)
+        for number in range(len(references) + 1, MAX_REFERENCE_PLACEHOLDERS + 1):
+            if f"{{{{reference_{number}}}}}" in workflow_json:
+                raise ProviderError(
+                    f"the ComfyUI workflow uses {{{{reference_{number}}}}}, but the style has only {len(references)} reference image(s)"
+                )
+        if references and "{{reference_" not in workflow_json:
+            logger.warning("the style has reference images, but the ComfyUI workflow has no {{reference_1}} placeholder, so they are not used")
 
-        workflow = fill_placeholders(
-            self._workflow,
-            {"image": image_name, "prompt": prompt, "negative_prompt": negative_prompt, "seed": random.randint(0, 2**32 - 1)},
-        )
+        values: dict[str, str | int] = {
+            "image": self._upload(f"photobooth_{client_id}.jpg", jpeg),
+            "prompt": prompt,
+            "negative_prompt": negative_prompt,
+            "seed": random.randint(0, 2**32 - 1),
+        }
+        for number, reference in enumerate(references, start=1):
+            if f"{{{{reference_{number}}}}}" in workflow_json:
+                values[f"reference_{number}"] = self._upload(f"photobooth_{client_id}_reference_{number}.jpg", reference)
+
+        workflow = fill_placeholders(self._workflow, values)
 
         r = self._session.post(f"{self._base_url}/prompt", json={"prompt": workflow, "client_id": client_id}, timeout=cfg.timeout)
         if not r.ok:
@@ -91,6 +104,18 @@ class ComfyuiProvider(BaseProvider):
                 raise ProviderError(f"ComfyUI did not finish within {cfg.timeout}s")
 
             time.sleep(POLL_INTERVAL)
+
+    def _upload(self, filename: str, jpeg: bytes) -> str:
+        r = self._session.post(
+            f"{self._base_url}/upload/image",
+            files={"image": (filename, jpeg, "image/jpeg")},
+            data={"overwrite": "true"},
+            timeout=self._config.timeout,
+        )
+        if not r.ok:
+            raise ProviderError(f"ComfyUI image upload failed with status {r.status_code}: {r.text[:300]}")
+        uploaded = r.json()
+        return f"{uploaded['subfolder']}/{uploaded['name']}" if uploaded.get("subfolder") else uploaded["name"]
 
     def _download_first_output(self, history: dict) -> Image.Image:
         for node_output in history.get("outputs", {}).values():

@@ -62,7 +62,7 @@ class PinHandler:
             return _new_instance
 
     def __init_new__(self, pin_number, hold_time):
-        self.button = Button(pin_number, hold_time=hold_time, bounce_time=DEBOUNCE_TIME)  # type: ignore
+        self.button = Button(pin_number, hold_time=hold_time, bounce_time=DEBOUNCE_TIME)
 
         self.callbacks: dict[triggerType, list[tuple[Callable[..., None], tuple, dict[str, Any]]]] = {
             "pressed": [],
