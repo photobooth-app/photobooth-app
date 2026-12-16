@@ -18,6 +18,10 @@ class GroupHardwareInputOutput(BaseModel):
         default=False,
         description="Enable keyboard input globally. Keyup is catched in browsers connected to the app.",
     )
+    keyboard_navigation_enabled: bool = Field(
+        default=False,
+        description="Enable navigating the user interface (start page, gallery, slideshow, ...) with the arrow keys and confirming the selection with enter. Admin pages are not affected. Keys assigned to keyboard triggers take precedence.",
+    )
 
     # GpioService Config
     gpio_enabled: bool = Field(
