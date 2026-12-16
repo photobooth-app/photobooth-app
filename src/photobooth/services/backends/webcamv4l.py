@@ -166,7 +166,9 @@ class WebcamV4lBackend(AbstractBackend):
 
             if req:
                 with self._mode_machine.ext_mode_switch_lock:
-                    self._mode_machine.process_switchmode()
+                    # force the mode explicitly: livestream clients call request_video() continuously and might have
+                    # overwritten the requested still mode before the request is processed here.
+                    self._mode_machine.process_switchmode("still" if self._config.switch_to_high_resolution_for_stills else "video")
 
                     if isinstance(req, StillRequest):
                         with self._capture:
@@ -178,7 +180,7 @@ class WebcamV4lBackend(AbstractBackend):
                                 if frame.frame_nb < self._skip_frames_after_switch:
                                     continue
 
-                                logger.info(f"flushed {self._config.flush_number_frames_after_switch} frames before capture high resolution image")
+                                logger.info(f"flushed {frame.frame_nb} frames before capture image in {self._mode_machine.active_mode} mode")
 
                                 with NamedTemporaryFile(
                                     mode="wb", delete=False, dir="tmp", prefix=f"{filename_str_time()}_v4l2_", suffix=".jpg"

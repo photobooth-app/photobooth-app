@@ -1,4 +1,10 @@
+import itertools
 import logging
+import threading
+import time
+import uuid
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -8,6 +14,7 @@ except ImportError:
     pytest.skip(reason="linuxpy not available", allow_module_level=True)
 
 from photobooth.appconfig import appconfig
+from photobooth.services.backends.abstractbackend import StillRequest
 from photobooth.services.config.groups.cameras import GroupCameraV4l2
 from photobooth.utils.enumerate import webcameras
 
@@ -86,3 +93,61 @@ def test_get_images_webcamv4l_yuvy(backend_v4l: WebcamV4lBackend):
     if backend_v4l._capture.get_format().pixel_format != "YUYV":
         pytest.skip("the camera seems not to support YUYV")
     get_images(backend_v4l)
+
+
+class _FakeCapture:
+    """mimics linuxpy's VideoCapture: every stream session yields frames starting from frame_nb 0"""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def __iter__(self):
+        for frame_nb in itertools.count():
+            time.sleep(0.005)
+            yield SimpleNamespace(frame_nb=frame_nb, flags=0)
+
+
+@pytest.mark.parametrize(("switch_to_hires", "expected"), [(True, b"3840x2160"), (False, b"1920x1080")])
+def test_still_mode_not_overwritten_by_livestream_request(monkeypatch: pytest.MonkeyPatch, switch_to_hires: bool, expected: bytes):
+    """regression test for #822: livestream clients call request_video() continuously and might overwrite the
+    requested still mode before the backend thread processes the still request."""
+    config = GroupCameraV4l2(
+        CAM_RESOLUTION_WIDTH=1920,
+        CAM_RESOLUTION_HEIGHT=1080,
+        HIRES_CAM_RESOLUTION_WIDTH=3840,
+        HIRES_CAM_RESOLUTION_HEIGHT=2160,
+        switch_to_high_resolution_for_stills=switch_to_hires,
+        camera_standby_when_inactive=False,
+    )
+    backend = WebcamV4lBackend(config)
+    backend._device = MagicMock()
+    backend._capture = _FakeCapture()  # ty: ignore[invalid-assignment]
+
+    resolutions: list[tuple[int, int]] = []
+    monkeypatch.setattr(backend, "_set_mode", lambda width, height: resolutions.append((width, height)))
+    # the "jpeg" written for the still contains the resolution the camera was set to when capturing
+    monkeypatch.setattr(backend, "_frame_to_jpeg", lambda frame: "{}x{}".format(*resolutions[-1]).encode())
+
+    # camera is streaming in video mode, then a still is requested...
+    backend._mode_machine.process_switchmode("video")
+    backend._mode_machine.request_still()
+    req = StillRequest(uuid.uuid4(), subdevice_index=0)
+    backend._hires_queue.append(req)
+    # ...but a livestream client requests video again before the backend thread picks up the still request
+    backend._mode_machine.request_video()
+
+    thread = threading.Thread(target=backend.run_service, daemon=True)
+    thread.start()
+    try:
+        with req.condition:
+            assert req.condition.wait_for(lambda: req.result_file is not None, timeout=2.0)
+    finally:
+        backend._stop_event.set()
+        thread.join(timeout=2.0)
+
+    assert req.result_file
+    assert req.result_file.read_bytes() == expected
+    req.result_file.unlink()
