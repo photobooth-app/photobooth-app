@@ -9,7 +9,7 @@ import shutil
 from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
-from typing import Any, LiteralString, NamedTuple
+from typing import Any, ClassVar, LiteralString, NamedTuple
 
 import jsonref
 from pydantic import BaseModel
@@ -74,6 +74,7 @@ def _clean_defaults(schema: dict[str, Any]) -> None:
 
 
 class BaseConfig(BaseSettings):
+    json_source: ClassVar[type[JsonConfigSettingsSource]] = JsonConfigSettingsSource
     model_config = SettingsConfigDict(
         env_file_encoding="utf-8",
         # first in following list is least important; last .env file overwrites the other.
@@ -93,7 +94,7 @@ class BaseConfig(BaseSettings):
         dotenv_settings: PydanticBaseSettingsSource,
         file_secret_settings: PydanticBaseSettingsSource,
     ) -> tuple[PydanticBaseSettingsSource, ...]:
-        return (init_settings, JsonConfigSettingsSource(settings_cls), dotenv_settings, env_settings, file_secret_settings)
+        return (init_settings, cls.json_source(settings_cls), dotenv_settings, env_settings, file_secret_settings)
 
     def get_schema(self):
         """Inline references for JSON Forms, retaining field metadata beside $ref."""

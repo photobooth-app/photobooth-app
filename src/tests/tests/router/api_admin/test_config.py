@@ -68,3 +68,26 @@ def test_config_patch_does_not_migrate_idless_backends(client_authenticated: Tes
     response = client_authenticated.patch("/admin/config/app", json={"cameras": {"group_backends": [camera]}})
     assert response.status_code == 422
     assert response.json()["detail"][0]["loc"] == ["cameras", "group_backends", 0, "id"]
+
+
+def test_config_patch_rejects_nested_triggers(client_authenticated: TestClient):
+    row = appconfig.actions.image[0].model_dump(mode="json")
+    row["trigger"] = {}
+    response = client_authenticated.patch("/admin/config/app", json={"actions": {"image": [row]}})
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["actions", "image", 0]
+
+
+def test_patch_trigger_switch_preserves_factory_bindings(client_authenticated: TestClient, tmp_path, monkeypatch):
+    with monkeypatch.context() as patch_config:
+        patch_config.setitem(AppConfig.model_config, "json_file", tmp_path / "fresh.json")
+        appconfig.__init__()
+        original = appconfig.triggers.model_copy(deep=True)
+        response = client_authenticated.patch("/admin/config/app", json={"triggers": {"keyboard_input_enabled": True}})
+        assert response.status_code == 200
+        assert appconfig.triggers == original.model_copy(update={"keyboard_input_enabled": True})
+        response = client_authenticated.patch("/admin/config/app", json={"triggers": {"keyboard": []}})
+        assert response.status_code == 200
+        assert appconfig.triggers.keyboard == []
+        assert appconfig.triggers.buttons == original.buttons
+    appconfig.__init__()

@@ -10,6 +10,7 @@ import pytest
 
 from photobooth.appconfig import AppConfig, appconfig
 from photobooth.services.config.groups.actions import CollageProcessing, SingleImageProcessing
+from photobooth.services.config.migrations.texts import migrate_legacy_texts
 from photobooth.services.config.models.models import ImageElementConfig, TextElementConfig
 
 logger = logging.getLogger(name=None)
@@ -93,7 +94,7 @@ def test_config_validation_error(illegalconfig):
 
 
 def test_migrate_legacy_texts_single_image():
-    config = SingleImageProcessing.model_validate({"texts_enable": True, "texts": [{"text": "legacy", "rotate": 5}]})
+    config = SingleImageProcessing.model_validate(migrate_legacy_texts({"texts_enable": True, "texts": [{"text": "legacy", "rotate": 5}]}))
 
     assert config.elements_enable is True
     assert len(config.elements) == 1
@@ -104,7 +105,9 @@ def test_migrate_legacy_texts_single_image():
 
 
 def test_migrate_legacy_texts_collage():
-    config = CollageProcessing.model_validate({"merge_definition": [], "canvas_texts_enable": True, "canvas_texts": [{"text": "legacy"}]})
+    config = CollageProcessing.model_validate(
+        migrate_legacy_texts({"merge_definition": [], "canvas_texts_enable": True, "canvas_texts": [{"text": "legacy"}]}, "canvas_")
+    )
 
     assert config.canvas_elements_enable is True
     assert isinstance(config.canvas_elements[0], TextElementConfig)
@@ -112,7 +115,7 @@ def test_migrate_legacy_texts_collage():
 
 
 def test_migrate_legacy_texts_new_key_wins():
-    config = SingleImageProcessing.model_validate({"texts": [{"text": "old"}], "elements": [{"type": "text", "text": "new"}]})
+    config = SingleImageProcessing.model_validate(migrate_legacy_texts({"texts": [{"text": "old"}], "elements": [{"type": "text", "text": "new"}]}))
 
     assert len(config.elements) == 1
     assert isinstance(config.elements[0], TextElementConfig)

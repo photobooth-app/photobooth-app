@@ -7,8 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt
 
+from .. import action_ids
 from ..baseconfig import new_item_default
-from ..models.trigger import GpioTrigger, KeyboardTrigger, Trigger, UiTrigger
 
 ParameterUiType = Literal["input", "int"]
 
@@ -98,7 +98,7 @@ class ShareConfigurationSet(BaseModel):
 
     name: str = Field(
         default="default print settings",
-        description="Name to identify, only used for display in admin center.",
+        description="Name shown when assigning triggers and used for {action_config_name} in share commands.",
     )
 
     handles_images_only: bool = Field(
@@ -107,7 +107,7 @@ class ShareConfigurationSet(BaseModel):
     )
 
     processing: ShareProcessing
-    trigger: Trigger
+    id: action_ids.ActionId
 
 
 class GroupShare(BaseModel):
@@ -134,9 +134,7 @@ class GroupShare(BaseModel):
 
     actions: list[ShareConfigurationSet] = Field(
         json_schema_extra=new_item_default(
-            ShareConfigurationSet(
-                name="Share", processing=ShareProcessing(share_blocked_time=3), trigger=Trigger(ui_trigger=UiTrigger(title="Share", icon="share"))
-            )
+            ShareConfigurationSet(name="Share", processing=ShareProcessing(share_blocked_time=3), id=action_ids.PRINT), exclude={"id"}
         ),
         default=[
             ShareConfigurationSet(
@@ -148,11 +146,7 @@ class GroupShare(BaseModel):
                     share_blocked_time=3,
                     parameters=[ShareProcessingParameters()],
                 ),
-                trigger=Trigger(
-                    ui_trigger=UiTrigger(show_button=True, title="Direct Print", icon="print"),
-                    gpio_trigger=GpioTrigger(pin="23", trigger_on="pressed"),
-                    keyboard_trigger=KeyboardTrigger(keycode="p"),
-                ),
+                id=action_ids.PRINT,
             ),
             ShareConfigurationSet(
                 name="Printing copies",
@@ -164,11 +158,7 @@ class GroupShare(BaseModel):
                     share_blocked_time=3,
                     parameters=[ShareProcessingParameters()],
                 ),
-                trigger=Trigger(
-                    ui_trigger=UiTrigger(show_button=True, title="Print Copies", icon="print"),
-                    gpio_trigger=GpioTrigger(pin="", trigger_on="pressed"),
-                    keyboard_trigger=KeyboardTrigger(keycode=""),
-                ),
+                id=action_ids.COPIES,
             ),
             ShareConfigurationSet(
                 name="Mailing action",
@@ -191,11 +181,7 @@ class GroupShare(BaseModel):
                         ),
                     ],
                 ),
-                trigger=Trigger(
-                    ui_trigger=UiTrigger(show_button=True, title="Send Mail", icon="mail"),
-                    gpio_trigger=GpioTrigger(pin="", trigger_on="pressed"),
-                    keyboard_trigger=KeyboardTrigger(keycode=""),
-                ),
+                id=action_ids.MAIL,
             ),
         ],
         description="Share or print mediaitems.",

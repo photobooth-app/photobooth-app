@@ -30,10 +30,10 @@ def fixture_reset():
 def test_print_latest(mock_run: mock.Mock, modules_client: TestClient):
     # enable printing
 
-    container.processing_service.trigger_action("image", 0)
+    container.processing_service.trigger_action(appconfig.actions.image[0].id)
     container.processing_service.wait_until_job_finished()
 
-    response = modules_client.post("/share/actions/latest/0")
+    response = modules_client.post(f"/share/actions/latest/{appconfig.share.actions[0].id}")
 
     assert response.status_code == 200
     mock_run.assert_called()
@@ -42,11 +42,11 @@ def test_print_latest(mock_run: mock.Mock, modules_client: TestClient):
 @patch("subprocess.run")
 def test_print_specific_id(mock_run: mock.Mock, modules_client: TestClient):
     # get an image to print
-    container.processing_service.trigger_action("image", 0)
+    container.processing_service.trigger_action(appconfig.actions.image[0].id)
     container.processing_service.wait_until_job_finished()
     mediaitem = container.mediacollection_service.get_item_latest()
 
-    response = modules_client.post(f"/share/actions/{mediaitem.id}/0")
+    response = modules_client.post(f"/share/actions/{mediaitem.id}/{appconfig.share.actions[0].id}")
 
     assert response.status_code == 200
     mock_run.assert_called()
@@ -57,10 +57,10 @@ def test_print_exception(mock_run: mock.Mock, modules_client: TestClient):
     # ensure 500 is sent if exception during enabled printing service (process command fails for example)
     mock_run.side_effect = subprocess.CalledProcessError(1, ["echo"], stderr=b"private command output")
 
-    container.processing_service.trigger_action("image", 0)
+    container.processing_service.trigger_action(appconfig.actions.image[0].id)
     container.processing_service.wait_until_job_finished()
 
-    response = modules_client.post("/share/actions/latest/0")
+    response = modules_client.post(f"/share/actions/latest/{appconfig.share.actions[0].id}")
 
     assert response.status_code == 500
     assert response.json()["detail"] == "Share command failed."
@@ -72,15 +72,15 @@ def test_print_exception(mock_run: mock.Mock, modules_client: TestClient):
 def test_print_check_blocking(mock_run: mock.Mock, modules_client: TestClient):
     # get config
     appconfig.share.actions[0].processing.share_blocked_time = 2
-    container.processing_service.trigger_action("image", 0)
+    container.processing_service.trigger_action(appconfig.actions.image[0].id)
     container.processing_service.wait_until_job_finished()
 
     # initial request so the next one in block_time/2 blocks.
-    modules_client.post("/share/actions/latest/0")
+    modules_client.post(f"/share/actions/latest/{appconfig.share.actions[0].id}")
 
     time.sleep(appconfig.share.actions[0].processing.share_blocked_time / 2)
 
-    response = modules_client.post("/share/actions/latest/0")  # should be blocked and error
+    response = modules_client.post(f"/share/actions/latest/{appconfig.share.actions[0].id}")  # should be blocked and error
 
     assert response.status_code == 200  # gives 200 nowadays, triggers separate event.
     mock_run.assert_called()
@@ -88,7 +88,7 @@ def test_print_check_blocking(mock_run: mock.Mock, modules_client: TestClient):
     # wait a little more until printing is fine again
     time.sleep((appconfig.share.actions[0].processing.share_blocked_time / 2) + 0.2)
 
-    response = modules_client.post("/share/actions/latest/0")  # should give no error again
+    response = modules_client.post(f"/share/actions/latest/{appconfig.share.actions[0].id}")  # should give no error again
 
     assert response.status_code == 200
     mock_run.assert_called()
@@ -99,24 +99,24 @@ def test_latest_filenotfound_exception(modules_client: TestClient):
     error_mock.side_effect = FileNotFoundError()
 
     with patch.object(MediacollectionService, "get_item_latest", error_mock):
-        response = modules_client.post("/share/actions/latest/0")
+        response = modules_client.post(f"/share/actions/latest/{appconfig.share.actions[0].id}")
         assert response.status_code == 404
         assert "detail" in response.json()
 
 
 def test_id_filenotfound_exception(modules_client: TestClient):
-    response = modules_client.post(f"/share/actions/{uuid4()}/0")
+    response = modules_client.post(f"/share/actions/{uuid4()}/{appconfig.share.actions[0].id}")
     assert response.status_code == 404
     assert "detail" in response.json()
 
 
 def test_share_routes_reject_unconfigured_parameters(modules_client: TestClient):
-    container.processing_service.trigger_action("image", 0)
+    container.processing_service.trigger_action(appconfig.actions.image[0].id)
     container.processing_service.wait_until_job_finished()
     mediaitem = container.mediacollection_service.get_item_latest()
 
-    latest_response = modules_client.post("/share/actions/latest/0", json={"unexpected": "value"})
-    specific_response = modules_client.post(f"/share/actions/{mediaitem.id}/0", json={"unexpected": "value"})
+    latest_response = modules_client.post(f"/share/actions/latest/{appconfig.share.actions[0].id}", json={"unexpected": "value"})
+    specific_response = modules_client.post(f"/share/actions/{mediaitem.id}/{appconfig.share.actions[0].id}", json={"unexpected": "value"})
 
     assert latest_response.status_code == 422
     assert specific_response.status_code == 422

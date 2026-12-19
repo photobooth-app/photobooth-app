@@ -1,5 +1,5 @@
 import logging
-from typing import Any, AnyStr
+from typing import Any
 
 from ..appconfig import appconfig
 from .base import BaseService
@@ -46,8 +46,13 @@ class ConfigurationService(BaseService):
         appconfig_or_plugin_config = self._get_appconfig_or_pluginconfig(configurable)
         return appconfig_or_plugin_config.get_current(secrets_is_allowed=secrets_is_allowed)
 
-    def validate_and_set_current_and_persist(self, configurable: str, updated_config: dict[AnyStr, Any]):
+    def validate_and_set_current_and_persist(self, configurable: str, updated_config: dict[str, Any]):
         appconfig_or_plugin_config = self._get_appconfig_or_pluginconfig(configurable)
+
+        # On first use there is no file source to supply omitted factory bindings.
+        triggers = updated_config.get("triggers")
+        if configurable == "app" and isinstance(triggers, dict):
+            updated_config = {**updated_config, "triggers": {**appconfig.triggers.model_dump(mode="json"), **triggers}}
 
         # validate posted config and persist
         updated_config_validated = appconfig_or_plugin_config.model_validate(updated_config)

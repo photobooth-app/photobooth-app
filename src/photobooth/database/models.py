@@ -18,7 +18,8 @@ class Base(DeclarativeBase):
 class UsageStats(Base):
     __tablename__ = "usagestats"
 
-    action: Mapped[str] = mapped_column(String, default=None, primary_key=True)
+    action_id: Mapped[str] = mapped_column(String(8), primary_key=True)
+    action_type: Mapped[str] = mapped_column(String)
     count: Mapped[int] = mapped_column(Integer, default=0)
     last_used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
@@ -26,7 +27,7 @@ class UsageStats(Base):
 class ShareLimits(Base):
     __tablename__ = "sharelimits"
 
-    action: Mapped[str] = mapped_column(String, default=None, primary_key=True)
+    action_id: Mapped[str] = mapped_column(String(8), primary_key=True)
     count: Mapped[int] = mapped_column(Integer, default=0)
     last_used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 

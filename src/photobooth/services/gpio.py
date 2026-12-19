@@ -8,18 +8,17 @@ Pin Numbering: https://gpiozero.readthedocs.io/en/stable/recipes.html#pin-number
 import logging
 import subprocess
 from collections.abc import Callable
-from typing import Any, get_args
+from typing import Any
 
 from gpiozero import Button as ZeroButton
 from gpiozero.exc import BadPinFactory
 
-from photobooth.services.config.groups.hardwareinputoutput import GroupHardwareInputOutput
-
 from ..appconfig import appconfig
 from .base import BaseService
 from .collection import MediacollectionService
-from .config.models.trigger import triggerType
-from .processing import ActionType, ProcessingService
+from .config.action_ids import JOB, SYSTEM
+from .config.models.trigger import TriggerType
+from .processing import ProcessingService
 from .share import ShareService
 
 logger = logging.getLogger(__name__)
@@ -64,12 +63,13 @@ class PinHandler:
     def __init_new__(self, pin_number, hold_time):
         self.button = Button(pin_number, hold_time=hold_time, bounce_time=DEBOUNCE_TIME)
 
-        self.callbacks: dict[triggerType, list[tuple[Callable[..., None], tuple, dict[str, Any]]]] = {
+        self.callbacks: dict[TriggerType, list[tuple[Callable[..., None], tuple, dict[str, Any]]]] = {
             "pressed": [],
             "released": [],
             "longpress": [],
         }
 
+        self._pressed = False
         self.button.when_activated = self._handle_pressed
         self.button.when_deactivated = self._handle_released
         self.button.when_held = self._handle_longpress
@@ -94,7 +94,7 @@ class PinHandler:
 
         logger.debug(f"closed gpio pin instances {closed_pins}")
 
-    def _handle_event(self, event_type: triggerType):
+    def _handle_event(self, event_type: TriggerType):
         for cb, args, kwargs in self.callbacks[event_type]:
             try:
                 cb(*args, **kwargs)
@@ -103,15 +103,25 @@ class PinHandler:
                 # no reraise!
 
     def _handle_pressed(self):
-        self._handle_event("pressed")
+        self._pressed = True
+        if not self.callbacks["longpress"]:
+            self._handle_event("pressed")
 
     def _handle_released(self):
+        short_press = self._pressed
+        self._pressed = False
+        if self.callbacks["longpress"]:
+            if not short_press:
+                return
+            self._handle_event("pressed")
         self._handle_event("released")
 
     def _handle_longpress(self):
-        self._handle_event("longpress")
+        if self._pressed and self.callbacks["longpress"]:
+            self._pressed = False
+            self._handle_event("longpress")
 
-    def register_callback(self, event_type: triggerType, callback: Callable[..., None], *args, **kwargs):
+    def register_callback(self, event_type: TriggerType, callback: Callable[..., None], *args, **kwargs):
         entry = (callback, args, kwargs)
         if entry not in self.callbacks[event_type]:
             # getattr __name__ and fallback if not avail because magic mocks for testing do not have __name__
@@ -129,14 +139,12 @@ class GpioService(BaseService):
         processing_service: ProcessingService,
         share_service: ShareService,
         mediacollection_service: MediacollectionService,
-        config: GroupHardwareInputOutput | None = None,
     ):
         super().__init__()
 
         self._processing_service = processing_service
         self._share_service = share_service
         self._mediacollection_service = mediacollection_service
-        self._config: GroupHardwareInputOutput = config if config else appconfig.hardwareinputoutput
 
     def _handle_shutdown(self):
         logger.info("Shutting down host")
@@ -146,87 +154,85 @@ class GpioService(BaseService):
         logger.info("Rebooting host")
         subprocess.check_call(["reboot"])
 
-    def _handle_action_button(self, action_type: ActionType, action_index: int):
-        logger.debug(f"trigger callback for {action_type}:{action_index}")
+    def _dispatch(self, actions: dict[str, str]):
+        # Snapshot the state once, even if a callback immediately starts or ends a job.
+        if "job" in actions and self._processing_service.is_user_input_requested():
+            controls = {
+                "job.next": self._processing_service.continue_process,
+                "job.reject": self._processing_service.reject_capture,
+                "job.abort": self._processing_service.abort_process,
+            }
+            controls[actions["job"]]()
+        elif "capture" in actions and not self._processing_service.is_occupied():
+            self._processing_service.trigger_action(actions["capture"])
+        elif "share" in actions:
+            self._share_service.share(self._mediacollection_service.get_item_latest(), actions["share"])
 
-        if not self._processing_service.is_occupied():
-            self._processing_service.trigger_action(action_type, action_index)
-        else:
-            logger.info("ignored gpio action button because there is still a job going on")
-
-    def _handle_share_button(self, action_index: int):
-        logger.debug(f"trigger callback for share:{action_index}")
-
-        mediaitem = self._mediacollection_service.get_item_latest()
-        self._share_service.share(mediaitem, action_index)
-
-    def _handle_processing_next_confirm_button(self):
-        if self._processing_service.is_user_input_requested():
-            logger.info("continue process chosen by gpio input")
-            self._processing_service.continue_process()
-
-    def _handle_processing_reject_button(self):
-        if self._processing_service.is_user_input_requested():
-            logger.info("reject process chosen by gpio input")
-            self._processing_service.reject_capture()
-
-    def _handle_processing_abort_button(self):
-        if self._processing_service.is_user_input_requested():
-            logger.info("abort process chosen by gpio input")
-            self._processing_service.abort_process()
+    @staticmethod
+    def _open_pin(pin: str, hold_time: float):
+        try:
+            return PinHandler(pin, hold_time=hold_time)
+        except BadPinFactory:
+            raise
+        except Exception:
+            logger.exception("Skipping unavailable GPIO pin %s", pin)
+            return None
 
     def init_io(self):
-        shutdown_btn = PinHandler(self._config.gpio_pin_shutdown, hold_time=HOLD_TIME_SHUTDOWN)
-        if shutdown_btn:
-            shutdown_btn.register_callback("longpress", self._handle_shutdown)
+        registry = appconfig.action_registry()
+        share_ids = {key for key, entry in registry.items() if entry and entry[0] == "share"}
+        controls = {"system.shutdown": self._handle_shutdown, "system.reboot": self._handle_reboot}
+        events: dict[tuple[str, TriggerType], dict[str, str]] = {}
+        bindings = list(appconfig.triggers.active_gpio(share_ids))
+        holds = {b.pin.strip() for b in bindings if b.trigger_on == "longpress"}
+        for binding in bindings:
+            target = binding.action_id
+            pin = binding.pin.strip()
+            if target in SYSTEM:
+                button = self._open_pin(pin, hold_time=HOLD_TIME_SHUTDOWN)
+                if button:
+                    button.register_callback("longpress", controls[target])
+                continue
+            if target in JOB:
+                kind = "job"
+            elif registry.get(target):
+                kind = "share" if target in share_ids else "capture"
+            else:
+                logger.warning("Skipping GPIO binding with invalid action %s", target)
+                continue
+            # A short press is dispatched once on release when a hold is configured.
+            event = "pressed" if pin in holds and binding.trigger_on == "released" else binding.trigger_on
+            events.setdefault((pin, event), {})[kind] = target
 
-        reboot_btn = PinHandler(self._config.gpio_pin_reboot, hold_time=HOLD_TIME_SHUTDOWN)
-        if reboot_btn:
-            reboot_btn.register_callback("longpress", self._handle_reboot)
-
-        for action_type in get_args(ActionType):
-            for index, config in enumerate(getattr(appconfig.actions, action_type)):  # here is a typing dissociation, might be addressed later...
-                gpio_trigger = config.trigger.gpio_trigger
-
-                action_btn = PinHandler(gpio_trigger.pin, hold_time=0.6)
-                if action_btn:
-                    action_btn.register_callback(gpio_trigger.trigger_on, self._handle_action_button, action_type, index)
-
-        for index, config in enumerate(appconfig.share.actions):
-            gpio_trigger = config.trigger.gpio_trigger
-
-            share_btn = PinHandler(gpio_trigger.pin, hold_time=0.6)
-            if share_btn:
-                share_btn.register_callback(gpio_trigger.trigger_on, self._handle_share_button, index)
-
-        job_next_btn = PinHandler(self._config.gpio_pin_job_next, hold_time=0.6)
-        if job_next_btn:
-            job_next_btn.register_callback("pressed", self._handle_processing_next_confirm_button)
-
-        job_reject_btn = PinHandler(self._config.gpio_pin_job_reject, hold_time=0.6)
-        if job_reject_btn:
-            job_reject_btn.register_callback("pressed", self._handle_processing_reject_button)
-
-        job_abort_btn = PinHandler(self._config.gpio_pin_job_abort, hold_time=0.6)
-        if job_abort_btn:
-            job_abort_btn.register_callback("pressed", self._handle_processing_abort_button)
+        for (pin, event), actions in events.items():
+            button = self._open_pin(pin, hold_time=0.6)
+            if button:
+                button.register_callback(event, self._dispatch, actions)
 
         logger.info(f"Pins assigned to GPIO {PinHandler.pins_assigned()}")
 
     def start(self):
         super().start()
 
-        if not self._config.gpio_enabled:
+        if not appconfig.triggers.gpio_enabled:
             super().disabled()
             return
 
         try:
             self.init_io()
+            if not PinHandler.pins_assigned():
+                super().disabled()
+                return
         except BadPinFactory:
             # use separate exception without log actual exception because it looks like everything is breaking apart but only gpio is not supported.
             logger.warning("GPIOzero is enabled but could not find a supported pin factory. Hardware is not supported.")
-        except Exception as exc:
-            logger.error(f"init_io failed, GPIO might behave erratic, error: {exc}", exc_info=exc)
+            super().disabled()
+            return
+        except Exception:
+            logger.exception("GPIO initialization failed")
+            PinHandler._teardown()
+            super().disabled()
+            return
 
         logger.info("gpio enabled - listeners installed")
 

@@ -33,7 +33,11 @@ def wait_for_user_input_requested():
 def test_capture(_container: Container):
     """this function processes single images (in contrast to collages or videos)"""
 
-    container.processing_service.trigger_action("image", 0)
+    action_id = appconfig.actions.image[0].id
+    container.information_service.stats_counter_reset(action_id)
+    container.processing_service.trigger_action(action_id)
+    stats = container.information_service._gather_stats_counter()
+    assert [(row.action_type, row.count) for row in stats if row.action_id == action_id] == [("image", 1)]
 
     assert _container.processing_service._workflow_jobmodel is not None
 
@@ -52,7 +56,7 @@ def test_capture_zero_countdown(_container: Container):
     """this function processes single images (in contrast to collages or videos)"""
     appconfig.actions.image[0].jobcontrol.countdown_capture = 0
 
-    _container.processing_service.trigger_action("image", 0)
+    _container.processing_service.trigger_action(appconfig.actions.image[0].id)
 
     assert _container.processing_service._workflow_jobmodel is not None
 
@@ -64,7 +68,7 @@ def test_capture_zero_countdown(_container: Container):
 def test_collage_auto_approval(_container: Container):
     appconfig.actions.collage[0].jobcontrol.ask_approval_each_capture = False
 
-    _container.processing_service.trigger_action("collage", 0)
+    _container.processing_service.trigger_action(appconfig.actions.collage[0].id)
 
     assert _container.processing_service._workflow_jobmodel is not None
 
@@ -86,7 +90,7 @@ def test_collage_manual_approval(_container: Container):
     appconfig.actions.collage[0].jobcontrol.ask_approval_each_capture = True
 
     # starts in separate thread
-    _container.processing_service.trigger_action("collage", 0)
+    _container.processing_service.trigger_action(appconfig.actions.collage[0].id)
 
     # observer that is used to confirm the captures.
     assert _container.processing_service._workflow_jobmodel is not None  # statemachine was created after trigger_action
@@ -110,7 +114,7 @@ def test_collage_manual_abort(_container: Container):
 
     appconfig.actions.collage[0].jobcontrol.ask_approval_each_capture = True
 
-    _container.processing_service.trigger_action("collage", 0)
+    _container.processing_service.trigger_action(appconfig.actions.collage[0].id)
 
     assert _container.processing_service._workflow_jobmodel is not None
 
@@ -129,7 +133,7 @@ def test_collage_manual_abort(_container: Container):
 
 
 def test_animation(_container: Container):
-    _container.processing_service.trigger_action("animation", 0)
+    _container.processing_service.trigger_action(appconfig.actions.animation[0].id)
 
     assert _container.processing_service._workflow_jobmodel is not None
 
@@ -147,7 +151,7 @@ def test_animation(_container: Container):
 def test_video(_container: Container):
     number_of_images_before = _container.mediacollection_service.count()
 
-    _container.processing_service.trigger_action("video", 0)
+    _container.processing_service.trigger_action(appconfig.actions.video[0].id)
     assert _container.processing_service._workflow_jobmodel is not None
     _container.processing_service.wait_until_job_finished()
 
@@ -172,7 +176,7 @@ def test_video(_container: Container):
 
 
 def test_video_stop_early(_container: Container):
-    _container.processing_service.trigger_action("video", 0)
+    _container.processing_service.trigger_action(appconfig.actions.video[0].id)
 
     assert _container.processing_service._workflow_jobmodel is not None
     number_of_images_before = _container.mediacollection_service.count()
@@ -205,7 +209,7 @@ def test_multicamera(_container: Container):
     fileformat_should = appconfig.mediaprocessing.fileformat_multicamera
     number_of_images_before = _container.mediacollection_service.count()
 
-    _container.processing_service.trigger_action("multicamera", 0)
+    _container.processing_service.trigger_action(appconfig.actions.multicamera[0].id)
 
     assert _container.processing_service._workflow_jobmodel is not None
 

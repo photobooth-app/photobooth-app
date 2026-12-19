@@ -2,7 +2,6 @@ import logging
 import platform
 import subprocess
 import sys
-from datetime import datetime
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any, cast
@@ -12,6 +11,8 @@ from sqlalchemy import CursorResult, delete, func, select
 from sqlalchemy.orm import Session
 
 from .. import CACHE_PATH, MEDIA_PATH, RECYCLE_PATH, TMP_PATH
+from ..appconfig import appconfig
+from ..database.counters import increment_counter
 from ..database.database import engine
 from ..database.models import Cacheditem, Mediaitem, ShareLimits, UsageStats
 from ..database.schemas import ShareLimitsPublic, UsageStatsPublic
@@ -62,17 +63,17 @@ class InformationService(BaseService):
         self._cpu_percent_thread.stop()
         super().stopped()
 
-    def stats_counter_reset(self, field: str):
+    def stats_counter_reset(self, action_id: str):
         try:
             with Session(engine) as session:
-                statement = delete(UsageStats).where(UsageStats.action == field)
+                statement = delete(UsageStats).where(UsageStats.action_id == action_id)
                 result = cast(CursorResult, session.execute(statement))
                 session.commit()
 
                 logger.info(f"deleted {result.rowcount} entries from UsageStats")
 
         except Exception as exc:
-            raise RuntimeError(f"failed to reset {field}, error: {exc}") from exc
+            raise RuntimeError(f"failed to reset {action_id}, error: {exc}") from exc
 
     def stats_counter_reset_all(self):
         try:
@@ -85,22 +86,9 @@ class InformationService(BaseService):
         except Exception as exc:
             raise RuntimeError(f"failed to reset statscounter, error: {exc}") from exc
 
-    def stats_counter_increment(self, field):
-        try:
-            with Session(engine) as session:
-                db_field_entry = session.get(UsageStats, field)
-                if not db_field_entry:
-                    # add 0 to db
-                    session.add(UsageStats(action=field))
-
-                statement = select(UsageStats).where(UsageStats.action == field)
-                result = session.scalars(statement).one()
-                result.count += 1
-                result.last_used_at = datetime.now().astimezone()
-                session.add(result)
-                session.commit()
-        except Exception as exc:
-            raise RuntimeError(f"failed to update statscounter, error: {exc}") from exc
+    def stats_counter_increment(self, action_id: str, action_type: str):
+        with Session(engine) as session, session.begin():
+            increment_counter(session, UsageStats, action_id, action_type=action_type)
 
     def get_initial_inforecord(self):
         return SseEventOnetimeInformationRecord(
@@ -148,14 +136,27 @@ class InformationService(BaseService):
             statement = select(ShareLimits)
             results = session.scalars(statement).all()
             # https://stackoverflow.com/questions/77637278/sqlalchemy-model-to-json
-            return [ShareLimitsPublic.model_validate(result) for result in results]
+            names = {action.id: action.name for action in appconfig.share.actions}
+            return [
+                ShareLimitsPublic(
+                    action_id=row.action_id, action=names.get(row.action_id, row.action_id), count=row.count, last_used_at=row.last_used_at
+                )
+                for row in results
+            ]
 
     def _gather_stats_counter(self) -> list[UsageStatsPublic]:
+        registry = appconfig.action_registry()
         with Session(engine) as session:
-            statement = select(UsageStats)
-            results = session.scalars(statement).all()
-            # https://stackoverflow.com/questions/77637278/sqlalchemy-model-to-json
-            return [UsageStatsPublic.model_validate(result) for result in results]
+            return [
+                UsageStatsPublic(
+                    action_id=row.action_id,
+                    action_type=row.action_type,
+                    action=entry[1].name if (entry := registry.get(row.action_id)) else row.action_id,
+                    count=row.count,
+                    last_used_at=row.last_used_at,
+                )
+                for row in session.scalars(select(UsageStats))
+            ]
 
     def _gather_mediacollection(self) -> dict[str, Any]:
         out = {}

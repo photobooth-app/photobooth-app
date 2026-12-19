@@ -3,29 +3,26 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_extra_types.color import Color
 
+from ..action_ids import JOB, SYSTEM, ActionReference, GpioReference
 from ..serializer import HexColor
 
-triggerType = Literal["pressed", "released", "longpress"]
+TriggerType = Literal["pressed", "released", "longpress"]
 
 
-class UiTrigger(BaseModel):
-    """
-    UI trigger configuration.
-    """
+class BaseTrigger(BaseModel):
+    enabled: bool = True
 
-    model_config = ConfigDict(title="UI button configuration")
 
-    show_button: bool = Field(
-        default=True,
-        description="Show the button to trigger the process.",
-    )
+class UiTrigger(BaseTrigger):
+    action_id: ActionReference
+    model_config = ConfigDict(title="UI button")
     title: str = Field(
         default="",
         description="Label used for the button.",
     )
     icon: str = Field(
         default="",
-        description="Icon used for the button (any icon from material icons, see documentation).",
+        description="Material icon name for the button.",
     )
     use_custom_color: bool = Field(
         default=False,
@@ -37,44 +34,37 @@ class UiTrigger(BaseModel):
     )
 
 
-class KeyboardTrigger(BaseModel):
-    """
-    Configure trigger the user can interact with. Sources are GPIO and keyboard.
-    """
-
-    model_config = ConfigDict(title="Keyboard triggers configuration")
-
+class KeyboardTrigger(BaseTrigger):
+    action_id: ActionReference
+    model_config = ConfigDict(title="Keyboard shortcut")
     keycode: str = Field(
         default="",
-        description="Define keyboard keys to trigger actions.",
+        title="Key",
+        json_schema_extra={"uniqueEnabled": ["keycode"]},
+        description="Case-sensitive browser key value, e.g. i, Enter or a single space.",
     )
 
 
-class GpioTrigger(BaseModel):
-    """
-    Configure trigger the user can interact with. Sources are GPIO and keyboard.
-    """
+BCM_PATTERN = r"^(?:[0-9]|1[0-9]|2[0-7])$"
 
-    model_config = ConfigDict(title="GPIO triggers configuration")
 
+class GpioTrigger(BaseTrigger):
+    action_id: GpioReference
+    model_config = ConfigDict(title="GPIO binding")
     pin: str = Field(
         default="",
-        description="GPIO the button is connected to.",
+        description="BCM pin number on the Raspberry Pi 40-pin header (0–27).",
+        json_schema_extra={
+            "gpioBinding": {
+                "pattern": BCM_PATTERN,
+                "system": list(SYSTEM),
+                "job": list(JOB),
+                "share": "share.actions",
+            }
+        },
     )
-
-    trigger_on: triggerType = Field(
+    trigger_on: TriggerType = Field(
         default="pressed",
-        description="Trigger action when button pressed (contact closed), released (contact open after closed) or longpress (hold for 0.6 seconds).",
+        json_schema_extra={"requiresLongpress": list(SYSTEM)},
+        description="With longpress on the same pin, a short press fires on release and a hold fires only longpress.",
     )
-
-
-class Trigger(BaseModel):
-    """
-    Configure trigger the user can interact with. Sources are GPIO and keyboard.
-    """
-
-    model_config = ConfigDict(title="Trigger configuration")
-
-    ui_trigger: UiTrigger = UiTrigger()
-    keyboard_trigger: KeyboardTrigger = KeyboardTrigger()
-    gpio_trigger: GpioTrigger = GpioTrigger()

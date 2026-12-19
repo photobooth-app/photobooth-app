@@ -1,47 +1,17 @@
-import logging
 from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Generic, TypeVar
+from typing import Generic, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, NonNegativeFloat, PositiveInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeFloat, PositiveInt
 from pydantic_extra_types.color import Color
 
+from .. import action_ids
 from ..baseconfig import SaveIssue, new_item_default
 from ..file_suggestions import OptionalImageFile
 from ..models.frameoverlay import FrameOverlay
 from ..models.models import AnimationMergeDefinition, CanvasElement, CollageMergeDefinition, ImageElementConfig, PluginFilters, TextElementConfig
-from ..models.trigger import GpioTrigger, KeyboardTrigger, Trigger, UiTrigger
 from ..models.watermark import Watermark
 from ..serializer import HexColor
-
-logger = logging.getLogger(__name__)
-
-
-def migrate_legacy_texts(data: Any, key_map: dict[str, str]) -> Any:
-    """Move legacy text keys to the canvas elements keys. Texts in legacy configs have no type, so it's set explicitly."""
-    if not isinstance(data, dict):
-        return data
-
-    data = dict(data)
-    for old_key, new_key in key_map.items():
-        if old_key not in data:
-            continue
-
-        old_value = data.pop(old_key)
-        if new_key in data:
-            continue  # new key wins if both are present
-
-        if isinstance(old_value, list):
-            old_value = [{"type": "text", **entry} if isinstance(entry, dict) else entry for entry in old_value]
-            if any(isinstance(entry, dict) and entry.get("rotate", 0) != 0 for entry in old_value):
-                logger.warning(
-                    f"migrated legacy '{old_key}' to '{new_key}'. Rotated texts now rotate around their own center "
-                    "instead of the canvas center, please check their position."
-                )
-
-        data[new_key] = old_value
-
-    return data
 
 
 class SingleImageJobControl(BaseModel):
@@ -188,11 +158,6 @@ class SingleImageProcessing(BaseModel):
     )
     watermark: Watermark = Field(default=Watermark())
 
-    @model_validator(mode="before")
-    @classmethod
-    def migrate_legacy_texts(cls, data: Any) -> Any:
-        return migrate_legacy_texts(data, {"texts_enable": "elements_enable", "texts": "elements"})
-
     def save_issues(self) -> Iterator[SaveIssue]:
         if self.img_background_enable and not self.img_background_file:
             yield SaveIssue(("img_background_file",), "Choose a background image or disable the background.", (("img_background_enable",),))
@@ -284,11 +249,6 @@ class CollageProcessing(BaseModel):
         description="Texts and images (like logos or watermarks) to overlay on final collage. Elements are drawn in list order, later elements on top. Pos_x/Pos_y is the element's top-left corner in pixel starting 0/0 at top-left in image. Rotation is around the element's center. Files need to be located in working directory/userdata/*",
     )
     watermark: Watermark = Field(default=Watermark())
-
-    @model_validator(mode="before")
-    @classmethod
-    def migrate_legacy_texts(cls, data: Any) -> Any:
-        return migrate_legacy_texts(data, {"canvas_texts_enable": "canvas_elements_enable", "canvas_texts": "canvas_elements"})
 
     @classmethod
     def new_collage(cls) -> "CollageProcessing":
@@ -389,12 +349,12 @@ t_PROCESSING = TypeVar("t_PROCESSING")
 class BaseConfigurationSet(BaseModel, Generic[t_JOBCONTROL, t_PROCESSING]):
     name: str = Field(
         default="default action",
-        description="Name to identify, only used for display in admin center.",
+        description="Name shown when assigning triggers. Renaming keeps existing bindings.",
     )
 
     jobcontrol: t_JOBCONTROL
     processing: t_PROCESSING
-    trigger: Trigger
+    id: action_ids.ActionId
 
 
 class SingleImageConfigurationSet(BaseConfigurationSet[SingleImageJobControl, SingleImageProcessing]):
@@ -440,8 +400,9 @@ class GroupActions(BaseModel):
                 name="Image",
                 jobcontrol=SingleImageJobControl(),
                 processing=SingleImageProcessing(),
-                trigger=Trigger(ui_trigger=UiTrigger(title="Image", icon="photo_camera")),
-            )
+                id=action_ids.IMAGE,
+            ),
+            exclude={"id"},
         ),
         default=[
             SingleImageConfigurationSet(
@@ -467,11 +428,8 @@ class GroupActions(BaseModel):
                         )
                     ],
                 ),
-                trigger=Trigger(
-                    ui_trigger=UiTrigger(title="Image", icon="photo_camera"),
-                    gpio_trigger=GpioTrigger(pin="27"),
-                    keyboard_trigger=KeyboardTrigger(keycode="i"),
-                ),
+                name="Image",
+                id=action_ids.IMAGE,
             ),
         ],
         description="Capture single images.",
@@ -483,8 +441,9 @@ class GroupActions(BaseModel):
                 name="Collage",
                 jobcontrol=MultiImageJobControl(),
                 processing=CollageProcessing.new_collage(),
-                trigger=Trigger(ui_trigger=UiTrigger(title="Collage", icon="dashboard")),
-            )
+                id=action_ids.COLLAGE,
+            ),
+            exclude={"id"},
         ),
         default=[
             CollageConfigurationSet(
@@ -541,11 +500,8 @@ class GroupActions(BaseModel):
                         )
                     ],
                 ),
-                trigger=Trigger(
-                    ui_trigger=UiTrigger(title="Collage", icon="auto_awesome_mosaic"),
-                    gpio_trigger=GpioTrigger(pin="22"),
-                    keyboard_trigger=KeyboardTrigger(keycode="c"),
-                ),
+                name="Collage",
+                id=action_ids.COLLAGE,
             )
         ],
         description="Capture collages consist of one or more still images.",
@@ -557,8 +513,9 @@ class GroupActions(BaseModel):
                 name="Animation",
                 jobcontrol=MultiImageJobControl(),
                 processing=AnimationProcessing(merge_definition=[AnimationMergeDefinition(), AnimationMergeDefinition()]),
-                trigger=Trigger(ui_trigger=UiTrigger(title="Animation", icon="animation")),
-            )
+                id=action_ids.ANIMATION,
+            ),
+            exclude={"id"},
         ),
         default=[
             AnimationConfigurationSet(
@@ -582,11 +539,8 @@ class GroupActions(BaseModel):
                         ),
                     ],
                 ),
-                trigger=Trigger(
-                    ui_trigger=UiTrigger(title="Animation", icon="animated_images"),
-                    gpio_trigger=GpioTrigger(pin="24"),
-                    keyboard_trigger=KeyboardTrigger(keycode="g"),
-                ),
+                name="Animation",
+                id=action_ids.ANIMATION,
             ),
         ],
         description="Capture an animation consisting of one or more still images. It's not a video but a low number of still images.",
@@ -598,8 +552,9 @@ class GroupActions(BaseModel):
                 name="Video",
                 jobcontrol=VideoJobControl(),
                 processing=VideoProcessing(),
-                trigger=Trigger(ui_trigger=UiTrigger(title="Video", icon="videocam")),
-            )
+                id=action_ids.VIDEO,
+            ),
+            exclude={"id"},
         ),
         default=[
             VideoConfigurationSet(
@@ -610,11 +565,8 @@ class GroupActions(BaseModel):
                     boomerang_speed=2,
                     video_framerate=15,
                 ),
-                trigger=Trigger(
-                    ui_trigger=UiTrigger(title="Boomerang", icon="movie"),
-                    gpio_trigger=GpioTrigger(pin="25"),
-                    keyboard_trigger=KeyboardTrigger(keycode="v"),
-                ),
+                name="Boomerang",
+                id=action_ids.VIDEO,
             ),
         ],
         description="Capture videos from live streaming backend.",
@@ -626,18 +578,16 @@ class GroupActions(BaseModel):
                 name="Wigglegram",
                 jobcontrol=MulticameraJobControl(),
                 processing=MulticameraProcessing(),
-                trigger=Trigger(ui_trigger=UiTrigger(title="Wigglegram", icon="3d_rotation")),
-            )
+                id=action_ids.MULTICAMERA,
+            ),
+            exclude={"id"},
         ),
         default=[
             MulticameraConfigurationSet(
                 jobcontrol=MulticameraJobControl(),
                 processing=MulticameraProcessing(),
-                trigger=Trigger(
-                    ui_trigger=UiTrigger(title="Wigglegram", icon="3d"),
-                    gpio_trigger=GpioTrigger(pin="12"),
-                    keyboard_trigger=KeyboardTrigger(keycode="w"),
-                ),
+                name="Wigglegram",
+                id=action_ids.MULTICAMERA,
             ),
         ],
         description="Capture wigglegrams from a multicamera backend.",

@@ -2,17 +2,22 @@ import logging
 import shlex
 import subprocess
 from datetime import datetime
+from threading import Lock
 from typing import cast
 
 from sqlalchemy import CursorResult, delete, select
 from sqlalchemy.orm import Session
 
 from ..appconfig import appconfig
+from ..database.counters import increment_counter
 from ..database.database import engine
-from ..database.models import Mediaitem, ShareLimits
+from ..database.models import Mediaitem, ShareLimits, UsageStats
 from ..utils.exceptions import ShareCommandError, ShareParameterError, WrongMediaTypeError
 from ..utils.printer import PrinterStatus, get_printer_status
 from .base import BaseService
+from .config.action_ids import UnknownActionError
+from .config.config_id import ConfigId
+from .config.groups.share import ShareConfigurationSet
 from .sse import sse_service
 from .sse.sse_ import SseEventTranslateableFrontendNotification
 
@@ -24,6 +29,7 @@ MAX_SHARE_INPUT_LENGTH = 4096
 class ShareService(BaseService):
     def __init__(self):
         super().__init__()
+        self._action_locks: dict[str, Lock] = {}
 
     def start(self):
         super().start()
@@ -33,19 +39,21 @@ class ShareService(BaseService):
         super().stop()
         super().stopped()
 
-    def share(self, mediaitem: Mediaitem, config_index: int = 0, parameters: dict[str, str] | None = None):
-        """print mediaitem"""
+    def share(self, mediaitem: Mediaitem, action_id: ConfigId, parameters: dict[str, str] | None = None):
+        """Serialize checks, execution and accounting per action across API and GPIO calls."""
 
+        kind, action_config = appconfig.resolve_action(action_id)
+        if kind != "share":
+            raise UnknownActionError(action_id)
+
+        with self._action_locks.setdefault(action_id, Lock()):
+            self._share(mediaitem, action_config, parameters)
+
+    def _share(self, mediaitem: Mediaitem, action_config: ShareConfigurationSet, parameters: dict[str, str] | None):
+        action_id = action_config.id
         if not appconfig.share.sharing_enabled:
             sse_service.dispatch_event(SseEventTranslateableFrontendNotification(color="negative", message_key="share.service_disabled"))
             raise ConnectionRefusedError("The shareservice is disabled! Please enable it in the admin configuration before use.")
-
-        # get config
-        try:
-            action_config = appconfig.share.actions[config_index]
-        except Exception as exc:
-            logger.critical(f"could not find action configuration with index {config_index}, error {exc}")
-            raise exc
 
         # check for handlesOnlyImages and abort if media_type is not an image
         if action_config.handles_images_only and mediaitem.media_type not in ("image", "collage"):
@@ -62,7 +70,7 @@ class ShareService(BaseService):
         # check counter limit
 
         with Session(engine) as session:
-            statement = select(ShareLimits).where(ShareLimits.action == action_config.name)
+            statement = select(ShareLimits).where(ShareLimits.action_id == action_id)
             results = session.scalars(statement)
             result = results.one_or_none()
 
@@ -219,7 +227,7 @@ class ShareService(BaseService):
             logger.debug(f"stderr={completed_process.stderr.decode(errors='replace')}")
             logger.info(f"command started successfully {mediaitem}")
 
-        updated_current_shares = self.limit_counter_increment(action_config.name)
+        updated_current_shares = self.record_successful_share(action_id)
 
         if action_config.processing.max_shares > 0:
             # quota is enabled.
@@ -238,7 +246,7 @@ class ShareService(BaseService):
     def limit_counter_reset(self, field: str):
         try:
             with Session(engine) as session:
-                statement = delete(ShareLimits).where(ShareLimits.action == field)
+                statement = delete(ShareLimits).where(ShareLimits.action_id == field)
                 result = cast(CursorResult, session.execute(statement))
                 session.commit()
 
@@ -258,25 +266,12 @@ class ShareService(BaseService):
         except Exception as exc:
             raise RuntimeError(f"failed to reset ShareLimits, error: {exc}") from exc
 
-    def limit_counter_increment(self, field: str) -> int:
-        try:
-            with Session(engine) as session:
-                db_entry = session.get(ShareLimits, field)
-                if not db_entry:
-                    # add 0 to db
-                    session.add(ShareLimits(action=field))
-
-                statement = select(ShareLimits).where(ShareLimits.action == field)
-                results = session.scalars(statement)
-                result = results.one()
-                result.count += 1
-                result.last_used_at = datetime.now()
-                session.add(result)
-                session.commit()
-
-                return result.count
-        except Exception as exc:
-            raise RuntimeError(f"failed to update ShareLimits, error: {exc}") from exc
+    def record_successful_share(self, action_id: ConfigId) -> int:
+        # Update both counters in one transaction. Their resets remain independent.
+        with Session(engine) as session, session.begin():
+            increment_counter(session, UsageStats, action_id, action_type="share")
+            increment_counter(session, ShareLimits, action_id)
+            return session.scalars(select(ShareLimits.count).where(ShareLimits.action_id == action_id)).one()
 
     def is_quota_exceeded(self, current_shares: int, max_shares: int) -> bool:
         if max_shares > 0 and current_shares >= max_shares:

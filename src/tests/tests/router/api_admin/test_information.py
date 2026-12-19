@@ -14,17 +14,18 @@ def test_get_stats_reset(client_authenticated: TestClient):
     assert response.status_code == 204
 
 
-def test_get_limits_reset(client_authenticated: TestClient):
-    response = client_authenticated.get("/admin/information/cntr/reset/image")
+def test_get_stats_reset_action(client_authenticated: TestClient):
+    assert client_authenticated.get("/admin/information/cntr/reset/image").status_code == 422
+    response = client_authenticated.get("/admin/information/cntr/reset/Image001")
     assert response.status_code == 204
 
 
-def test_get_limits_reset_error(client_authenticated: TestClient):
+def test_get_stats_reset_action_error(client_authenticated: TestClient):
     error_mock = mock.MagicMock()
     error_mock.side_effect = Exception()
 
     with patch.object(InformationService, "stats_counter_reset", error_mock):
-        response = client_authenticated.get("/admin/information/cntr/reset/mockexctest")
+        response = client_authenticated.get("/admin/information/cntr/reset/Mock0001")
         assert response.status_code == 500
 
 

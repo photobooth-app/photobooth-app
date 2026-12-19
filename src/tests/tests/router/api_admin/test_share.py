@@ -25,13 +25,13 @@ def test_get_stats_reset_all_error(client_authenticated: TestClient):
 
 
 def test_get_limits_reset(client_authenticated: TestClient):
-    container.share_service.limit_counter_increment("test_case")
-    response = client_authenticated.get("/admin/share/cntr/reset/test_case")
+    container.share_service.record_successful_share("Test0001")
+    response = client_authenticated.get("/admin/share/cntr/reset/Test0001")
     assert response.status_code == 204
 
 
 def test_get_limits_reset_nonexistant_failsilent(client_authenticated: TestClient):
-    response = client_authenticated.get("/admin/share/cntr/reset/test_case_does_not_exist")
+    response = client_authenticated.get("/admin/share/cntr/reset/Absent01")
     assert response.status_code == 204
 
 
@@ -40,5 +40,5 @@ def test_get_limits_reset_error(client_authenticated: TestClient):
     error_mock.side_effect = Exception()
 
     with patch.object(ShareService, "limit_counter_reset", error_mock):
-        response = client_authenticated.get("/admin/share/cntr/reset/mockexctest")
+        response = client_authenticated.get("/admin/share/cntr/reset/Mock0001")
         assert response.status_code == 500

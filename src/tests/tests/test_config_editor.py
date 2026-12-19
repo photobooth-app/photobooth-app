@@ -10,6 +10,7 @@ from photobooth.plugins.synchronizer.config import SynchronizerConfig
 from photobooth.services.config.groups.actions import MulticameraProcessing, MultiImageJobControl, VideoProcessing
 from photobooth.services.config.groups.cameras import GroupBackend, GroupCameraPicamera2, GroupCameraPyav, GroupCameras, GroupCameraV4l2
 from photobooth.services.config.groups.share import ShareProcessing
+from photobooth.services.config.migrations.cameras import migrate_indices
 from photobooth.services.config.models.models import AnimationMergeDefinition, ImageElementConfig, TextElementConfig
 
 
@@ -27,18 +28,13 @@ def test_new_items_can_be_saved_without_copying_demo_actions():
     config = AppConfig()
     schema = config.get_schema()["properties"]
     data = config.get_current(True)
+    counter = 0
     for group, lists in (("actions", data["actions"]), ("cameras", ["group_backends"]), ("share", ["actions"])):
         for name in lists:
             item = schema[group]["properties"][name]["items"]["default"]
-            if group == "cameras":
-                assert "id" not in item
-                item = item.copy()
-                item["id"] = "Added001"
-            data[group][name].append(item)
-            if "trigger" in item:
-                assert item["trigger"]["ui_trigger"]["title"]
-                assert not item["trigger"]["keyboard_trigger"]["keycode"]
-                assert not item["trigger"]["gpio_trigger"]["pin"]
+            assert "id" not in item and "trigger" not in item
+            counter += 1
+            data[group][name].append({**item, "id": f"Added{counter:03}"})
 
     result = AppConfig.model_validate(data)
     result.validate_for_save()
@@ -92,6 +88,11 @@ def test_invalid_legacy_settings_load_but_cannot_be_saved():
     config.actions.image[0].processing.elements_enable = False
     config.actions.image[0].processing.watermark.enable = False
     config.actions.collage.clear()
+    with pytest.raises(ValidationError) as dangling:
+        config.validate_for_save()
+    assert {error["loc"] for error in dangling.value.errors()} == {("triggers", group, 1, "action_id") for group in ("buttons", "keyboard", "gpio")}
+    for bindings in (config.triggers.buttons, config.triggers.keyboard, config.triggers.gpio):
+        bindings.pop(1)
     config.validate_for_save()
 
 
@@ -219,8 +220,8 @@ def test_legacy_camera_file_is_migrated_on_save(tmp_path):
 def test_camera_migration_is_stable_and_uses_enabled_order():
     old = {"backend_config": {"backend_type": "VirtualCamera"}}
     data = {"group_backends": [{**old, "enabled": False}, old, {**old, "id": "Existing"}], "index_backend_video": 1}
-    cameras = GroupCameras.model_validate(data)
-    assert cameras == GroupCameras.model_validate(data)
+    cameras = GroupCameras.model_validate(migrate_indices(data))
+    assert cameras == GroupCameras.model_validate(migrate_indices(data))
     assert "id" not in old
     assert cameras.backend_stills_id == cameras.backend_multicam_id == cameras.group_backends[1].id
     assert cameras.backend_video_id == "Existing"
@@ -232,7 +233,7 @@ def test_camera_migration_is_stable_and_uses_enabled_order():
 
 @pytest.mark.parametrize("index", [-1, 1])
 def test_unresolved_legacy_camera_needs_repair(index):
-    cameras = GroupCameras.model_validate({"index_backend_video": index})
+    cameras = GroupCameras.model_validate(migrate_indices({"index_backend_video": index}))
     assert [issue.path for issue in cameras.save_issues()] == [("backend_video_id",)]
 
 

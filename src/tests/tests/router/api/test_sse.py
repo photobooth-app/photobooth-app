@@ -2,6 +2,7 @@ import logging
 
 from fastapi.testclient import TestClient
 
+from photobooth.appconfig import appconfig
 from photobooth.container import container
 
 logger = logging.getLogger(name=None)
@@ -15,7 +16,7 @@ def test_sse_stream1(client: TestClient):
     ping_counter = 0
 
     # start a job so there will be some Process StateInfo
-    container.processing_service.trigger_action("image", 0)
+    container.processing_service.trigger_action(appconfig.actions.image[0].id)
 
     # with httpx2.Client(transport=SSETransport()) as client:
     with client.stream("GET", "/sse") as response:

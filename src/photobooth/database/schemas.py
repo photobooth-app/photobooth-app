@@ -10,6 +10,8 @@ from .types import MediaitemTypes
 class UsageStatsPublic(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    action_id: str
+    action_type: str
     action: str
     count: int
     last_used_at: datetime
@@ -18,6 +20,7 @@ class UsageStatsPublic(BaseModel):
 class ShareLimitsPublic(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
+    action_id: str
     action: str
     count: int
     last_used_at: datetime

@@ -8,7 +8,7 @@ from unittest.mock import Mock
 import pytest
 
 from photobooth.services.acquisition import AcquisitionService
-from photobooth.services.config.groups.actions import SingleImageConfigurationSet, SingleImageJobControl, SingleImageProcessing, Trigger
+from photobooth.services.config.groups.actions import SingleImageConfigurationSet, SingleImageJobControl, SingleImageProcessing
 from photobooth.services.processor import base as processor_base
 from photobooth.services.processor.image import JobModelImage
 from photobooth.services.processor.models import Capture, CaptureSet
@@ -21,7 +21,7 @@ def test_export_includes_image_preview_capture_id():
         SingleImageConfigurationSet(
             jobcontrol=SingleImageJobControl(),
             processing=SingleImageProcessing(),
-            trigger=Trigger(),
+            id="Image001",
         ),
         Mock(spec=AcquisitionService),
     )
@@ -36,7 +36,7 @@ def test_on_enter_capture_moves_capture_to_original(monkeypatch: pytest.MonkeyPa
         SingleImageConfigurationSet(
             jobcontrol=SingleImageJobControl(),
             processing=SingleImageProcessing(),
-            trigger=Trigger(),
+            id="Image001",
         ),
         Mock(spec=AcquisitionService),
     )
@@ -61,7 +61,7 @@ def test_complete_phase1image_uses_captured_original(monkeypatch: pytest.MonkeyP
         SingleImageConfigurationSet(
             jobcontrol=SingleImageJobControl(),
             processing=SingleImageProcessing(),
-            trigger=Trigger(),
+            id="Image001",
         ),
         Mock(spec=AcquisitionService),
     )
@@ -104,7 +104,7 @@ def test_jobmodel_start_count(_acqs: AcquisitionService):
         SingleImageConfigurationSet(
             jobcontrol=SingleImageJobControl(countdown_capture=countdown_time),
             processing=SingleImageProcessing(),
-            trigger=Trigger(),
+            id="Image001",
         ),
         _acqs,
     )
@@ -129,7 +129,7 @@ def test_jobmodel_start_count_zero(_acqs: AcquisitionService):
         SingleImageConfigurationSet(
             jobcontrol=SingleImageJobControl(countdown_capture=countdown_time),
             processing=SingleImageProcessing(),
-            trigger=Trigger(),
+            id="Image001",
         ),
         _acqs,
     )
@@ -154,7 +154,7 @@ def test_jobmodel_start_count_equal(_acqs: AcquisitionService):
         SingleImageConfigurationSet(
             jobcontrol=SingleImageJobControl(countdown_capture=countdown_time),
             processing=SingleImageProcessing(),
-            trigger=Trigger(),
+            id="Image001",
         ),
         _acqs,
     )
@@ -179,7 +179,7 @@ def test_jobmodel_start_count_bigger_offset(_acqs: AcquisitionService):
         SingleImageConfigurationSet(
             jobcontrol=SingleImageJobControl(countdown_capture=countdown_time),
             processing=SingleImageProcessing(),
-            trigger=Trigger(),
+            id="Image001",
         ),
         _acqs,
     )

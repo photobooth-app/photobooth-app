@@ -3,7 +3,6 @@ from collections.abc import Mapping
 from queue import Empty, Full, Queue
 from threading import Event as threadingEvent
 from threading import Thread
-from typing import Literal
 from uuid import UUID
 
 from statemachine import Event, State
@@ -15,6 +14,8 @@ from ..utils.exceptions import ProcessMachineOccupiedError
 from .acquisition import AcquisitionService
 from .base import BaseService
 from .collection import MediacollectionService
+from .config.action_ids import ActionType, UnknownActionError
+from .config.config_id import ConfigId
 from .config.groups.actions import MultiImageJobControl
 from .information import InformationService
 from .processor.animation import JobModelAnimation
@@ -31,7 +32,6 @@ from .sse.sse_ import SseEventProcessStateinfo, SseEventTranslateableFrontendNot
 logger = logging.getLogger(__name__)
 
 
-ActionType = Literal["image", "collage", "animation", "video", "multicamera"]
 JobModelType = JobModelImage | JobModelCollage | JobModelAnimation | JobModelVideo | JobModelMulticamera
 ACTION_TO_MODEL: Mapping[ActionType, type[JobModelType]] = {
     "image": JobModelImage,
@@ -212,16 +212,19 @@ class ProcessingService(BaseService):
             target = next(iter(self._workflow_jobmodel._status_sm.configuration))
             sse_service.dispatch_event(SseEventProcessStateinfo(source=source.id, target=target.id, jobmodel=self._workflow_jobmodel.export()))
 
-    def trigger_action(self, action_type: ActionType, action_index: int = 0):
+    def trigger_action(self, action_id: ConfigId):
+        action_type, action = appconfig.resolve_action(action_id)
+        if action_type == "share":
+            raise UnknownActionError(action_id)
         ## preflight checks
         self._check_occupied()
 
         jobmodel = ACTION_TO_MODEL[action_type](
-            configuration_set=getattr(appconfig.actions, action_type)[action_index],
+            configuration_set=action,
             acquisition_service=self._acquisition_service,
         )
 
-        logger.info(f"trigger {action_type=}, {action_index=}, starting job model: {jobmodel=}")
+        logger.info(f"trigger {action_type=}, {action_id=}, starting job model: {jobmodel=}")
         self._workflow_jobmodel = jobmodel
 
         # add listener to the job
@@ -233,7 +236,7 @@ class ProcessingService(BaseService):
         self._process_thread = Thread(name="_processingservice_thread", target=self._process_fun, args=(), daemon=True)
         self._process_thread.start()
 
-        self._information_service.stats_counter_increment(action_type)
+        self._information_service.stats_counter_increment(action_id, action_type)
 
     def wait_until_job_finished(self):
         if self._process_thread is None:

@@ -11,15 +11,18 @@ from pydantic import PrivateAttr
 from pydantic_settings import SettingsConfigDict
 
 from ... import CONFIG_PATH
+from .action_ids import CAPTURE_TYPES, UnknownActionError
 from .baseconfig import BaseConfig, SaveIssue
+from .config_id import ConfigId
 from .groups.actions import GroupActions
 from .groups.cameras import GroupCameras
 from .groups.common import GroupCommon
-from .groups.hardwareinputoutput import GroupHardwareInputOutput
 from .groups.mediaprocessing import GroupMediaprocessing
 from .groups.misc import GroupMisc
 from .groups.share import GroupShare
+from .groups.triggers import GroupTriggers, default_triggers
 from .groups.uisettings import GroupUiSettings
+from .migrations import AppJsonSource
 
 logger = logging.getLogger(__name__)
 
@@ -46,13 +49,41 @@ class AppConfig(BaseConfig):
     common: GroupCommon = GroupCommon()
     actions: GroupActions = GroupActions()
     share: GroupShare = GroupShare()
+    triggers: GroupTriggers = default_triggers()
     mediaprocessing: GroupMediaprocessing = GroupMediaprocessing()
     uisettings: GroupUiSettings = GroupUiSettings()
     cameras: GroupCameras = GroupCameras()
-    hardwareinputoutput: GroupHardwareInputOutput = GroupHardwareInputOutput()
     misc: GroupMisc = GroupMisc()
 
+    json_source = AppJsonSource
+
+    def action_lists(self):
+        for kind in CAPTURE_TYPES:
+            yield kind, getattr(self.actions, kind)
+        yield "share", self.share.actions
+
+    def action_registry(self):
+        registry = {}
+        for kind, actions in self.action_lists():
+            for action in actions:
+                registry[action.id] = (kind, action) if action.id not in registry else None
+        return registry
+
+    def resolve_action(self, action_id: ConfigId):
+        match = self.action_registry().get(action_id)
+        if match is None:
+            raise UnknownActionError(action_id)
+        return match
+
     def save_issues(self) -> Iterator[SaveIssue]:
+        registry = self.action_registry()
+        for kind, actions in self.action_lists():
+            if any(registry[action.id] is None for action in actions):
+                path = ("share", "actions") if kind == "share" else ("actions", kind)
+                yield SaveIssue(path, "Action IDs must be unique across capture and share actions.")
+        targets = {key: entry[0] for key, entry in registry.items() if entry}
+        for issue in self.triggers.save_issues(targets):
+            yield issue.prefixed("triggers")
         overlay = self.uisettings.livestream_frameoverlay
         if overlay.enable and not overlay.image:
             yield SaveIssue(

@@ -1,32 +1,31 @@
 import logging
 import time
 from collections.abc import Generator
-from typing import cast, get_args
+from typing import cast
 from unittest.mock import MagicMock, patch
 
 import pytest
 from gpiozero.pins.mock import MockPin
 
 from photobooth.appconfig import appconfig
-from photobooth.services.config.groups.hardwareinputoutput import GroupHardwareInputOutput
 from photobooth.services.gpio import DEBOUNCE_TIME, HOLD_TIME_REBOOT, HOLD_TIME_SHUTDOWN, GpioService, PinHandler
-from photobooth.services.processing import ActionType
 
 logger = logging.getLogger(name=None)
 
 
-@pytest.fixture(scope="module")
-def gpio_service():
+@pytest.fixture
+def gpio_service(monkeypatch):
     # ensure GPIO is enabled
-    cfg = GroupHardwareInputOutput(gpio_enabled=True)
+    monkeypatch.setattr(appconfig.triggers, "gpio_enabled", True)
 
     # mock dependencies
     processing = MagicMock()
     processing.is_occupied.return_value = False
+    processing.is_user_input_requested.return_value = False
     share = MagicMock()
     mediacollection = MagicMock()
 
-    service = GpioService(processing, share, mediacollection, cfg)
+    service = GpioService(processing, share, mediacollection)
 
     # reset PinHandler global state
     PinHandler._teardown()
@@ -110,7 +109,7 @@ def test_pinhandler_register_longpress(pinhandler1: PinHandler):
 @patch("subprocess.check_call")
 def test_button_shutdown(mock_check_call, gpio_service):
     service, processing, share, mediacollection = gpio_service
-    ph = PinHandler(service._config.gpio_pin_shutdown)
+    ph = PinHandler(17)
     assert ph  # only assert because we assume always to have this configured and tested
 
     cast(MockPin, ph.button.pin).drive_low()
@@ -127,7 +126,7 @@ def test_button_reboot(mock_check_call, gpio_service):
     service, processing, share, mediacollection = gpio_service
     # assert _container.gpio_service.reboot_btn
     # emulate gpio active low driven (simulates button press)
-    ph = PinHandler(service._config.gpio_pin_reboot)
+    ph = PinHandler(18)
     assert ph  # only assert because we assume always to have this configured and tested
 
     cast(MockPin, ph.button.pin).drive_low()
@@ -142,32 +141,63 @@ def test_button_reboot(mock_check_call, gpio_service):
 def test_action_buttons(gpio_service):
     service, processing, share, mediacollection = gpio_service
 
-    for action_type in get_args(ActionType):
-        for index, config in enumerate(getattr(appconfig.actions, action_type)):
-            pin = config.trigger.gpio_trigger.pin
-            if not pin:
-                continue
+    for binding in appconfig.triggers.gpio:
+        if "." in binding.action_id:
+            continue
+        kind, _ = appconfig.resolve_action(binding.action_id)
+        ph = PinHandler(binding.pin)
+        assert ph
+        cast(MockPin, ph.button.pin).drive_low()
+        time.sleep(DEBOUNCE_TIME + 0.1)
+        if kind == "share":
+            share.share.assert_any_call(mediacollection.get_item_latest(), binding.action_id)
+        else:
+            processing.trigger_action.assert_any_call(binding.action_id)
+    assert share.share.called and processing.trigger_action.called
 
-            ph = PinHandler(pin)
-            assert ph
 
-            # simulate button press
-            cast(MockPin, ph.button.pin).drive_low()
-            time.sleep(DEBOUNCE_TIME + 0.1)
+def test_paired_press_and_hold_are_exclusive(pinhandler1: PinHandler):
+    callback = MagicMock()
+    pinhandler1.register_callback("pressed", callback, "short")
+    pinhandler1.register_callback("longpress", callback, "long")
+    pinhandler1._handle_pressed()
+    callback.assert_not_called()
+    pinhandler1._handle_released()
+    callback.assert_called_once_with("short")
+    callback.reset_mock()
+    pinhandler1._handle_pressed()
+    pinhandler1._handle_longpress()
+    pinhandler1._handle_released()
+    callback.assert_called_once_with("long")
 
-            processing.trigger_action.assert_any_call(action_type, index)
+
+@pytest.mark.parametrize(("pin", "method"), [("27", "continue_process"), ("22", "reject_capture"), ("20", "abort_process")])
+def test_gpio_job_inputs_do_not_start_capture(gpio_service, pin, method):
+    _, processing, _, _ = gpio_service
+    processing.is_user_input_requested.return_value = True
+    handler = PinHandler(pin)
+    assert handler
+    handler._handle_pressed()
+    handler._handle_released()
+    getattr(processing, method).assert_called_once_with()
+    processing.trigger_action.assert_not_called()
 
 
-def test_button_share(gpio_service):
-    service, processing, share, mediacollection = gpio_service
+def test_unavailable_pin_does_not_block_other_inputs(monkeypatch):
+    monkeypatch.setattr(appconfig.triggers, "gpio_enabled", True)
+    service = GpioService(MagicMock(), MagicMock(), MagicMock())
+    original = PinHandler.__init_new__
 
-    for index, config in enumerate(appconfig.share.actions):
-        ph = PinHandler(config.trigger.gpio_trigger.pin)
-        if ph:
-            cast(MockPin, ph.button.pin).drive_low()
+    def fail_one(self, pin, hold_time):
+        if pin == "17":
+            raise ValueError("unavailable")
+        original(self, pin, hold_time)
 
-            # wait debounce time
-            time.sleep(DEBOUNCE_TIME + 0.1)
-            share.share.assert_any_call(mediacollection.get_item_latest(), index)
-
-    assert share.share.called
+    monkeypatch.setattr(PinHandler, "__init_new__", fail_one)
+    try:
+        service.start()
+        assert "17" not in PinHandler.pins_assigned()
+        assert "18" in PinHandler.pins_assigned()
+        assert "27" in PinHandler.pins_assigned()
+    finally:
+        service.stop()

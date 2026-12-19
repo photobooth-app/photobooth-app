@@ -6,6 +6,7 @@ from unittest.mock import patch
 import pytest
 from gpiozero.pins.mock import MockPin
 
+from photobooth.appconfig import appconfig
 from photobooth.container import Container, container
 from photobooth.plugins.gpio_lights.gpio_lights import GpioLights
 
@@ -31,7 +32,7 @@ def test_hooks_integration(_container: Container):
 
     mock_hookimpl = get_impl_func_for_plugin(gpio_lights_plugin, _container.pluginmanager_service.pm.hook.sm_on_enter_state)
     with patch.object(mock_hookimpl, "function") as mock_hook:
-        _container.processing_service.trigger_action("image", 0)
+        _container.processing_service.trigger_action(appconfig.actions.image[0].id)
         _container.processing_service.wait_until_job_finished()
 
         mock_hook.assert_called()
@@ -44,7 +45,7 @@ def test_light_switched_during_process(_container: Container):
     pin = cast(MockPin, gpio_lights_plugin._digital_output_devices[0].pin)
     pin.clear_states()
 
-    _container.processing_service.trigger_action("image", 0)
+    _container.processing_service.trigger_action(appconfig.actions.image[0].id)
     _container.processing_service.wait_until_job_finished()
 
     # could use also pin.assert_states but strict is false and so it would not fail if more states are present.
@@ -61,7 +62,7 @@ def test_light_switched_during_process_turn_off_after_capture(_container: Contai
     pin = cast(MockPin, gpio_lights_plugin._digital_output_devices[0].pin)
     pin.clear_states()
 
-    _container.processing_service.trigger_action("collage", 0)
+    _container.processing_service.trigger_action(appconfig.actions.collage[0].id)
     _container.processing_service.wait_until_job_finished()
 
     # could use also pin.assert_states but strict is false and so it would not fail if more states are present.
@@ -72,7 +73,7 @@ def test_light_switched_during_process_turn_off_after_capture(_container: Contai
 
     gpio_lights_plugin._digital_output_devices[0]._events = ["on@countdown_start", "off@after_finished"]
 
-    _container.processing_service.trigger_action("collage", 0)
+    _container.processing_service.trigger_action(appconfig.actions.collage[0].id)
     _container.processing_service.wait_until_job_finished()
 
     # could use also pin.assert_states but strict is false and so it would not fail if more states are present.

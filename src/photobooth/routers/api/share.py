@@ -7,6 +7,8 @@ from ...appconfig import appconfig
 from ...container import container
 from ...database.models import Mediaitem
 from ...plugins import pm as pluggy_pm
+from ...services.config.action_ids import UnknownActionError
+from ...services.config.config_id import ConfigId
 from ...utils.exceptions import ShareCommandError, ShareParameterError, WrongMediaTypeError
 from ...utils.linkcheck import filter_reachable
 
@@ -14,9 +16,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/share", tags=["share"])
 
 
-def _share(mediaitem: Mediaitem, index: int, parameters: dict[str, str] | None):
+def _share(mediaitem: Mediaitem, action_id: ConfigId, parameters: dict[str, str] | None):
     try:
-        container.share_service.share(mediaitem, index, parameters)
+        container.share_service.share(mediaitem, action_id, parameters)
+    except UnknownActionError as exc:
+        raise HTTPException(status_code=404, detail="Unknown action ID") from exc
     except ShareParameterError as exc:
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail=str(exc)) from exc
     except ShareCommandError as exc:
@@ -28,24 +32,23 @@ def _share(mediaitem: Mediaitem, index: int, parameters: dict[str, str] | None):
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"Something went wrong, Exception: {exc}") from exc
 
 
-@router.post("/actions/{index}")
-@router.post("/actions/latest/{index}")
-def api_share_latest(index: int = 0, parameters: dict[str, str] | None = None):
+@router.post("/actions/latest/{action_id}")
+def api_share_latest(action_id: ConfigId, parameters: dict[str, str] | None = None):
     try:
         latest_mediaitem = container.mediacollection_service.get_item_latest()
     except FileNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"File not found: {exc}") from exc
 
-    _share(latest_mediaitem, index, parameters)
+    _share(latest_mediaitem, action_id, parameters)
 
 
-@router.post("/actions/{id}/{index}")
-def api_share_item_id(id: UUID, index: int = 0, parameters: dict[str, str] | None = None):
+@router.post("/actions/{mediaitem_id}/{action_id}")
+def api_share_item_id(mediaitem_id: UUID, action_id: ConfigId, parameters: dict[str, str] | None = None):
     try:
-        requested_mediaitem = container.mediacollection_service.get_item(id)
+        requested_mediaitem = container.mediacollection_service.get_item(mediaitem_id)
     except FileNotFoundError as exc:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"File not found: {exc}") from exc
-    _share(requested_mediaitem, index, parameters)
+    _share(requested_mediaitem, action_id, parameters)
 
 
 @router.get("/download/{id}")
