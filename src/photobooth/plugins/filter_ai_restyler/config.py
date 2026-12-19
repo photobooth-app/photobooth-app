@@ -1,5 +1,5 @@
 from collections.abc import Iterator
-from typing import Annotated, Literal
+from typing import Literal
 
 from pydantic import (
     BaseModel,
@@ -19,13 +19,12 @@ from pydantic_settings import SettingsConfigDict
 
 from ... import CONFIG_PATH
 from ...services.config.baseconfig import BaseConfig, SaveIssue
+from ...services.config.file_suggestions import ImageFile, OptionalImageFile
 from ...services.config.serializer import contextual_serializer_password
 from .models import ModelId
 
 MAX_REFERENCE_IMAGES = 3
 REFERENCE_IMAGE_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp")
-
-ReferenceImage = Annotated[FilePath, Field(json_schema_extra={"list_api": "/api/admin/enumerate/userfiles"})]
 
 
 class AiStyle(BaseModel):
@@ -37,7 +36,7 @@ class AiStyle(BaseModel):
     )
     name: str = Field(description="Display name of the style.")
     prompt: str = Field(description="Complete prompt of the style sent to the model.")
-    reference_images: list[ReferenceImage] = Field(
+    reference_images: list[ImageFile] = Field(
         default=[],
         max_length=MAX_REFERENCE_IMAGES,
         description=f"Optional style reference images (up to {MAX_REFERENCE_IMAGES}, jpg, png or webp) sent along with the photo, "
@@ -48,10 +47,9 @@ class AiStyle(BaseModel):
         default="", description="Optional negative prompt. Only used by ComfyUI workflows with a {{negative_prompt}} placeholder."
     )
     userselectable: bool = Field(default=True, description="Users can choose this style in the gallery.")
-    preview_image: FilePath | None = Field(
+    preview_image: OptionalImageFile = Field(
         default=None,
         description="Optional sample image shown as the preview in the filter selection. The image is center-cropped to the photo's aspect ratio without resizing. If empty, the preview shipped with the plugin for this style id is used. No AI request is made for previews.",
-        json_schema_extra={"list_api": "/api/admin/enumerate/userfiles"},
     )
 
     @field_validator("reference_images")

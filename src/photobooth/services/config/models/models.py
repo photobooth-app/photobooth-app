@@ -1,10 +1,11 @@
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Discriminator, Field, FilePath, NonNegativeInt, PositiveInt, Tag
+from pydantic import BaseModel, ConfigDict, Discriminator, Field, NonNegativeInt, PositiveInt, Tag
 from pydantic_extra_types.color import Color
 
 from ...mediaprocessing.steps.image import PluginFilters
+from ..file_suggestions import OptionalFontFile, OptionalImageFile
 from ..serializer import HexColor
 
 
@@ -29,10 +30,7 @@ class TextElementConfig(BaseModel):
         description="Rotate the text around its own center. Positive numbers rotate counterclockwise, negative clockwise.",
     )
     font_size: PositiveInt = 40
-    font: FilePath | None = Field(
-        default=Path("userdata/demoassets/fonts/Roboto-Bold.ttf"),
-        json_schema_extra={"list_api": "/api/admin/enumerate/userfiles"},
-    )
+    font: OptionalFontFile = Path("userdata/demoassets/fonts/Roboto-Bold.ttf")
     color: HexColor = Color("#cd1c18")
 
 
@@ -40,10 +38,9 @@ class ImageElementConfig(BaseModel):
     model_config = ConfigDict(title="Image")
 
     type: Literal["image"] = "image"
-    image: FilePath | None = Field(
+    image: OptionalImageFile = Field(
         default=None,
         description="Image to place, for example a logo or watermark. Transparent PNGs are supported. File needs to be located in working directory/userdata/*",
-        json_schema_extra={"list_api": "/api/admin/enumerate/userfiles"},
     )
     pos_x: NonNegativeInt = Field(
         default=50,
@@ -115,10 +112,9 @@ class CollageMergeDefinition(BaseModel):
         default=0,
         description="Rotate the image before merging. Positive numbers rotate counterclockwise, negative clockwise.",
     )
-    predefined_image: FilePath | None = Field(
+    predefined_image: OptionalImageFile = Field(
         default=None,
         description="Use a predefined image instead of a capture from camera for static content.",
-        json_schema_extra={"list_api": "/api/admin/enumerate/userfiles"},
     )
     image_filter: PluginFilters = Field(
         default=PluginFilters("original"),
@@ -127,9 +123,8 @@ class CollageMergeDefinition(BaseModel):
 
 class AnimationMergeDefinition(BaseModel):
     duration: PositiveInt = 2000
-    predefined_image: FilePath | None = Field(
+    predefined_image: OptionalImageFile = Field(
         default=None,
-        json_schema_extra={"list_api": "/api/admin/enumerate/userfiles"},
     )
     image_filter: PluginFilters = Field(
         default=PluginFilters("original"),

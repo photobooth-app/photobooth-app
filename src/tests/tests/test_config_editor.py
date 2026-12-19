@@ -5,12 +5,22 @@ from pydantic import ValidationError
 from pydantic_settings import SettingsConfigDict
 
 from photobooth.appconfig import AppConfig
-from photobooth.plugins.filter_ai_restyler.config import ComfyUIProviderConfig, FilterAiRestylerConfig
+from photobooth.plugins.filter_ai_restyler.config import AiStyle, ComfyUIProviderConfig, FilterAiRestylerConfig
 from photobooth.plugins.synchronizer.config import SynchronizerConfig
 from photobooth.services.config.groups.actions import MulticameraProcessing, MultiImageJobControl, VideoProcessing
 from photobooth.services.config.groups.cameras import GroupBackend, GroupCameraPicamera2, GroupCameraPyav, GroupCameras, GroupCameraV4l2
 from photobooth.services.config.groups.share import ShareProcessing
 from photobooth.services.config.models.models import AnimationMergeDefinition, ImageElementConfig, TextElementConfig
+
+
+def test_file_suggestions_in_editor_schema():
+    files = "/api/admin/enumerate/userfiles"
+    assert TextElementConfig.model_json_schema()["properties"]["font"]["list_api"] == f"{files}/fonts"
+    assert ImageElementConfig.model_json_schema()["properties"]["image"]["list_api"] == f"{files}/images"
+    style = AiStyle.model_json_schema()["properties"]
+    assert style["preview_image"]["list_api"] == f"{files}/images"
+    assert style["reference_images"]["items"]["list_api"] == f"{files}/images"
+    assert ComfyUIProviderConfig.model_json_schema()["properties"]["workflow_file"]["list_api"] == files
 
 
 def test_new_items_can_be_saved_without_copying_demo_actions():

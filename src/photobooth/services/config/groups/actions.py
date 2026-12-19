@@ -3,10 +3,11 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Generic, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, FilePath, NonNegativeFloat, PositiveInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeFloat, PositiveInt, model_validator
 from pydantic_extra_types.color import Color
 
 from ..baseconfig import SaveIssue, new_item_default
+from ..file_suggestions import OptionalImageFile
 from ..models.frameoverlay import FrameOverlay
 from ..models.models import AnimationMergeDefinition, CanvasElement, CollageMergeDefinition, ImageElementConfig, PluginFilters, TextElementConfig
 from ..models.trigger import GpioTrigger, KeyboardTrigger, Trigger, UiTrigger
@@ -162,10 +163,9 @@ class SingleImageProcessing(BaseModel):
         default=False,
         description="Add image from file to background (useful only if image is extended or background removed)",
     )
-    img_background_file: FilePath | None = Field(
+    img_background_file: OptionalImageFile = Field(
         default=None,
         description="Image file to use as background filling transparent area. File needs to be located in working directory/userdata/*",
-        json_schema_extra={"list_api": "/api/admin/enumerate/userfiles"},
     )
 
     image_filter: PluginFilters = Field(default=PluginFilters("original"))
@@ -233,10 +233,9 @@ class CollageProcessing(BaseModel):
         default=False,
         description="Add image from file to background (useful only if image is extended or background removed)",
     )
-    capture_img_background_file: FilePath | None = Field(
+    capture_img_background_file: OptionalImageFile = Field(
         default=None,
         description="Image file to use as background filling transparent area. File needs to be located in working directory/userdata/*",
-        json_schema_extra={"list_api": "/api/admin/enumerate/userfiles"},
     )
 
     ## phase 2 per collage settings.
@@ -264,19 +263,17 @@ class CollageProcessing(BaseModel):
         default=False,
         description="Add image from file to background.",
     )
-    canvas_img_background_file: FilePath | None = Field(
+    canvas_img_background_file: OptionalImageFile = Field(
         default=None,
         description="Image file to use as background filling transparent area. File needs to be located in userdata/*",
-        json_schema_extra={"list_api": "/api/admin/enumerate/userfiles"},
     )
     canvas_img_front_enable: bool = Field(
         default=False,
         description="Overlay image on canvas image.",
     )
-    canvas_img_front_file: FilePath | None = Field(
+    canvas_img_front_file: OptionalImageFile = Field(
         default=None,
         description="Image file to paste on top over photos and backgrounds. Photos are visible only through transparant parts. Image needs to be transparent (PNG). File needs to be located in working directory/userdata/*",
-        json_schema_extra={"list_api": "/api/admin/enumerate/userfiles"},
     )
     canvas_elements_enable: bool = Field(
         default=False,
