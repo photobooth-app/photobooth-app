@@ -1,17 +1,17 @@
 import asyncio
 import json
 import logging
-import os
 import time
 import uuid
 from abc import abstractmethod
+from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from fastapi import Request
+from fastapi.sse import ServerSentEvent
 from pydantic import BaseModel
-from sse_starlette.event import ServerSentEvent
 
 from photobooth.services.processor.base import UiJobModel
 
@@ -222,7 +222,7 @@ class SseService:
                     ServerSentEvent(
                         id=str(uuid.uuid4()),
                         event=sse_event_data.event,
-                        data=sse_event_data.data,
+                        raw_data=sse_event_data.data,
                         retry=10000,
                     )
                 )
@@ -232,38 +232,16 @@ class SseService:
                 # on the other side, queue better not infinite if disconnect is not working proper and queue remains getting larger
                 pass
 
-    async def event_iterator(self, client: Client, timeout: float = 0.0):
-        if "PYTEST_CURRENT_TEST" in os.environ:
-            # FIXME: workaround for testing until testing with mocks/patching works well...
-            timeout = 3.5
-            logger.info(f"event_iterator {timeout=} set. positive values used for testing only")
+    async def event_iterator(self, client: Client, timeout: float = 0.0) -> AsyncIterator[ServerSentEvent]:
+        # FastAPI handles transport disconnects. Poll the queue so app shutdown
+        # can end the stream even when no events are pending.
+        starting_time = time.monotonic()
+        while not timeout or (time.monotonic() - starting_time < timeout):
+            if self._shutdown:
+                logger.info("Shutdown requested, stopping event_iterator")
+                break
 
-        try:
-            starting_time = time.time()
-            while not timeout or (time.time() - starting_time < timeout):
-                if await client.request.is_disconnected():
-                    self.remove_client(client)
-                    logger.info(f"client request disconnect, client {client.request.client}")
-                    break
-
-                if self._shutdown:
-                    logger.info("Shutdown requested, stopping event_iterator")
-                    break
-
-                try:
-                    yield await asyncio.wait_for(client.queue.get(), timeout=0.5)
-                except asyncio.exceptions.TimeoutError:
-                    # continue on timeouterror ignore silently. used to abort while loop for testing
-                    continue
-
-        except asyncio.CancelledError as exc:
-            self.remove_client(client)
-            logger.info(f"Disconnected from client {client.request.client}")
-
-            # https://stackoverflow.com/a/53724990
-            raise exc
-
-        finally:
-            # Cleanup always happens
-            logger.info(f"Cleaning up stream {client.request.client}")
-            self.remove_client(client)
+            try:
+                yield await asyncio.wait_for(client.queue.get(), timeout=0.5)
+            except TimeoutError:
+                continue

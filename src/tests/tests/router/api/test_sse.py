@@ -1,14 +1,28 @@
+import asyncio
+import json
 import logging
+from functools import partial
+from uuid import UUID
 
+import pytest
+from fastapi import Request
 from fastapi.testclient import TestClient
 
 from photobooth.appconfig import appconfig
+from photobooth.application import app
 from photobooth.container import container
+from photobooth.services.sse import sse_service
+from photobooth.services.sse.sse_ import Client, SseEventProcessStateinfo, SseService
 
 logger = logging.getLogger(name=None)
 
 
-def test_sse_stream1(client: TestClient):
+def test_sse_stream1(client: TestClient, monkeypatch: pytest.MonkeyPatch):
+    # TestClient buffers the stream until it ends, so bound the iterator just
+    # for this test and shorten FastAPI's idle keepalive interval.
+    monkeypatch.setattr(sse_service, "event_iterator", partial(sse_service.event_iterator, timeout=3.5))
+    monkeypatch.setattr("fastapi.routing._PING_INTERVAL", 0.1)
+
     processstateinfo_counter = 0
     logrecord_counter = 0
     onetimeinformationrecord_counter = 0
@@ -18,10 +32,19 @@ def test_sse_stream1(client: TestClient):
     # start a job so there will be some Process StateInfo
     container.processing_service.trigger_action(appconfig.actions.image[0].id)
 
-    # with httpx2.Client(transport=SSETransport()) as client:
     with client.stream("GET", "/sse") as response:
+        assert response.headers["content-type"].startswith("text/event-stream")
+        assert response.headers["cache-control"] == "no-cache"
+        assert response.headers["x-accel-buffering"] == "no"
         for line in response.iter_lines():
-            # logger.warning(line)
+            if line == ": ping":
+                ping_counter += 1
+            if line.startswith("data:"):
+                assert isinstance(json.loads(line[len("data:") :]), dict)
+            if line.startswith("id:"):
+                UUID(line[len("id:") :].strip())
+            if line.startswith("retry:"):
+                assert line[len("retry:") :].strip() == "10000"
             if line.startswith("event:"):
                 event = line[len("event:") :].lstrip()
 
@@ -33,8 +56,7 @@ def test_sse_stream1(client: TestClient):
                     onetimeinformationrecord_counter += 1
                 if event == "IntervalInformationRecord":
                     intervalinformationrecord_counter += 1
-                if event == "ping":
-                    ping_counter += 1
+                assert event != "ping"
 
     logger.info(
         f"seen {processstateinfo_counter} processstateinfos, {logrecord_counter} logrecords, "
@@ -46,3 +68,76 @@ def test_sse_stream1(client: TestClient):
     assert onetimeinformationrecord_counter > 0
     assert intervalinformationrecord_counter > 0
     assert ping_counter > 0
+    assert not sse_service._clients
+
+
+@pytest.mark.asyncio
+async def test_sse_disconnect_and_reconnect(monkeypatch: pytest.MonkeyPatch):
+    # Exercise an actual ASGI disconnect while the streaming response is open.
+    monkeypatch.setattr("fastapi.routing._PING_INTERVAL", 0.05)
+    monkeypatch.setattr(container.information_service, "initial_emit", lambda: None)
+    monkeypatch.setattr(
+        container.processing_service,
+        "initial_emit",
+        lambda: sse_service.dispatch_event(SseEventProcessStateinfo(source=None, target=None, jobmodel=None)),
+    )
+
+    async def connect_and_disconnect():
+        disconnect = asyncio.Event()
+        chunks = []
+
+        async def receive():
+            await disconnect.wait()
+            return {"type": "http.disconnect"}
+
+        async def send(message):
+            if message["type"] == "http.response.start":
+                headers = dict(message["headers"])
+                assert headers[b"content-type"].startswith(b"text/event-stream")
+                assert headers[b"cache-control"] == b"no-cache"
+                assert headers[b"x-accel-buffering"] == b"no"
+            if message["type"] == "http.response.body":
+                if b"event: ProcessStateinfo" in message["body"]:
+                    chunks.append(message["body"])
+                if message["body"] == b": ping\n\n":
+                    assert len(sse_service._clients) == 1
+                    disconnect.set()
+
+        scope = {
+            "type": "http",
+            "asgi": {"version": "3.0", "spec_version": "2.3"},
+            "http_version": "1.1",
+            "method": "GET",
+            "scheme": "http",
+            "path": "/api/sse",
+            "query_string": b"",
+            "headers": [],
+        }
+        await asyncio.wait_for(app(scope, receive, send), timeout=3)
+
+        assert chunks and b"data: {}\n" in chunks[0]
+        assert b"retry: 10000\n" in chunks[0]
+        assert not sse_service._clients
+
+    await connect_and_disconnect()
+    await connect_and_disconnect()
+
+
+@pytest.mark.asyncio
+async def test_sse_shutdown():
+    service = SseService()
+    subscription = Client(Request({"type": "http"}), asyncio.Queue())
+    iterator = service.event_iterator(subscription)
+    pending_event = asyncio.ensure_future(anext(iterator))
+    await asyncio.sleep(0)
+    service.request_shutdown()
+    with pytest.raises(StopAsyncIteration):
+        await asyncio.wait_for(pending_event, timeout=1)
+
+
+def test_sse_openapi_models():
+    schema = app.openapi()
+    response = schema["paths"]["/api/sse"]["get"]["responses"]["200"]["content"]["text/event-stream"]
+    assert len(response["schema"]["anyOf"]) == 8
+    for model in response["schema"]["anyOf"]:
+        assert model["$ref"].split("/")[-1] in schema["components"]["schemas"]

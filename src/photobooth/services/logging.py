@@ -151,7 +151,6 @@ class LoggingService(BaseService):
         for name in [
             "picamera2",
             "picamera2.picamera2",
-            "sse_starlette.sse",
             "PIL",
             "multipart",
             "requests",

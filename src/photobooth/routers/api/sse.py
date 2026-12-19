@@ -1,10 +1,9 @@
-import logging
 from asyncio import Queue
-from datetime import UTC, datetime
+from collections.abc import AsyncIterator
+from typing import Annotated
 
-from fastapi import APIRouter, Request
-from sse_starlette.event import ServerSentEvent
-from sse_starlette.sse import EventSourceResponse
+from fastapi import APIRouter, Depends, Request
+from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from ...container import container
 from ...services.sse import sse_service
@@ -20,7 +19,6 @@ from ...services.sse.sse_ import (
     SseEventTranslateableFrontendNotification,
 )
 
-logger = logging.getLogger(__name__)
 router = APIRouter(tags=["home"])
 
 
@@ -36,12 +34,7 @@ SseEventModel = (
 )  # used to include in the api doc for typescript-opentype generator use in client.
 
 
-@router.get("/sse", response_model=SseEventModel)
-async def subscribe(request: Request):
-    """
-    Eventstream to feed clients with server generated events and data
-    """
-
+async def _subscribe_client(request: Request) -> AsyncIterator[Client]:
     # local message queue, each client has it's own queue
     # limit max queue size in case client doesnt catch up so fast.
     # if there are more than 100 messages in the queue
@@ -54,12 +47,18 @@ async def subscribe(request: Request):
     client: Client = Client(request, queue)
     sse_service.setup_client(client=client)
 
-    # following modules send some data on connection init to client:
-    container.information_service.initial_emit()
-    container.processing_service.initial_emit()
+    # Keep registration scoped to the entire response, including disconnects.
+    try:
+        container.information_service.initial_emit()
+        container.processing_service.initial_emit()
+        yield client
+    finally:
+        sse_service.remove_client(client)
 
-    return EventSourceResponse(
-        sse_service.event_iterator(client=client),
-        ping=1,
-        ping_message_factory=lambda: ServerSentEvent(datetime.now(UTC), event="ping"),
-    )
+
+# Explicitly document the event payload models for the frontend DTO generator.
+@router.get("/sse", response_class=EventSourceResponse, responses={200: {"model": SseEventModel}})
+async def subscribe(client: Annotated[Client, Depends(_subscribe_client)]) -> AsyncIterator[ServerSentEvent]:
+    """Eventstream to feed clients with server generated events and data."""
+    async for event in sse_service.event_iterator(client=client):
+        yield event
