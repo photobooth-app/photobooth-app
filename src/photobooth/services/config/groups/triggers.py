@@ -2,7 +2,7 @@ import re
 from collections.abc import Iterator
 from typing import LiteralString
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .. import action_ids as ids
 from ..baseconfig import SaveIssue, new_item_default
@@ -10,6 +10,8 @@ from ..models.trigger import BCM_PATTERN, GpioTrigger, KeyboardTrigger, UiTrigge
 
 
 class GroupTriggers(BaseModel):
+    model_config = ConfigDict(title="Triggers")
+
     buttons: list[UiTrigger] = Field(
         default=[],
         title="UI buttons",
