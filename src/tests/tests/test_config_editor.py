@@ -206,14 +206,14 @@ def test_legacy_camera_file_is_migrated_on_save(tmp_path):
 
     camera = {"backend_config": {"backend_type": "VirtualCamera"}}
     original = {"cameras": {"group_backends": [camera, camera], "index_backend_video": 1}}
-    path.write_text(json.dumps(original))
+    path.write_text(json.dumps(original), encoding="utf-8")
     config = FileConfig()
     assert config.cameras.backend_video_id == config.cameras.group_backends[1].id
-    assert json.loads(path.read_text()) == original
+    assert json.loads(path.read_text(encoding="utf-8")) == original
     edited = FileConfig.model_validate(config.get_current(True))
     edited.validate_for_save()
     edited.persist()
-    assert "index_backend" not in path.read_text()
+    assert "index_backend" not in path.read_text(encoding="utf-8")
     assert FileConfig().cameras == config.cameras
 
 

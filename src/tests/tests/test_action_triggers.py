@@ -35,10 +35,10 @@ def test_migrate_trigger_file(tmp_path):
                 binding.pop("enabled", None)
                 row["trigger"][old] = binding
     legacy["actions"]["image"][0]["trigger"]["ui_trigger"].update(show_button=False, custom_color="#ff0000", use_custom_color=True)
-    path.write_text(json.dumps(legacy))
+    path.write_text(json.dumps(legacy), encoding="utf-8")
     cfg = FileConfig()
     cfg.validate_for_save()
-    assert json.loads(path.read_text()) == legacy
+    assert json.loads(path.read_text(encoding="utf-8")) == legacy
     assert FileConfig().triggers == cfg.triggers
     assert [b.title for b in cfg.triggers.buttons] == [b["title"] for b in triggers["buttons"]]
     image = cfg.actions.image[0]
@@ -57,7 +57,7 @@ def test_migrate_trigger_file(tmp_path):
     edited.validate_for_save()
     edited.persist()
     assert FileConfig().triggers == cfg.triggers
-    assert "trigger" not in json.loads(path.read_text())["share"]["actions"][0]
+    assert "trigger" not in json.loads(path.read_text(encoding="utf-8"))["share"]["actions"][0]
 
 
 def test_partial_migration_and_explicit_empty_bindings():
