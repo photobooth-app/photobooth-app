@@ -3,17 +3,74 @@ AppConfig class providing central config
 file called appconfig_ to avoid conflicts with the singleton appconfig in __init__
 """
 
-import json
 import logging
 import os
 import shutil
+from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
+from typing import Any, LiteralString, NamedTuple
 
 import jsonref
+from pydantic import BaseModel
+from pydantic_core import InitErrorDetails, PydanticCustomError, ValidationError
 from pydantic_settings import BaseSettings, JsonConfigSettingsSource, PydanticBaseSettingsSource, SettingsConfigDict
 
 logger = logging.getLogger(__name__)
+
+
+ConfigPath = tuple[str | int, ...]
+
+
+class SaveIssue(NamedTuple):
+    path: ConfigPath
+    message: LiteralString
+    # Related fields that can invalidate a previously reported error in the editor.
+    depends_on: tuple[ConfigPath, ...] = ()
+
+    def prefixed(self, *prefix: str | int) -> "SaveIssue":
+        return SaveIssue(prefix + self.path, self.message, tuple(prefix + path for path in self.depends_on))
+
+
+def new_item_default(item: BaseModel) -> Callable[[dict[str, Any]], None]:
+    """Describe Add separately from the factory configuration of the whole list."""
+
+    def add_default(schema: dict[str, Any]) -> None:
+        schema["items"]["default"] = item.model_dump(mode="json")
+
+    return add_default
+
+
+def _strip_secrets(schema: dict[str, Any], value: Any) -> bool:
+    """Prune sensitive fields in place. Return True if the whole value must be omitted."""
+    if schema.get("writeOnly"):
+        # An empty key explicitly clears credentials when switching providers.
+        return value is not None and value != ""
+    if isinstance(value, dict):
+        for name in list(value):
+            field = schema.get("properties", {}).get(name, schema.get("additionalProperties"))
+            if isinstance(field, dict) and _strip_secrets(field, value[name]):
+                del value[name]
+    if isinstance(value, list) and "items" in schema:
+        # Removing an individual primitive would silently shift the other indices.
+        if any(_strip_secrets(schema["items"], item) for item in value):
+            return True
+    return any(_strip_secrets(branch, value) for keyword in ("oneOf", "anyOf", "allOf") for branch in schema.get(keyword, []))
+
+
+def _clean_defaults(schema: dict[str, Any]) -> None:
+    """Each field or item can carry its own default, including complete nested models."""
+    if "default" in schema and _strip_secrets(schema, schema["default"]):
+        del schema["default"]
+    for keyword in ("properties", "$defs"):
+        for field in schema.get(keyword, {}).values():
+            _clean_defaults(field)
+    for keyword in ("items", "additionalProperties"):
+        if isinstance(schema.get(keyword), dict):
+            _clean_defaults(schema[keyword])
+    for keyword in ("oneOf", "anyOf", "allOf"):
+        for branch in schema.get(keyword, []):
+            _clean_defaults(branch)
 
 
 class BaseConfig(BaseSettings):
@@ -38,45 +95,23 @@ class BaseConfig(BaseSettings):
     ) -> tuple[PydanticBaseSettingsSource, ...]:
         return (init_settings, JsonConfigSettingsSource(settings_cls), dotenv_settings, env_settings, file_secret_settings)
 
-    @classmethod
-    def _fix_single_allof(cls, dictionary):
-        """Remove allof that would interfere with the normal processing of jsonforms
-        Despite there is a bugfix in pydantic, it seems it applies only on first level, nested
-        BaseModels still have the allof with just 1 item.
-
-        References:
-        - https://github.com/pydantic/pydantic/issues/1209
-        - https://github.com/flexcompute/Flow360/pull/90/files#diff-1552b8f7a48149f4361b20a50d6c8a0f79856de26b0765626abc5d54093a7f99
-        Args:
-            dictionary (_type_): _description_
-
-        Raises:
-            ValueError: _description_
-
-        Returns:
-            _type_: _description_
-        """
-        if not isinstance(dictionary, dict):
-            raise ValueError("Input must be a dictionary")
-
-        for key, value in list(dictionary.items()):
-            if key == "allOf" and len(value) == 1 and isinstance(value[0], dict):
-                for allOfKey, allOfValue in list(value[0].items()):
-                    dictionary[allOfKey] = allOfValue
-                del dictionary["allOf"]
-            elif isinstance(value, dict):
-                cls._fix_single_allof(value)
-
-        return dictionary
-
     def get_schema(self):
-        """Get schema to build UI. Schema is polished to the needs of UI"""
-        schema = self.model_json_schema()
-        # self._fix_single_allof(schema)
+        """Inline references for JSON Forms, retaining field metadata beside $ref."""
+        schema = jsonref.replace_refs(self.model_json_schema(), merge_props=True, proxies=False)
+        _clean_defaults(schema)
+        return schema
 
-        # keep jsonref for now until this is solved:
-        # https://jsonforms.discourse.group/t/error-on-recursive-schema-maximum-recursive-updates-exceeded-in-component-oneofrenderer/2798
-        return jsonref.loads(json.dumps(schema))
+    def save_issues(self) -> Iterable[SaveIssue]:
+        """Checks for the admin editor that must not prevent opening older configurations."""
+        return ()
+
+    def validate_for_save(self) -> None:
+        errors = []
+        for issue in self.save_issues():
+            context = {"depends_on": issue.depends_on} if issue.depends_on else None
+            errors.append(InitErrorDetails(type=PydanticCustomError("config_invalid", issue.message, context), loc=issue.path, input=None))
+        if errors:
+            raise ValidationError.from_exception_data(type(self).__name__, errors)
 
     def get_current(self, secrets_is_allowed: bool = False):
         return self.model_dump(context={"secrets_is_allowed": secrets_is_allowed}, mode="json")

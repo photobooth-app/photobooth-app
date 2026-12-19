@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from typing import Annotated, Literal
 
 from pydantic import (
@@ -17,7 +18,7 @@ from pydantic import (
 from pydantic_settings import SettingsConfigDict
 
 from ... import CONFIG_PATH
-from ...services.config.baseconfig import BaseConfig
+from ...services.config.baseconfig import BaseConfig, SaveIssue
 from ...services.config.serializer import contextual_serializer_password
 from .models import ModelId
 
@@ -413,6 +414,12 @@ class FilterAiRestylerConfig(BaseConfig):
         if duplicates:
             raise ValueError(f"style ids must be unique, duplicates: {duplicates}")
         return styles
+
+    def save_issues(self) -> Iterator[SaveIssue]:
+        if self.common.enabled and isinstance(self.provider, ComfyUIProviderConfig) and not self.provider.workflow_file:
+            yield SaveIssue(
+                ("provider", "workflow_file"), "Choose a workflow file to use ComfyUI.", (("common", "enabled"), ("provider", "provider_type"))
+            )
 
     def get_style(self, style_id: str) -> AiStyle:
         for style in self.styles:

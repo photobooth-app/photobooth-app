@@ -5,8 +5,9 @@ AppConfig class providing central config
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt
 
+from ..baseconfig import new_item_default
 from ..models.trigger import GpioTrigger, KeyboardTrigger, Trigger, UiTrigger
 
 ParameterUiType = Literal["input", "int"]
@@ -79,9 +80,8 @@ class ShareProcessing(BaseModel):
         description="Define input fields the user needs to enter on share.",
     )
 
-    share_blocked_time: int = Field(
-        # default=10,
-        description="Block queue print until time is passed. Time in seconds.",
+    share_blocked_time: NonNegativeInt = Field(
+        description="Wait time between shares in seconds. Use 0 to disable the wait.",
     )
 
     max_shares: int = Field(
@@ -133,6 +133,11 @@ class GroupShare(BaseModel):
     )
 
     actions: list[ShareConfigurationSet] = Field(
+        json_schema_extra=new_item_default(
+            ShareConfigurationSet(
+                name="Share", processing=ShareProcessing(share_blocked_time=3), trigger=Trigger(ui_trigger=UiTrigger(title="Share", icon="share"))
+            )
+        ),
         default=[
             ShareConfigurationSet(
                 name="Printing",

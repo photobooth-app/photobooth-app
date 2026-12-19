@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Discriminator, Field, FilePath, NonN
 from pydantic_extra_types.color import Color
 
 from ...mediaprocessing.steps.image import PluginFilters
+from ..serializer import HexColor
 
 
 class TextElementConfig(BaseModel):
@@ -29,11 +30,10 @@ class TextElementConfig(BaseModel):
     )
     font_size: PositiveInt = 40
     font: FilePath | None = Field(
-        # factories are not part of json schema export. path is not json convertible so it would warn and not include the default. using factory, we skip the warning for same outcome.
-        default_factory=lambda: Path("userdata/demoassets/fonts/Roboto-Bold.ttf"),
+        default=Path("userdata/demoassets/fonts/Roboto-Bold.ttf"),
         json_schema_extra={"list_api": "/api/admin/enumerate/userfiles"},
     )
-    color: Color = Color("#cd1c18")
+    color: HexColor = Color("#cd1c18")
 
 
 class ImageElementConfig(BaseModel):
@@ -103,11 +103,11 @@ class CollageMergeDefinition(BaseModel):
         default=0,
         description="Layer the image is mounted to. Higher numbered layers are stacked in front of lower layers. If a number is used multiple times, the sequence of capture is used.",
     )
-    width: NonNegativeInt = Field(
+    width: PositiveInt = Field(
         default=600,
         description="Width the image is fit to on the canvas. If the aspect ratio mismatches, the algorithm chooses to cover the width/height avoiding blank areas in favor to cut off some parts of the image.",
     )
-    height: NonNegativeInt = Field(
+    height: PositiveInt = Field(
         default=600,
         description="Height the image is fit to on the canvas. If the aspect ratio mismatches, the algorithm chooses to cover the width/height avoiding blank areas in favor to cut off some parts of the image.",
     )
@@ -126,7 +126,7 @@ class CollageMergeDefinition(BaseModel):
 
 
 class AnimationMergeDefinition(BaseModel):
-    duration: NonNegativeInt = 2000
+    duration: PositiveInt = 2000
     predefined_image: FilePath | None = Field(
         default=None,
         json_schema_extra={"list_api": "/api/admin/enumerate/userfiles"},

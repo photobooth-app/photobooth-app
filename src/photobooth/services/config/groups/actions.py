@@ -1,14 +1,17 @@
 import logging
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Any, Generic, TypeVar
 
-from pydantic import BaseModel, ConfigDict, Field, FilePath, NonNegativeInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, FilePath, NonNegativeFloat, PositiveInt, model_validator
 from pydantic_extra_types.color import Color
 
+from ..baseconfig import SaveIssue, new_item_default
 from ..models.frameoverlay import FrameOverlay
-from ..models.models import AnimationMergeDefinition, CanvasElement, CollageMergeDefinition, PluginFilters, TextElementConfig
+from ..models.models import AnimationMergeDefinition, CanvasElement, CollageMergeDefinition, ImageElementConfig, PluginFilters, TextElementConfig
 from ..models.trigger import GpioTrigger, KeyboardTrigger, Trigger, UiTrigger
 from ..models.watermark import Watermark
+from ..serializer import HexColor
 
 logger = logging.getLogger(__name__)
 
@@ -78,7 +81,7 @@ class MultiImageJobControl(BaseModel):
         default=False,
         description="Stop after every capture to ask user if he would like to continue or redo the capture. If disabled captures are granted as approved always.",
     )
-    approve_autoconfirm_timeout: float = Field(
+    approve_autoconfirm_timeout: NonNegativeFloat = Field(
         default=15.0,
         description="If user is required to approve collage captures, after this timeout, the job continues and user confirmation is assumed.",
     )
@@ -122,6 +125,20 @@ class MulticameraJobControl(BaseModel):
     )
 
 
+def _element_issues(field: str, elements: list[CanvasElement]) -> Iterator[SaveIssue]:
+    for index, element in enumerate(elements):
+        if isinstance(element, ImageElementConfig):
+            if not element.image:
+                yield SaveIssue((field, index, "image"), "Choose an image for this element.", ((field + "_enable",),))
+        elif element.text and not element.font:
+            yield SaveIssue((field, index, "font"), "Choose a font for this text.", ((field + "_enable",), (field, index, "text")))
+
+
+def _watermark_issues(watermark: Watermark) -> Iterator[SaveIssue]:
+    if watermark.enable and not watermark.image:
+        yield SaveIssue(("watermark", "image"), "Choose a watermark image or disable the watermark.", (("watermark", "enable"),))
+
+
 class SingleImageProcessing(BaseModel):
     """Configure stages how to process images after capture."""
 
@@ -137,7 +154,7 @@ class SingleImageProcessing(BaseModel):
         default=False,
         description="Apply solid color background to captured image (useful only if image is extended or background removed)",
     )
-    fill_background_color: Color = Field(
+    fill_background_color: HexColor = Field(
         default=Color("#2D68C4"),
         description="Solid color used to fill background.",
     )
@@ -169,12 +186,26 @@ class SingleImageProcessing(BaseModel):
         default=[],
         description="Texts and images (like logos or watermarks) to overlay on images after capture. Elements are drawn in list order, later elements on top. Pos_x/Pos_y is the element's top-left corner in pixel starting 0/0 at top-left in image. Rotation is around the element's center. Files need to be located in working directory/userdata/*",
     )
-    watermark: Watermark = Field(default_factory=Watermark)
+    watermark: Watermark = Field(default=Watermark())
 
     @model_validator(mode="before")
     @classmethod
     def migrate_legacy_texts(cls, data: Any) -> Any:
         return migrate_legacy_texts(data, {"texts_enable": "elements_enable", "texts": "elements"})
+
+    def save_issues(self) -> Iterator[SaveIssue]:
+        if self.img_background_enable and not self.img_background_file:
+            yield SaveIssue(("img_background_file",), "Choose a background image or disable the background.", (("img_background_enable",),))
+        if self.img_frame.enable and not self.img_frame.image:
+            yield SaveIssue(("img_frame", "image"), "Choose a frame image or disable the frame.", (("img_frame", "enable"),))
+        if self.elements_enable:
+            yield from _element_issues("elements", self.elements)
+        yield from _watermark_issues(self.watermark)
+
+
+def _capture_issues(processing: "CollageProcessing | AnimationProcessing") -> Iterator[SaveIssue]:
+    if not any(slot.predefined_image is None for slot in processing.merge_definition):
+        yield SaveIssue(("merge_definition",), "Add at least one camera capture without a predefined image.")
 
 
 class CollageProcessing(BaseModel):
@@ -194,7 +225,7 @@ class CollageProcessing(BaseModel):
         default=False,
         description="Apply solid color background to captured image (useful only if image is extended or background removed)",
     )
-    capture_fill_background_color: Color = Field(
+    capture_fill_background_color: HexColor = Field(
         default=Color("#2D68C4"),
         description="Solid color used to fill background.",
     )
@@ -210,11 +241,11 @@ class CollageProcessing(BaseModel):
 
     ## phase 2 per collage settings.
 
-    canvas_width: int = Field(
+    canvas_width: PositiveInt = Field(
         default=1920,
         description="Width (X) in pixel of collage image. The higher the better the quality but also longer time to process. All processes keep aspect ratio.",
     )
-    canvas_height: int = Field(
+    canvas_height: PositiveInt = Field(
         default=1280,
         description="Height (Y) in pixel of collage image. The higher the better the quality but also longer time to process. All processes keep aspect ratio.",
     )
@@ -225,7 +256,7 @@ class CollageProcessing(BaseModel):
         default=False,
         description="Apply solid color background to collage",
     )
-    canvas_fill_background_color: Color = Field(
+    canvas_fill_background_color: HexColor = Field(
         default=Color("#2e6f40"),
         description="Solid color used to fill background.",
     )
@@ -255,12 +286,36 @@ class CollageProcessing(BaseModel):
         default=[],
         description="Texts and images (like logos or watermarks) to overlay on final collage. Elements are drawn in list order, later elements on top. Pos_x/Pos_y is the element's top-left corner in pixel starting 0/0 at top-left in image. Rotation is around the element's center. Files need to be located in working directory/userdata/*",
     )
-    watermark: Watermark = Field(default_factory=Watermark)
+    watermark: Watermark = Field(default=Watermark())
 
     @model_validator(mode="before")
     @classmethod
     def migrate_legacy_texts(cls, data: Any) -> Any:
         return migrate_legacy_texts(data, {"canvas_texts_enable": "canvas_elements_enable", "canvas_texts": "canvas_elements"})
+
+    @classmethod
+    def new_collage(cls) -> "CollageProcessing":
+        collage = cls(merge_definition=[])
+        collage.merge_definition.append(CollageMergeDefinition(pos_x=0, pos_y=0, width=collage.canvas_width, height=collage.canvas_height))
+        return collage
+
+    def save_issues(self) -> Iterator[SaveIssue]:
+        yield from _capture_issues(self)
+        if self.capture_img_background_enable and not self.capture_img_background_file:
+            yield SaveIssue(
+                ("capture_img_background_file",),
+                "Choose a capture background image or disable the background.",
+                (("capture_img_background_enable",),),
+            )
+        if self.canvas_img_background_enable and not self.canvas_img_background_file:
+            yield SaveIssue(
+                ("canvas_img_background_file",), "Choose a canvas background image or disable the background.", (("canvas_img_background_enable",),)
+            )
+        if self.canvas_img_front_enable and not self.canvas_img_front_file:
+            yield SaveIssue(("canvas_img_front_file",), "Choose a foreground image or disable the foreground.", (("canvas_img_front_enable",),))
+        if self.canvas_elements_enable:
+            yield from _element_issues("canvas_elements", self.canvas_elements)
+        yield from _watermark_issues(self.watermark)
 
 
 class AnimationProcessing(BaseModel):
@@ -270,11 +325,11 @@ class AnimationProcessing(BaseModel):
 
     ## phase 2 per collage settings.
 
-    canvas_width: int = Field(
+    canvas_width: PositiveInt = Field(
         default=1500,
         description="Width (X) in pixel for the resulting animated image. The higher the better the quality but also longer time to process. All processes keep aspect ratio.",
     )
-    canvas_height: int = Field(
+    canvas_height: PositiveInt = Field(
         default=900,
         description="Height (Y) in pixel for the resulting animated image. The higher the better the quality but also longer time to process. All processes keep aspect ratio.",
     )
@@ -283,13 +338,16 @@ class AnimationProcessing(BaseModel):
         description="Sequence captures and predefined images to line up in the resulting animated image. Predefined images are used instead a camera capture. File needs to be located in working directory/userdata/*",
     )
 
+    def save_issues(self) -> Iterator[SaveIssue]:
+        yield from _capture_issues(self)
+
 
 class VideoProcessing(BaseModel):
     """Configure stages how to process collage after capture."""
 
     model_config = ConfigDict(title="Video Processing")
 
-    video_duration: int = Field(
+    video_duration: PositiveInt = Field(
         default=5,
         description="Maximum duration of the video. Users can stop earlier or capture is automatically stopped after set time.",
     )
@@ -316,7 +374,7 @@ class MulticameraProcessing(BaseModel):
 
     model_config = ConfigDict(title="Wigglegram-multicamera processing")
 
-    duration: NonNegativeInt = Field(
+    duration: int = Field(
         default=125,
         ge=100,
         le=500,
@@ -380,6 +438,14 @@ class GroupActions(BaseModel):
     model_config = ConfigDict(title="Actions configuration")
 
     image: list[SingleImageConfigurationSet] = Field(
+        json_schema_extra=new_item_default(
+            SingleImageConfigurationSet(
+                name="Image",
+                jobcontrol=SingleImageJobControl(),
+                processing=SingleImageProcessing(),
+                trigger=Trigger(ui_trigger=UiTrigger(title="Image", icon="photo_camera")),
+            )
+        ),
         default=[
             SingleImageConfigurationSet(
                 jobcontrol=SingleImageJobControl(),
@@ -415,6 +481,14 @@ class GroupActions(BaseModel):
     )
 
     collage: list[CollageConfigurationSet] = Field(
+        json_schema_extra=new_item_default(
+            CollageConfigurationSet(
+                name="Collage",
+                jobcontrol=MultiImageJobControl(),
+                processing=CollageProcessing.new_collage(),
+                trigger=Trigger(ui_trigger=UiTrigger(title="Collage", icon="dashboard")),
+            )
+        ),
         default=[
             CollageConfigurationSet(
                 jobcontrol=MultiImageJobControl(
@@ -481,6 +555,14 @@ class GroupActions(BaseModel):
     )
 
     animation: list[AnimationConfigurationSet] = Field(
+        json_schema_extra=new_item_default(
+            AnimationConfigurationSet(
+                name="Animation",
+                jobcontrol=MultiImageJobControl(),
+                processing=AnimationProcessing(merge_definition=[AnimationMergeDefinition(), AnimationMergeDefinition()]),
+                trigger=Trigger(ui_trigger=UiTrigger(title="Animation", icon="animation")),
+            )
+        ),
         default=[
             AnimationConfigurationSet(
                 jobcontrol=MultiImageJobControl(
@@ -514,6 +596,14 @@ class GroupActions(BaseModel):
     )
 
     video: list[VideoConfigurationSet] = Field(
+        json_schema_extra=new_item_default(
+            VideoConfigurationSet(
+                name="Video",
+                jobcontrol=VideoJobControl(),
+                processing=VideoProcessing(),
+                trigger=Trigger(ui_trigger=UiTrigger(title="Video", icon="videocam")),
+            )
+        ),
         default=[
             VideoConfigurationSet(
                 jobcontrol=VideoJobControl(),
@@ -534,6 +624,14 @@ class GroupActions(BaseModel):
     )
 
     multicamera: list[MulticameraConfigurationSet] = Field(
+        json_schema_extra=new_item_default(
+            MulticameraConfigurationSet(
+                name="Wigglegram",
+                jobcontrol=MulticameraJobControl(),
+                processing=MulticameraProcessing(),
+                trigger=Trigger(ui_trigger=UiTrigger(title="Wigglegram", icon="3d_rotation")),
+            )
+        ),
         default=[
             MulticameraConfigurationSet(
                 jobcontrol=MulticameraJobControl(),

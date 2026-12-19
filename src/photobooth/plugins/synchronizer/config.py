@@ -7,7 +7,7 @@ from pydantic import BaseModel, Field
 from pydantic_settings import SettingsConfigDict
 
 from ... import CONFIG_PATH
-from ...services.config.baseconfig import BaseConfig
+from ...services.config.baseconfig import BaseConfig, new_item_default
 
 hostname = node() if node() != "" else "localhost"
 
@@ -120,6 +120,7 @@ class OndemandShareConfig(BaseModel):
         description="Subdir that is used as base to sync to. In this directory the sharepage (subdir/index.html) and mediafiles (subdir/media/) will be placed. WARNING: This directory is owned by the app - it will delete unknown files!",
     )
     apikey: str = Field(
+        json_schema_extra={"writeOnly": True},
         default_factory=lambda: secrets.token_hex(4),
         description="Random key that is used to protect the api.php endpoint against unauthorized use.",
     )
@@ -179,15 +180,18 @@ class SynchronizerConfig(BaseConfig):
 
     rclone_config: RcloneConfig = RcloneConfig()
 
-    remotes: list[RemoteConfig] = [
-        RemoteConfig(
-            enabled=False,
-            description="demo localremote",
-            name="C:\\" if sys.platform == "win32" else "/",
-            subdir="tmp/localsync",
-            shareconfig=ShareConfig(),
-        )
-    ]
+    remotes: list[RemoteConfig] = Field(
+        json_schema_extra=new_item_default(RemoteConfig(shareconfig=ShareConfig())),
+        default=[
+            RemoteConfig(
+                enabled=False,
+                description="demo localremote",
+                name="C:\\" if sys.platform == "win32" else "/",
+                subdir="tmp/localsync",
+                shareconfig=ShareConfig(),
+            )
+        ],
+    )
 
     ondemandshareconfig: OndemandShareConfig = OndemandShareConfig(
         enabled=False,

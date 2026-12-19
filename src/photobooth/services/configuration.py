@@ -51,6 +51,7 @@ class ConfigurationService(BaseService):
 
         # validate posted config and persist
         updated_config_validated = appconfig_or_plugin_config.model_validate(updated_config)
+        updated_config_validated.validate_for_save()
         updated_config_validated.persist()
 
         # reload in-place https://docs.pydantic.dev/latest/concepts/pydantic_settings/#in-place-reloading

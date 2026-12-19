@@ -4,9 +4,12 @@ AppConfig class providing central config
 """
 
 import sys
+from collections.abc import Iterator
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt
+
+from ..baseconfig import SaveIssue, new_item_default
 
 Orientation = Literal["1: 0°", "2: 0° mirrored", "3: 180°", "4: 180° mirrored", "5: 90°", "6: 90° mirrored", "7: 270°", "8: 270° mirrored"]
 
@@ -57,15 +60,15 @@ class GroupCameraPicamera2(BaseModelCamera):
     model_config = ConfigDict(title="Picamera2")
     backend_type: Literal["Picamera2"] = "Picamera2"
 
-    camera_num: int = Field(
+    camera_num: NonNegativeInt = Field(
         default=0,
         description="Camera number. Usually 0 or 1.",
     )
-    CAPTURE_CAM_RESOLUTION_WIDTH: int = Field(
+    CAPTURE_CAM_RESOLUTION_WIDTH: PositiveInt = Field(
         default=4608,
         description="camera resolution width to capture high resolution photo",
     )
-    CAPTURE_CAM_RESOLUTION_HEIGHT: int = Field(
+    CAPTURE_CAM_RESOLUTION_HEIGHT: PositiveInt = Field(
         default=2592,
         description="camera resolution height to capture high resolution photo",
     )
@@ -208,15 +211,15 @@ class GroupCameraPyav(BaseModelCamera):
         json_schema_extra={"computeIntense": True},
     )
 
-    cam_resolution_width: int = Field(
+    cam_resolution_width: PositiveInt = Field(
         default=1920,
         description="camera resolution width to capture high resolution photo",
     )
-    cam_resolution_height: int = Field(
+    cam_resolution_height: PositiveInt = Field(
         default=1080,
         description="camera resolution height to capture high resolution photo",
     )
-    cam_framerate: int = Field(
+    cam_framerate: NonNegativeInt = Field(
         default=0,
         description="Camera capture framerate. If 0, the cameras default is used. 25 or 30 are framerates likely to work.",
     )
@@ -250,12 +253,12 @@ class GroupCameraV4l2(BaseModelCamera):
         json_schema_extra={"computeIntense": True},
     )
 
-    CAM_RESOLUTION_WIDTH: int = Field(
+    CAM_RESOLUTION_WIDTH: PositiveInt = Field(
         default=640,
         description="Camera resolution width in normal mode for preview and videos. Low resolution recommended to save resources.",
         json_schema_extra={"computeIntense": True},
     )
-    CAM_RESOLUTION_HEIGHT: int = Field(
+    CAM_RESOLUTION_HEIGHT: PositiveInt = Field(
         default=480,
         description="Camera resolution width in normal mode for preview and videos. Low resolution recommended to save resources.",
         json_schema_extra={"computeIntense": True},
@@ -265,11 +268,11 @@ class GroupCameraV4l2(BaseModelCamera):
         default=True,
         description="Enable to close camera, switch to higher resolution and grab one frame with below configuration. Resolution used for stills.",
     )
-    HIRES_CAM_RESOLUTION_WIDTH: int = Field(
+    HIRES_CAM_RESOLUTION_WIDTH: PositiveInt = Field(
         default=1920,
         description="camera resolution width to capture high resolution photo",
     )
-    HIRES_CAM_RESOLUTION_HEIGHT: int = Field(
+    HIRES_CAM_RESOLUTION_HEIGHT: PositiveInt = Field(
         default=1080,
         description="camera resolution height to capture high resolution photo",
     )
@@ -390,18 +393,6 @@ class GroupBackend(BaseModel):
 
     model_config = ConfigDict(title="Camera Configuration")
 
-    @model_validator(mode="before")
-    @classmethod
-    def migrate_legacy_prev8_structure(cls, data):
-        """transform non-discriminant config structure <v8 to new one. The new structure looks nicer in the frontend."""
-
-        if "backend_config" not in data:
-            print("migrating <v8 backend config structure to new model")
-            data["backend_config"] = data[str(data["selected_device"]).lower()]
-            data["backend_config"]["backend_type"] = data["selected_device"]  # discriminator migrate
-
-        return data
-
     enabled: bool = Field(
         title="Load and start backend",
         default=True,
@@ -441,21 +432,32 @@ class GroupCameras(BaseModel):
         description="Trigger camera capture by offset earlier (in seconds). 0 trigger exactly when countdown is 0. Use to compensate for delay in camera processing for better UX.",
     )
 
-    index_backend_stills: int = Field(
+    index_backend_stills: NonNegativeInt = Field(
         default=0,
         description="Index of one backend below to capture stills.",
     )
-    index_backend_video: int = Field(
+    index_backend_video: NonNegativeInt = Field(
         default=0,
         description="Index of one backend below to capture live preview and video.",
     )
-    index_backend_multicam: int = Field(
+    index_backend_multicam: NonNegativeInt = Field(
         default=0,
         description="Index of one backend below used for multicamera images (wigglegrams).",
     )
 
     group_backends: list[GroupBackend] = Field(
+        json_schema_extra=new_item_default(GroupBackend(backend_config=GroupCameraVirtual())),
         default=[GroupBackend(description="virtual camera", backend_config=GroupCameraVirtual())],
         description="Configure the cameras here. Typical is only one camera, but it is also possible to use a DSLR for stills and another camera for the livestream.",
         title="List of Camera Backends",
     )
+
+    def save_issues(self) -> Iterator[SaveIssue]:
+        # AcquisitionService indexes the enabled backends only.
+        count = sum(backend.enabled for backend in self.group_backends)
+        if not count:
+            yield SaveIssue(("group_backends",), "Enable at least one camera backend.")
+            return
+        for field in ("index_backend_stills", "index_backend_video", "index_backend_multicam"):
+            if getattr(self, field) >= count:
+                yield SaveIssue((field,), "Choose a valid zero-based index among enabled camera backends.", (("group_backends",),))

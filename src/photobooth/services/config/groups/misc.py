@@ -5,7 +5,9 @@ AppConfig class providing central config
 
 import secrets
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, SerializationInfo, field_serializer
+
+from ..serializer import contextual_serializer_password
 
 
 class GroupMisc(BaseModel):
@@ -15,12 +17,16 @@ class GroupMisc(BaseModel):
 
     model_config = ConfigDict(title="Miscellaneous Config")
 
-    secret: str = Field(
-        default_factory=lambda: secrets.token_hex(16),
+    secret: SecretStr = Field(
+        default_factory=lambda: SecretStr(secrets.token_hex(16)),
         min_length=8,
         max_length=64,
-        description="Secret to encrypt authentication data. If changed, login authorization is invalidated.",
+        description="Secret used to sign authentication tokens. If changed, login authorization is invalidated.",
     )
+
+    @field_serializer("secret")
+    def serialize_secret(self, value: SecretStr, info: SerializationInfo):
+        return contextual_serializer_password(value, info)
 
     cmd_shutdown: str = Field(
         default="shutdown now",

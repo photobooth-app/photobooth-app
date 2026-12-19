@@ -3,6 +3,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_extra_types.color import Color
 
+from ..serializer import HexColor
+
 triggerType = Literal["pressed", "released", "longpress"]
 
 
@@ -29,7 +31,7 @@ class UiTrigger(BaseModel):
         default=False,
         description="Use custom color for button.",
     )
-    custom_color: Color = Field(
+    custom_color: HexColor = Field(
         default=Color("#196cb0"),
         description="Custom color for the button.",
     )

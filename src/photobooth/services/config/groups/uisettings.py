@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic_extra_types.color import Color
 
 from ..models.frameoverlay import FrameOverlay
+from ..serializer import HexColor
 
 
 class GroupUiSettings(BaseModel):
@@ -12,12 +13,12 @@ class GroupUiSettings(BaseModel):
 
     model_config = ConfigDict(title="Personalize the User Interface")
 
-    PRIMARY_COLOR: Color = Field(
+    PRIMARY_COLOR: HexColor = Field(
         default=Color("#196cb0"),
         description="Primary color (e.g. buttons, title bar).",
     )
 
-    SECONDARY_COLOR: Color = Field(
+    SECONDARY_COLOR: HexColor = Field(
         default=Color("#4283b8"),
         description="Secondary color (countdown, accents).",
     )

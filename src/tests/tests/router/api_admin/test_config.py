@@ -3,14 +3,14 @@ from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
-from photobooth.appconfig import AppConfig
+from photobooth.appconfig import AppConfig, appconfig
 
 
-def test_config_endpoints_ui(client_authenticated: TestClient):
-    response = client_authenticated.get("/config")
+def test_admin_config_includes_signing_secret(client_authenticated: TestClient):
+    response = client_authenticated.get("/admin/config/app")
     assert response.status_code == 200
 
-    AppConfig.model_validate(response.json())
+    assert AppConfig.model_validate(response.json()).misc.secret == appconfig.misc.secret
 
 
 def test_config_getschema(client_authenticated: TestClient):

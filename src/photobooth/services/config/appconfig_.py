@@ -4,13 +4,14 @@ file called appconfig_ to avoid conflicts with the singleton appconfig in __init
 """
 
 import logging
+from collections.abc import Iterator
 from datetime import datetime
 
 from pydantic import PrivateAttr
 from pydantic_settings import SettingsConfigDict
 
 from ... import CONFIG_PATH
-from .baseconfig import BaseConfig
+from .baseconfig import BaseConfig, SaveIssue
 from .groups.actions import GroupActions
 from .groups.cameras import GroupCameras
 from .groups.common import GroupCommon
@@ -50,3 +51,19 @@ class AppConfig(BaseConfig):
     cameras: GroupCameras = GroupCameras()
     hardwareinputoutput: GroupHardwareInputOutput = GroupHardwareInputOutput()
     misc: GroupMisc = GroupMisc()
+
+    def save_issues(self) -> Iterator[SaveIssue]:
+        overlay = self.uisettings.livestream_frameoverlay
+        if overlay.enable and not overlay.image:
+            yield SaveIssue(
+                ("uisettings", "livestream_frameoverlay", "image"),
+                "Choose a frame image or disable the overlay.",
+                (("uisettings", "livestream_frameoverlay", "enable"),),
+            )
+
+        for issue in self.cameras.save_issues():
+            yield issue.prefixed("cameras")
+        for kind, actions in (("image", self.actions.image), ("collage", self.actions.collage), ("animation", self.actions.animation)):
+            for i, action in enumerate(actions):
+                for issue in action.processing.save_issues():
+                    yield issue.prefixed("actions", kind, i, "processing")
