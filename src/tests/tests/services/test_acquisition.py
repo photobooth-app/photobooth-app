@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 from PIL import Image
 
+from photobooth.appconfig import appconfig
 from photobooth.services.acquisition import AcquisitionService
 from tests.tests.util import block_until_device_is_running
 
@@ -29,11 +30,11 @@ def test_getimage(_acqs: AcquisitionService):
 
 
 def test_getimages_directlyaccess_backends(_acqs: AcquisitionService):
-    with Image.open(_acqs._backends[0].wait_for_still_file()) as img:
+    with Image.open(_acqs.get_backend(appconfig.cameras.backend_stills_id).wait_for_still_file()) as img:
         logger.info(img)
         img.verify()
 
-    with Image.open(io.BytesIO(_acqs._backends[0].wait_for_lores_image())) as img:
+    with Image.open(io.BytesIO(_acqs.get_backend(appconfig.cameras.backend_stills_id).wait_for_lores_image())) as img:
         logger.info(img)
         img.verify()
 
@@ -121,3 +122,30 @@ def test_get_livestream_virtualcamera(_acqs: AcquisitionService):
             _acqs._video_backend.recover()
 
     assert i == 10
+
+
+def test_running_backends_keep_their_assigned_roles(monkeypatch):
+    cameras = appconfig.cameras.model_copy(deep=True)
+    still = cameras.group_backends[0]
+    disabled = still.model_copy(update={"id": "Disabled", "enabled": False})
+    preview = still.model_copy(update={"id": "Preview1"})
+    cameras.group_backends = [disabled, still, preview]
+    cameras.backend_video_id = preview.id
+    monkeypatch.setattr(appconfig, "cameras", cameras)
+    service = AcquisitionService()
+    first, second = mock.MagicMock(), mock.MagicMock()
+    with (
+        patch.object(service, "_import_backend", return_value=mock.Mock(side_effect=[first, second])),
+        patch("photobooth.services.acquisition.SoftwareVideoRecorder"),
+    ):
+        service.start()
+    try:
+        cameras.backend_video_id = still.id  # Saved without applying.
+        service.wait_for_lores_image()
+        second.wait_for_lores_image.assert_called_once_with(index_subdevice=0)
+        service.wait_for_lores_image(still.id, 1)
+        first.wait_for_lores_image.assert_called_once_with(index_subdevice=1)
+        with pytest.raises(KeyError):
+            service.get_backend(disabled.id)
+    finally:
+        service.stop()

@@ -2,6 +2,7 @@ import json
 
 import pytest
 from pydantic import ValidationError
+from pydantic_settings import SettingsConfigDict
 
 from photobooth.appconfig import AppConfig
 from photobooth.plugins.filter_ai_restyler.config import ComfyUIProviderConfig, FilterAiRestylerConfig
@@ -19,6 +20,10 @@ def test_new_items_can_be_saved_without_copying_demo_actions():
     for group, lists in (("actions", data["actions"]), ("cameras", ["group_backends"]), ("share", ["actions"])):
         for name in lists:
             item = schema[group]["properties"][name]["items"]["default"]
+            if group == "cameras":
+                assert "id" not in item
+                item = item.copy()
+                item["id"] = "Added001"
             data[group][name].append(item)
             if "trigger" in item:
                 assert item["trigger"]["ui_trigger"]["title"]
@@ -125,9 +130,6 @@ def test_file_clear_and_empty_text_remain_distinct():
     [
         (GroupCameraPicamera2, "camera_num"),
         (GroupCameraPyav, "cam_framerate"),
-        (GroupCameras, "index_backend_stills"),
-        (GroupCameras, "index_backend_video"),
-        (GroupCameras, "index_backend_multicam"),
         (MultiImageJobControl, "approve_autoconfirm_timeout"),
         (ShareProcessing, "share_blocked_time"),
     ],
@@ -163,16 +165,79 @@ def test_capture_and_frame_durations_require_positive_values(model, field):
         assert exc.value.errors()[0]["type"] == "greater_than"
 
 
-@pytest.mark.parametrize("index", ["index_backend_stills", "index_backend_video", "index_backend_multicam"])
-def test_camera_indices_count_only_enabled_backends(index):
+@pytest.mark.parametrize("role", ["stills", "video", "multicam"])
+@pytest.mark.parametrize("removed", [False, True])
+def test_backend_references_survive_reordering_and_reject_disabled_or_missing(role, removed):
     config = AppConfig()
-    config.cameras.group_backends.append(config.cameras.group_backends[0].model_copy())
-    setattr(config.cameras, index, 1)
+    cameras = config.cameras
+    other = cameras.group_backends[0].model_copy(update={"id": "NewCam01"})
+    cameras.group_backends.insert(0, other)
+    field = f"backend_{role}_id"
+    setattr(cameras, field, other.id)
+    cameras.group_backends.reverse()
     config.validate_for_save()
-    config.cameras.group_backends[1].enabled = False
+    assert getattr(cameras, field) == cameras.group_backends[1].id
+    if removed:
+        cameras.group_backends.remove(other)
+    else:
+        other.enabled = False
     with pytest.raises(ValidationError) as exc:
         config.validate_for_save()
-    assert [error["loc"] for error in exc.value.errors()] == [("cameras", index)]
+    assert [error["loc"] for error in exc.value.errors()] == [("cameras", field)]
+    assert exc.value.errors()[0]["ctx"]["depends_on"] == (("cameras", "group_backends"),)
+
+
+def test_legacy_camera_file_is_migrated_on_save(tmp_path):
+    path = tmp_path / "config.json"
+
+    class FileConfig(AppConfig):
+        model_config = SettingsConfigDict(json_file=path)
+
+    camera = {"backend_config": {"backend_type": "VirtualCamera"}}
+    original = {"cameras": {"group_backends": [camera, camera], "index_backend_video": 1}}
+    path.write_text(json.dumps(original))
+    config = FileConfig()
+    assert config.cameras.backend_video_id == config.cameras.group_backends[1].id
+    assert json.loads(path.read_text()) == original
+    edited = FileConfig.model_validate(config.get_current(True))
+    edited.validate_for_save()
+    edited.persist()
+    assert "index_backend" not in path.read_text()
+    assert FileConfig().cameras == config.cameras
+
+
+def test_camera_migration_is_stable_and_uses_enabled_order():
+    old = {"backend_config": {"backend_type": "VirtualCamera"}}
+    data = {"group_backends": [{**old, "enabled": False}, old, {**old, "id": "Existing"}], "index_backend_video": 1}
+    cameras = GroupCameras.model_validate(data)
+    assert cameras == GroupCameras.model_validate(data)
+    assert "id" not in old
+    assert cameras.backend_stills_id == cameras.backend_multicam_id == cameras.group_backends[1].id
+    assert cameras.backend_video_id == "Existing"
+    assert len({entry.id for entry in cameras.group_backends}) == 3
+    assert "index_backend" not in cameras.model_dump_json()
+    assert GroupCameras.model_validate_json(cameras.model_dump_json()) == cameras
+    assert not list(cameras.save_issues())
+
+
+@pytest.mark.parametrize("index", [-1, 1])
+def test_unresolved_legacy_camera_needs_repair(index):
+    cameras = GroupCameras.model_validate({"index_backend_video": index})
+    assert [issue.path for issue in cameras.save_issues()] == [("backend_video_id",)]
+
+
+def test_camera_ids_are_unique_and_base62(monkeypatch):
+    from photobooth.services.config.config_id import new_config_id
+
+    chars = iter("Virtual0abcDE123")
+    monkeypatch.setattr("secrets.choice", lambda _: next(chars))
+    assert new_config_id({"Virtual0"}) == "abcDE123"
+    cameras = GroupCameras()
+    cameras.group_backends.append(cameras.group_backends[0].model_copy())
+    assert [issue.path for issue in cameras.save_issues()] == [("group_backends",)]
+    for invalid in ("short", "123456789", "1234-678", "1234567ä"):
+        with pytest.raises(ValidationError):
+            GroupCameras.model_validate({"backend_stills_id": invalid})
 
 
 @pytest.mark.parametrize("empty", [False, True])

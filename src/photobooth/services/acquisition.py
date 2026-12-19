@@ -1,12 +1,11 @@
 """
-manage up to two photobooth-app backends in this module
+Manage enabled camera backends and their capture roles.
 """
 
 import dataclasses
 import logging
 from importlib import import_module
 from pathlib import Path
-from typing import Literal
 
 from ..appconfig import appconfig
 from ..plugins import pm as pluggy_pm
@@ -14,6 +13,7 @@ from ..utils.exceptions import BackendNotRunning
 from .backends.abstractbackend import AbstractBackend
 from .backends.encoder.video import SoftwareVideoRecorder
 from .base import BaseService
+from .config.config_id import ConfigId
 
 logger = logging.getLogger(f"{__name__}-app")
 
@@ -22,40 +22,27 @@ class AcquisitionService(BaseService):
     def __init__(self):
         super().__init__()
 
-        self._backends: list[AbstractBackend] = []
+        self._backends: dict[ConfigId, AbstractBackend] = {}
         self._recorder: SoftwareVideoRecorder | None = None
 
     def start(self):
         super().start()
 
-        self._backends = []
+        cameras = appconfig.cameras
+        issues = list(cameras.save_issues())
+        if issues:
+            raise RuntimeError(f"Invalid camera configuration: {issues}")
 
-        # get backend obj and instanciate
-        for cfg in appconfig.cameras.group_backends:
-            if cfg.enabled:
-                backend: AbstractBackend = self._import_backend(cfg.backend_config.backend_type)(cfg.backend_config)
+        # Keep a snapshot of the running devices even if settings are saved without Apply.
+        self._backends = {
+            cfg.id: self._import_backend(cfg.backend_config.backend_type)(cfg.backend_config) for cfg in cameras.group_backends if cfg.enabled
+        }
+        self._stills_backend = self.get_backend(cameras.backend_stills_id)
+        self._video_backend = self.get_backend(cameras.backend_video_id)
+        self._multicam_backend = self.get_backend(cameras.backend_multicam_id)
 
-                self._backends.append(backend)
-            else:
-                logger.info(f"skipped starting backend {cfg} because not enabled")
-
-        if not self._backends:
-            raise RuntimeError("no backend enabled!")
-
-        # keep a reference to the types of backends for future use:
-        self._stills_backend = self._get_backend("index_backend_stills")
-        self._video_backend = self._get_backend("index_backend_video")
-        self._multicam_backend = self._get_backend("index_backend_multicam")
-
-        for backend in self._backends:
+        for backend in self._backends.values():
             backend.is_video_backend = backend is self._video_backend
-
-        # it's not a copy, it's a ref we hold.
-        assert self._stills_backend is self._backends[appconfig.cameras.index_backend_stills]
-
-        logger.info(f"loaded backends: {[f'{index}:{name}' for index, name in enumerate(self._backends)]}")
-
-        for backend in self._backends:
             backend.start()
 
         self._recorder = SoftwareVideoRecorder(self._video_backend)
@@ -66,21 +53,13 @@ class AcquisitionService(BaseService):
         """stop backends"""
         super().stop()
 
-        if not self._backends:
-            return
-
-        for backend in self._backends:
+        for backend in self._backends.values():
             backend.stop()
-
+        self._backends.clear()
         super().stopped()
 
-    def _get_backend(self, index_type: Literal["index_backend_stills", "index_backend_video", "index_backend_multicam"]) -> AbstractBackend:
-        index = getattr(appconfig.cameras, index_type)
-
-        try:
-            return self._backends[index]
-        except IndexError:
-            raise RuntimeError(f"illegal configuration, cannot get backend {index=} for {index_type}") from None
+    def get_backend(self, backend_id: ConfigId) -> AbstractBackend:
+        return self._backends[backend_id]
 
     def stats(self):
         """
@@ -91,7 +70,7 @@ class AcquisitionService(BaseService):
             _type_: _description_
         """
         acquisition_stats = {}
-        for backend in self._backends:
+        for backend in self._backends.values():
             stats = dataclasses.asdict(backend.get_stats())
             acquisition_stats |= {str(backend): stats}
 
@@ -112,17 +91,17 @@ class AcquisitionService(BaseService):
         pluggy_pm.hook.acq_thrill()
         pluggy_pm.hook.acq_thrill_multicam()
 
-    def wait_for_lores_image(self, index_device: int | None = None, index_subdevice: int = 0):
+    def wait_for_lores_image(self, backend_id: ConfigId | None = None, index_subdevice: int = 0):
 
         if not self.is_running():
             raise BackendNotRunning
 
-        backend = self._video_backend if index_device is None else self._backends[index_device]
+        backend = self._video_backend if backend_id is None else self.get_backend(backend_id)
 
         return backend.wait_for_lores_image(index_subdevice=index_subdevice)
 
-    def wait_for_still_file(self, index_device: int | None = None, index_subdevice: int = 0):
-        backend = self._stills_backend if index_device is None else self._backends[index_device]
+    def wait_for_still_file(self, backend_id: ConfigId | None = None, index_subdevice: int = 0):
+        backend = self._stills_backend if backend_id is None else self.get_backend(backend_id)
 
         pluggy_pm.hook.acq_before_shot()
         pluggy_pm.hook.acq_before_get_still()
@@ -134,8 +113,8 @@ class AcquisitionService(BaseService):
             # ensure even if failed, the wled is set to standby again
             pluggy_pm.hook.acq_after_shot()
 
-    def wait_for_multicam_files(self, index_device: int | None = None):
-        backend = self._multicam_backend if index_device is None else self._backends[index_device]
+    def wait_for_multicam_files(self, backend_id: ConfigId | None = None):
+        backend = self._multicam_backend if backend_id is None else self.get_backend(backend_id)
 
         pluggy_pm.hook.acq_before_shot()
         pluggy_pm.hook.acq_before_get_multicam()

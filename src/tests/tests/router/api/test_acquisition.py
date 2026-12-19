@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
+from starlette.websockets import WebSocketDisconnect
 
 from photobooth.appconfig import appconfig
 from photobooth.services.acquisition import AcquisitionService
@@ -29,7 +30,7 @@ def capture(client: TestClient):
 
 
 def test_aquire_still_capturemode(client: TestClient):
-    response = client.get("/aquisition/mode/0/capture")
+    response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/capture")
     assert response.status_code == 202
 
     response = client.get("/aquisition/still")
@@ -48,7 +49,7 @@ def test_aquire_still_exception(client: TestClient):
 
 def test_aquire_multiple_withmodechange(client: TestClient):
     for _i in range(4):
-        response = client.get("/aquisition/mode/0/capture")
+        response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/capture")
         assert response.status_code == 202
 
         # virtual countdown
@@ -56,7 +57,7 @@ def test_aquire_multiple_withmodechange(client: TestClient):
 
         capture(client)
 
-        response = client.get("/aquisition/mode/0/video")
+        response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/video")
         assert response.status_code == 202
 
 
@@ -66,16 +67,16 @@ def test_aquire_multiple_nomodechange(client: TestClient):
 
 
 def test_invalid_test_all_modes(client: TestClient):
-    response = client.get("/aquisition/mode/0/capture")
+    response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/capture")
     assert response.is_success
-    response = client.get("/aquisition/mode/0/video")
+    response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/video")
     assert response.is_success
-    response = client.get("/aquisition/mode/0/standby")
+    response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/standby")
     assert response.is_success
 
 
 def test_invalid_modechange(client: TestClient):
-    response = client.get("/aquisition/mode/0/invalidmode")
+    response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/invalidmode")
     assert response.status_code == 422
 
 
@@ -84,13 +85,7 @@ def test_invalid_modechange(client: TestClient):
     side_effect=[DUMMY_JPEG, BackendNotRunning("simulate backend stop")],
 )
 def test_mjpeg_stream_uses_configured_video_backend(mock_gen_stream, client: TestClient):
-    """Without an explicit index_device the stream must use the configured video backend.
-
-    AcquisitionService.wait_for_lores_image selects the backend configured via
-    index_backend_video when index_device is None, and a positional backend
-    otherwise. The endpoint therefore has to pass None, not 0, or the
-    configuration is silently bypassed.
-    """
+    """Without backend_id the stream must use the configured video backend."""
     response = client.get("/aquisition/stream.mjpg")
     assert response.status_code == 200
     # consume the generator so the mocked call actually happens
@@ -140,9 +135,11 @@ async def test_websocket_stream_stall_if_no_ready_from_client(mock_gen_stream, c
     "photobooth.services.acquisition.AcquisitionService.wait_for_lores_image",
     side_effect=[DUMMY_JPEG, BackendNotRunning("simulate backend stop")],
 )
-def test_websocket_stream(mock_gen_stream, client: TestClient):
-
-    with client.websocket_connect("ws://test/api/aquisition/stream") as websocket:
+@pytest.mark.parametrize("explicit", [False, True])
+def test_websocket_stream(mock_gen_stream, client: TestClient, explicit):
+    backend_id = appconfig.cameras.backend_video_id if explicit else None
+    query = f"?backend_id={backend_id}&index_subdevice=1" if explicit else ""
+    with client.websocket_connect(f"ws://test/api/aquisition/stream{query}") as websocket:
         # Receive one frame
 
         websocket.send_text("ready")
@@ -151,6 +148,14 @@ def test_websocket_stream(mock_gen_stream, client: TestClient):
         assert frame.startswith(b"\xff\xd8")
         assert frame.endswith(b"\xff\xd9")
         assert len(frame) > 100
+
+    mock_gen_stream.assert_called_with(backend_id, 1 if explicit else 0)
+
+
+def test_websocket_rejects_legacy_index(client: TestClient):
+    with pytest.raises(WebSocketDisconnect) as exc, client.websocket_connect("ws://test/api/aquisition/stream?index_device=0"):
+        pytest.fail("Legacy index was accepted")
+    assert exc.value.code == 1008
 
 
 def test_stream_exception_disabled(client: TestClient):
@@ -177,3 +182,19 @@ def test_capture_multicamera(client: TestClient):
         assert response_download.status_code == 200
         with Image.open(io.BytesIO(response_download.content)) as img:
             img.verify()
+
+
+def test_backend_id_api_rejects_indices_and_unknown_devices(client: TestClient):
+    assert client.get("/aquisition/mode/0/video").status_code == 422
+    assert client.get("/aquisition/mode/Unknown0/video").status_code == 404
+    assert client.get("/aquisition/stream.mjpg?index_device=0").status_code == 422
+    assert client.get("/aquisition/stream.mjpg?backend_id=1").status_code == 422
+    assert client.get("/aquisition/stream.mjpg?backend_id=Unknown0").status_code == 404
+
+
+@patch("photobooth.services.acquisition.AcquisitionService.wait_for_lores_image", side_effect=[DUMMY_JPEG, BackendNotRunning("stop")])
+def test_stream_selects_backend_by_id(mock_stream, client: TestClient):
+    backend_id = appconfig.cameras.backend_video_id
+    response = client.get(f"/aquisition/stream.mjpg?backend_id={backend_id}&index_subdevice=1")
+    assert response.status_code == 200
+    mock_stream.assert_called_with(backend_id, 1)

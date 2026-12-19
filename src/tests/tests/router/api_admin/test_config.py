@@ -55,3 +55,16 @@ def test_config_reset(mock_remove, client_authenticated: TestClient):
 
     # check os.remove was invoked
     mock_remove.assert_called()
+
+
+def test_config_patch_rejects_legacy_camera_indices(client_authenticated: TestClient):
+    response = client_authenticated.patch("/admin/config/app", json={"cameras": {"index_backend_video": 0}})
+    assert response.status_code == 422
+    assert "backend IDs" in response.text
+
+
+def test_config_patch_does_not_migrate_idless_backends(client_authenticated: TestClient):
+    camera = {"backend_config": {"backend_type": "VirtualCamera"}}
+    response = client_authenticated.patch("/admin/config/app", json={"cameras": {"group_backends": [camera]}})
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["cameras", "group_backends", 0, "id"]

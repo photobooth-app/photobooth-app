@@ -3,12 +3,13 @@ import logging
 from pathlib import Path
 from typing import Literal
 
-from fastapi import APIRouter, HTTPException, WebSocket, status
+from fastapi import APIRouter, HTTPException, Request, WebSocket, status
 from fastapi.responses import FileResponse, StreamingResponse
 from starlette.websockets import WebSocketDisconnect
 
 from ...appconfig import appconfig
 from ...container import container
+from ...services.config.config_id import ConfigId
 from ...services.sse import sse_service
 from ...services.sse.sse_ import SseEventTranslateableFrontendNotification
 from ...utils.exceptions import BackendNotRunning
@@ -18,13 +19,25 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/aquisition", tags=["aquisition"])
 
 
+def _require_backend(backend_id: ConfigId):
+    try:
+        return container.acquisition_service.get_backend(backend_id)
+    except KeyError:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown or inactive camera backend") from None
+
+
 @router.websocket("/stream")
-async def websocket_endpoint(websocket: WebSocket, index_device: int | None = None, index_subdevice: int = 0):
+async def websocket_endpoint(websocket: WebSocket, backend_id: ConfigId | None = None, index_subdevice: int = 0):
     retries = 3
 
     if not appconfig.cameras.enable_livestream:
         raise HTTPException(status.HTTP_405_METHOD_NOT_ALLOWED, "preview not enabled")
 
+    if "index_device" in websocket.query_params:
+        await websocket.close(code=1008, reason="Use backend_id instead of index_device")
+        return
+    if backend_id is not None:
+        _require_backend(backend_id)
     await websocket.accept()
 
     last_frame: bytes | None = None
@@ -32,7 +45,8 @@ async def websocket_endpoint(websocket: WebSocket, index_device: int | None = No
     def backend_busy() -> bool:
         """true while the backend is capturing a still or switching modes, so missing preview frames are expected"""
         try:
-            backend = container.acquisition_service._video_backend
+            service = container.acquisition_service
+            backend = service._video_backend if backend_id is None else service.get_backend(backend_id)
             return backend._mode_machine.is_mode_change_pending or backend._mode_machine.active_mode == "still"
         except Exception:
             return False
@@ -43,7 +57,7 @@ async def websocket_endpoint(websocket: WebSocket, index_device: int | None = No
 
         for attempt in range(retries):
             try:
-                jpeg_bytes = await asyncio.to_thread(container.acquisition_service.wait_for_lores_image, index_device, index_subdevice)
+                jpeg_bytes = await asyncio.to_thread(container.acquisition_service.wait_for_lores_image, backend_id, index_subdevice)
                 last_frame = jpeg_bytes
                 return jpeg_bytes  # success
             except TimeoutError:  # backend timeout (mode switching, ...)
@@ -121,15 +135,20 @@ async def websocket_endpoint(websocket: WebSocket, index_device: int | None = No
 
 
 @router.get("/stream.mjpg")
-def video_stream(index_device: int | None = None, index_subdevice: int = 0):
+def video_stream(request: Request, backend_id: ConfigId | None = None, index_subdevice: int = 0):
     if not appconfig.cameras.enable_livestream:
         raise HTTPException(status.HTTP_405_METHOD_NOT_ALLOWED, "preview not enabled")
+
+    if "index_device" in request.query_params:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Use backend_id instead of index_device")
+    if backend_id is not None:
+        _require_backend(backend_id)
 
     def gen_multipart():
 
         while True:
             try:
-                jpeg_bytes = container.acquisition_service.wait_for_lores_image(index_device, index_subdevice)
+                jpeg_bytes = container.acquisition_service.wait_for_lores_image(backend_id, index_subdevice)
                 yield (b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg_bytes + b"\r\n\r\n")
             except TimeoutError:
                 # a timeouterror can occur during mode switches of the backend - the frontend will just wait for another frame
@@ -176,12 +195,13 @@ def api_multicam_loadfile_get(file_path: Path):
     return FileResponse(filepath_sanitized, filename=filepath_sanitized.name)  # cannot catch exceptions here since async internally.
 
 
-@router.get("/mode/{backend_index}/{mode}", status_code=status.HTTP_202_ACCEPTED)
-def api_cmd_aquisition_capturemode_get(backend_index: int = 0, mode: Literal["capture", "video", "standby"] = "video"):
+@router.get("/mode/{backend_id}/{mode}", status_code=status.HTTP_202_ACCEPTED)
+def api_cmd_aquisition_capturemode_get(backend_id: ConfigId, mode: Literal["capture", "video", "standby"]):
     """set backends to preview or capture mode (usually automatically switched as needed by processingservice)"""
+    backend = _require_backend(backend_id)
     if mode == "capture":
-        container.acquisition_service._backends[backend_index]._mode_machine.request_still()
+        backend._mode_machine.request_still()
     elif mode == "video":
-        container.acquisition_service._backends[backend_index]._mode_machine.request_video()
+        backend._mode_machine.request_video()
     elif mode == "standby":
-        container.acquisition_service._backends[backend_index]._mode_machine.request_standby()
+        backend._mode_machine.request_standby()

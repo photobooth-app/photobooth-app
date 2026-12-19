@@ -32,11 +32,11 @@ class SaveIssue(NamedTuple):
         return SaveIssue(prefix + self.path, self.message, tuple(prefix + path for path in self.depends_on))
 
 
-def new_item_default(item: BaseModel) -> Callable[[dict[str, Any]], None]:
+def new_item_default(item: BaseModel, *, exclude: set[str] | None = None) -> Callable[[dict[str, Any]], None]:
     """Describe Add separately from the factory configuration of the whole list."""
 
     def add_default(schema: dict[str, Any]) -> None:
-        schema["items"]["default"] = item.model_dump(mode="json")
+        schema["items"]["default"] = item.model_dump(mode="json", exclude=exclude)
 
     return add_default
 

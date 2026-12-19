@@ -5,11 +5,12 @@ AppConfig class providing central config
 
 import sys
 from collections.abc import Iterator
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt, TypeAdapter, model_validator
 
 from ..baseconfig import SaveIssue, new_item_default
+from ..config_id import ConfigId, new_config_id
 
 Orientation = Literal["1: 0°", "2: 0° mirrored", "3: 180°", "4: 180° mirrored", "5: 90°", "6: 90° mirrored", "7: 270°", "8: 270° mirrored"]
 
@@ -402,6 +403,22 @@ class GroupBackend(BaseModel):
     description: str = Field(default="backend default name")
 
     backend_config: BackendsPlatform = Field(discriminator="backend_type")
+    id: ConfigId = Field(json_schema_extra={"ui_schema_extra": {"config_id": True}})
+
+
+_DEFAULT_ID = "Virtual0"
+_ROLES = ("stills", "video", "multicam")
+_REFERENCE: dict[str, Any] = {
+    "ui_schema_extra": {
+        "reference": {
+            "source": "group_backends",
+            "value": "id",
+            "label": "description",
+            "secondary_label": "backend_config.backend_type",
+            "enabled": "enabled",
+        }
+    }
+}
 
 
 class GroupCameras(BaseModel):
@@ -432,32 +449,79 @@ class GroupCameras(BaseModel):
         description="Trigger camera capture by offset earlier (in seconds). 0 trigger exactly when countdown is 0. Use to compensate for delay in camera processing for better UX.",
     )
 
-    index_backend_stills: NonNegativeInt = Field(
-        default=0,
-        description="Index of one backend below to capture stills.",
+    backend_stills_id: ConfigId = Field(
+        default=_DEFAULT_ID,
+        title="Still images",
+        description="Choose the camera that captures photos, including individual shots for collages and animations.",
+        json_schema_extra=_REFERENCE,
     )
-    index_backend_video: NonNegativeInt = Field(
-        default=0,
-        description="Index of one backend below to capture live preview and video.",
+    backend_video_id: ConfigId = Field(
+        default=_DEFAULT_ID,
+        title="Video and live preview",
+        description="Choose the camera that provides the live preview and records videos.",
+        json_schema_extra=_REFERENCE,
     )
-    index_backend_multicam: NonNegativeInt = Field(
-        default=0,
-        description="Index of one backend below used for multicamera images (wigglegrams).",
+    backend_multicam_id: ConfigId = Field(
+        default=_DEFAULT_ID,
+        title="Multicam",
+        description="Choose the backend that captures multiple views for wigglegrams. If you do not use multicam, you can select the same camera as for still images.",
+        json_schema_extra=_REFERENCE,
     )
 
     group_backends: list[GroupBackend] = Field(
-        json_schema_extra=new_item_default(GroupBackend(backend_config=GroupCameraVirtual())),
-        default=[GroupBackend(description="virtual camera", backend_config=GroupCameraVirtual())],
-        description="Configure the cameras here. Typical is only one camera, but it is also possible to use a DSLR for stills and another camera for the livestream.",
-        title="List of Camera Backends",
+        json_schema_extra=new_item_default(GroupBackend(id=_DEFAULT_ID, backend_config=GroupCameraVirtual()), exclude={"id"}),
+        default=[GroupBackend(id=_DEFAULT_ID, description="virtual camera", backend_config=GroupCameraVirtual())],
+        description="Configure the cameras here. A single camera can serve multiple roles.",
+        title="Camera Backends",
     )
 
+    @model_validator(mode="before")
+    @classmethod
+    def migrate_indices(cls, data: Any) -> Any:
+        if not isinstance(data, dict) or any(f"backend_{role}_id" in data for role in _ROLES):
+            return data
+        if "group_backends" not in data and not any(f"index_backend_{role}" in data for role in _ROLES):
+            return data
+
+        # The old acquisition service indexed only enabled entries, in list order.
+        data = data.copy()
+        entries = data.get("group_backends")
+        active = [_DEFAULT_ID]
+        used = {_DEFAULT_ID}
+        if isinstance(entries, list):
+            used.update(entry["id"] for entry in entries if isinstance(entry, dict) and isinstance(entry.get("id"), str))
+            active = []
+            migrated = []
+            for index, entry in enumerate(entries):
+                if isinstance(entry, dict):
+                    entry = entry.copy()
+                    if "id" not in entry:
+                        entry["id"] = new_config_id(used, migration_seed=f"camera-{index}")
+                        used.add(entry["id"])
+                    if TypeAdapter(bool).validate_python(entry.get("enabled", True)):
+                        active.append(entry["id"])
+                elif isinstance(entry, GroupBackend):
+                    used.add(entry.id)
+                    if entry.enabled:
+                        active.append(entry.id)
+                migrated.append(entry)
+            data["group_backends"] = migrated
+
+        for role in _ROLES:
+            index = TypeAdapter(int).validate_python(data.pop(f"index_backend_{role}", 0))
+            # Leave invalid legacy references unresolved so the editor can repair them.
+            data[f"backend_{role}_id"] = active[index] if 0 <= index < len(active) else new_config_id(used, migration_seed=f"missing-{role}")
+        return data
+
     def save_issues(self) -> Iterator[SaveIssue]:
-        # AcquisitionService indexes the enabled backends only.
-        count = sum(backend.enabled for backend in self.group_backends)
-        if not count:
+        ids = {backend.id for backend in self.group_backends}
+        if len(ids) != len(self.group_backends):
+            yield SaveIssue(("group_backends",), "Camera backend IDs must be unique.")
+        enabled = {backend.id for backend in self.group_backends if backend.enabled}
+        if not enabled:
             yield SaveIssue(("group_backends",), "Enable at least one camera backend.")
             return
-        for field in ("index_backend_stills", "index_backend_video", "index_backend_multicam"):
-            if getattr(self, field) >= count:
-                yield SaveIssue((field,), "Choose a valid zero-based index among enabled camera backends.", (("group_backends",),))
+        for role in _ROLES:
+            field = f"backend_{role}_id"
+            if getattr(self, field) not in enabled:
+                yield SaveIssue((field,), "Choose an enabled camera backend.", (("group_backends",),))

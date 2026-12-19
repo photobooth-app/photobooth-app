@@ -48,7 +48,20 @@ def api_post_config_current(configurable: str, updated_config: dict[AnyStr, Any]
         updated_config (dict[AnyStr, Any]): valid json that is validated against appconfig or plugin config pydantic models
     """
 
-    # persists also automatically
+    # Legacy indices are accepted only when loading files. A stale client must
+    # never silently overwrite an ID-based assignment with positional data.
+    cameras = updated_config.get("cameras")
+    if configurable == "app" and isinstance(cameras, dict):
+        if any(key.startswith("index_backend_") for key in cameras):
+            raise RequestValidationError([{"type": "value_error", "loc": ("cameras",), "msg": "Use backend IDs instead of camera indices."}])
+        entries = cameras.get("group_backends")
+        if isinstance(entries, list):
+            for index, entry in enumerate(entries):
+                if isinstance(entry, dict) and "id" not in entry:
+                    raise RequestValidationError(
+                        [{"type": "missing", "loc": ("cameras", "group_backends", index, "id"), "msg": "Camera backend ID required."}]
+                    )
+
     try:
         container.config_service.validate_and_set_current_and_persist(configurable, updated_config)
     except ValidationError as exc:
