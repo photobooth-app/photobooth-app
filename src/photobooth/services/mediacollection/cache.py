@@ -63,6 +63,7 @@ class Cache:
                             filepath_in=file_in,
                             filepath_out=cacheditem_new.filepath,
                             scaled_min_length=dimension_pixel,
+                            quality=config.full_image_quality if dimension == "full" else config.display_image_quality,
                             resampling=config.full_resampling_method if dimension == "full" else config.display_resampling_method,
                         )
 

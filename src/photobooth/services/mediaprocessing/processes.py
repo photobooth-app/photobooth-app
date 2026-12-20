@@ -94,7 +94,7 @@ def process_phase1images(file_in: Path, mediaitem: Mediaitem):
     ## final: save full result and create scaled versions
     # complete processed version
     with MetricsTimer(f"{process_phase1images.__name__} {encode.__name__}"):
-        encode([manipulated_image], mediaitem.processed)
+        encode([manipulated_image], mediaitem.processed, quality=appconfig.mediaprocessing.full_image_quality)
 
     return mediaitem
 
@@ -176,7 +176,7 @@ def process_and_generate_collage(files_in: list[Path], mediaitem: Mediaitem):
     ## create mediaitem
     canvas = canvas.convert("RGB") if canvas.mode in ("RGBA", "P") else canvas
     with MetricsTimer(f"{process_and_generate_collage.__name__} {encode.__name__}"):
-        encode([canvas], mediaitem.processed)
+        encode([canvas], mediaitem.processed, quality=appconfig.mediaprocessing.full_image_quality)
 
 
 def process_and_generate_animation(files_in: list[Path], mediaitem: Mediaitem):
@@ -199,7 +199,12 @@ def process_and_generate_animation(files_in: list[Path], mediaitem: Mediaitem):
 
     ## create mediaitem
     with MetricsTimer(f"{process_and_generate_animation.__name__} {encode.__name__}"):
-        encode(context.images, mediaitem.processed, durations=[definition.duration for definition in config.merge_definition])
+        encode(
+            context.images,
+            mediaitem.processed,
+            durations=[definition.duration for definition in config.merge_definition],
+            quality=appconfig.mediaprocessing.full_image_quality,
+        )
 
 
 def process_wigglegram_inner(files_in: list[Path], config: MulticameraProcessing, preview: bool) -> list[Image.Image]:
@@ -230,6 +235,6 @@ def process_and_generate_wigglegram(files_in: list[Path], mediaitem: Mediaitem):
     sequence_images = manipulated_image
     sequence_images = sequence_images + list(reversed(sequence_images[1 : len(sequence_images) - 1]))  # add reversed list except first+last item
     with MetricsTimer(f"{process_and_generate_wigglegram.__name__} {encode.__name__}"):
-        encode(sequence_images, mediaitem.processed, durations=config.duration)
+        encode(sequence_images, mediaitem.processed, durations=config.duration, quality=appconfig.mediaprocessing.full_image_quality)
 
     return mediaitem

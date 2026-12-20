@@ -16,7 +16,7 @@ router = APIRouter(prefix="/processing", tags=["processing"])
 
 
 @router.get("/approval/{capture_id}", response_class=Response)
-def api_get_preview_image_filtered(capture_id: UUID, background_tasks: BackgroundTasks):
+def api_get_approval_image(capture_id: UUID, background_tasks: BackgroundTasks):
     try:
         capture = container.processing_service.get_capture(capture_id)
 
@@ -28,9 +28,15 @@ def api_get_preview_image_filtered(capture_id: UUID, background_tasks: Backgroun
             img = ImageOps.fit(
                 Image.open(filepath_in), (capture.target_width, capture.target_height), method=get_pil_resampling(config.display_resampling_method)
             )
-            img.save(filepath_out)
+            img.save(filepath_out, quality=config.display_image_quality)
         else:
-            resize(filepath_in, filepath_out, config.preview_still_length, resampling=config.display_resampling_method)
+            resize(
+                filepath_in,
+                filepath_out,
+                config.preview_still_length,
+                resampling=config.display_resampling_method,
+                quality=config.display_image_quality,
+            )
 
         background_tasks.add_task(lambda path: path.unlink(), filepath_out)
 

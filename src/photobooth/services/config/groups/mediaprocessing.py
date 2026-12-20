@@ -24,9 +24,16 @@ class GroupMediaprocessing(BaseModel):
         le=5000,
         description="Minimum dimension of the longer side used to scale full captures. The shorter side is calculated to keep aspect ratio. For best performance choose as low as possible but still gives decent print quality. Example: 1500/6inch=250dpi",
     )
+    full_image_quality: int = Field(
+        default=90,
+        ge=1,
+        le=100,
+        description="JPEG, WebP and AVIF encoding quality for full-size cached and processed images. Clear the cache to refresh existing cached images.",
+        json_schema_extra={"ui_schema_extra": {"slider": True}},
+    )
     full_resampling_method: ImageResamplingMethod = Field(
         default="bicubic",
-        description="Resize method for cached full-size JPEGs used for processing. Fast uses approximate JPEG decoder scaling. Clear the cache to update existing images.",
+        description="Resize method for full-size images and composition. Fast uses JPEG decoder scaling or bilinear interpolation. Clear the cache to update existing images.",
     )
     preview_still_length: int = Field(
         default=1200,
@@ -41,9 +48,16 @@ class GroupMediaprocessing(BaseModel):
         description="Minimum dimension of the longer side used to scale thumbnails captures. The shorter side is calculated to keep aspect ratio.",
     )
 
+    display_image_quality: int = Field(
+        default=85,
+        ge=1,
+        le=100,
+        description="JPEG, WebP and AVIF encoding quality for previews and thumbnails. Clear the cache to refresh existing cached images.",
+        json_schema_extra={"ui_schema_extra": {"slider": True}},
+    )
     display_resampling_method: ImageResamplingMethod = Field(
         default="fast",
-        description="Resize method for cached JPEG previews and thumbnails. Fast uses approximate JPEG decoder scaling. Clear the cache to update existing images.",
+        description="Resize method for previews and thumbnails. Fast uses JPEG decoder scaling or bilinear interpolation. Clear the cache to update existing images.",
     )
     video_bitrate: int = Field(
         default=3000,

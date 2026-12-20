@@ -14,13 +14,14 @@ PYAV_FORMAT_OPTIONS = {
 }
 
 PIL_FORMAT_OPTIONS = {
-    ".jpg": {"quality": 90, "optimize": True},
-    ".webp": {"quality": 90, "method": 0, "lossless": False},
-    ".avif": {"quality": 90, "speed": 10, "lossless": False},
+    ".jpeg": {"optimize": True},
+    ".jpg": {"optimize": True},
+    ".webp": {"method": 0, "lossless": False},
+    ".avif": {"speed": 10, "lossless": False},
 }
 
 
-def __pil_img_save(images: list[Image.Image], file_out: Path, durations: int | list[int] | tuple[int, ...] | None = None):
+def __pil_img_save(images: list[Image.Image], file_out: Path, durations: int | list[int] | tuple[int, ...] | None = None, quality: int = 90):
     try:
         format_params = PIL_FORMAT_OPTIONS[file_out.suffix.lower()]
     except KeyError as exc:
@@ -38,7 +39,7 @@ def __pil_img_save(images: list[Image.Image], file_out: Path, durations: int | l
             "loop": 0,  # loop forever
         }
 
-    images[0].save(file_out, format=None, **format_params, **sequence_params)
+    images[0].save(file_out, format=None, quality=quality, **format_params, **sequence_params)
 
 
 def __pyav_mp4_save(images: list[Image.Image], file_out: Path, durations: int | list[int] | tuple[int, ...]):
@@ -124,11 +125,11 @@ def __pyav_gif_save(images: list[Image.Image], file_out: Path, durations: int | 
             container.mux(packet)
 
 
-def encode(images: list[Image.Image], file_out: Path, durations: int | list[int] | tuple[int, ...] | None = None):
+def encode(images: list[Image.Image], file_out: Path, durations: int | list[int] | tuple[int, ...] | None = None, quality: int = 90):
     save_to_format = file_out.suffix.lower()
 
     if save_to_format in PIL_FORMAT_OPTIONS.keys():
-        __pil_img_save(images, file_out, durations)
+        __pil_img_save(images, file_out, durations, quality=quality)
     elif save_to_format == ".mp4":
         assert durations is not None
         __pyav_mp4_save(images, file_out, durations)

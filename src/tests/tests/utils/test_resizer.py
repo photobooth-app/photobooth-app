@@ -3,9 +3,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, ImageSequence
 
 import photobooth.utils.media_resizer as mr
+from photobooth.utils.media_encode import encode
 
 from ..util import dummy_animation, get_exiforiented_jpeg, get_jpeg
 
@@ -37,7 +38,7 @@ def test_resize_jpeg_resampling(tmp_path, method):
 
     with patch.object(mr, "resize_jpeg_pillow", wraps=mr.resize_jpeg_pillow) as resize_pillow:
         mr.resize(source, output, 300, resampling=method)
-        resize_pillow.assert_called_once_with(source, output, 300, Image.Resampling[method.upper()])
+        resize_pillow.assert_called_once_with(source, output, 300, Image.Resampling[method.upper()], quality=85)
 
     with Image.open(output) as image:
         assert ImageOps.exif_transpose(image).size == (200, 300)
@@ -158,3 +159,39 @@ def test_exif_transpose():
     update_img_transpose = ImageOps.exif_transpose(Image.open(updated_jpeg_bytes_io))
     assert update_img_transpose
     assert update_img_transpose.size == dim[::-1]  # dim reversed because orientation 5=90°
+
+
+@pytest.mark.parametrize("suffix", [".jpg", ".jpeg", ".webp", ".avif"])
+def test_image_quality(tmp_path, suffix):
+    image = Image.effect_noise((320, 240), 80).convert("RGB")
+    source = tmp_path / f"full{suffix}"
+    output = tmp_path / f"preview{suffix}"
+    encode([image], source, quality=30)
+    low_size = source.stat().st_size
+    encode([image], source, quality=95)
+    assert source.stat().st_size > low_size
+
+    for method in ("fast", "lanczos"):
+        mr.resize(source, output, 160, resampling=method, quality=30)
+        low_size = output.stat().st_size
+        mr.resize(source, output, 160, resampling=method, quality=95)
+        assert output.stat().st_size > low_size
+
+
+@pytest.mark.parametrize("suffix", [".webp", ".avif"])
+def test_animation_resampling(tmp_path, suffix):
+    source = tmp_path / f"full{suffix}"
+    output = tmp_path / f"preview{suffix}"
+    frames = [Image.new("RGB", (320, 240), color) for color in ("red", "blue")]
+    encode(frames, source, durations=[100, 200], quality=92)
+    with patch.object(Image.Image, "thumbnail", autospec=True, side_effect=Image.Image.thumbnail) as thumbnail:
+        mr.resize(source, output, 160, resampling="lanczos", quality=70)
+        assert thumbnail.call_count == 2
+        assert thumbnail.call_args.args[-1] == Image.Resampling.LANCZOS
+    with Image.open(output) as result:
+        assert result.size == (160, 120)
+        durations = []
+        for frame in ImageSequence.Iterator(result):
+            frame.load()
+            durations.append(frame.info["duration"])
+        assert durations == [100, 200]

@@ -20,7 +20,9 @@ def get_pil_resampling(method: ImageResamplingMethod) -> Image.Resampling:
     return Image.Resampling[method.upper()]
 
 
-def resize_jpeg_pillow(filepath_in: Path, filepath_out: Path, scaled_min_length: int, method: Image.Resampling = Image.Resampling.BICUBIC):
+def resize_jpeg_pillow(
+    filepath_in: Path, filepath_out: Path, scaled_min_length: int, method: Image.Resampling = Image.Resampling.BICUBIC, quality: int = 85
+):
     with Image.open(filepath_in) as image:
         if max(image.size) <= scaled_min_length:
             shutil.copyfile(filepath_in, filepath_out)
@@ -28,10 +30,10 @@ def resize_jpeg_pillow(filepath_in: Path, filepath_out: Path, scaled_min_length:
 
         image.thumbnail((scaled_min_length, scaled_min_length), resample=method)
         # Keep the orientation tag for the processing pipeline, like the fast path.
-        image.save(filepath_out, quality=85, exif=image.info.get("exif", b""))
+        image.save(filepath_out, quality=quality, exif=image.info.get("exif", b""))
 
 
-def resize_jpeg_simplejpeg(filepath_in: Path, filepath_out: Path, scaled_min_length: int):
+def resize_jpeg_simplejpeg(filepath_in: Path, filepath_out: Path, scaled_min_length: int, quality: int = 85):
 
     with open(filepath_in, "rb") as file_in:
         jpeg_bytes_in = file_in.read()
@@ -48,7 +50,7 @@ def resize_jpeg_simplejpeg(filepath_in: Path, filepath_out: Path, scaled_min_len
         buffer_out = jpeg_bytes_in
     else:
         decoded_img = decode_jpeg(jpeg_bytes_in, min_height=target_height, min_width=target_width, fastdct=True)
-        buffer_out = encode_jpeg(decoded_img, quality=85, fastdct=True)
+        buffer_out = encode_jpeg(decoded_img, quality=quality, fastdct=True)
 
     with open(filepath_out, "wb") as file_out:
         file_out.write(buffer_out)
@@ -58,34 +60,37 @@ def resize_jpeg_simplejpeg(filepath_in: Path, filepath_out: Path, scaled_min_len
     piexif.insert(piexif.dump(piexif.load(str(filepath_in))), str(filepath_out))
 
 
-def resize_jpeg(filepath_in: Path, filepath_out: Path, scaled_min_length: int, resampling: ImageResamplingMethod = "fast"):
+def resize_jpeg(filepath_in: Path, filepath_out: Path, scaled_min_length: int, resampling: ImageResamplingMethod = "fast", quality: int = 85):
     if resampling == "fast":
-        resize_jpeg_simplejpeg(filepath_in, filepath_out, scaled_min_length)
+        resize_jpeg_simplejpeg(filepath_in, filepath_out, scaled_min_length, quality=quality)
     else:
-        resize_jpeg_pillow(filepath_in, filepath_out, scaled_min_length, get_pil_resampling(resampling))
+        resize_jpeg_pillow(filepath_in, filepath_out, scaled_min_length, get_pil_resampling(resampling), quality=quality)
 
 
-def resize_webp_avif_gif_pillow(filepath_in: Path, filepath_out: Path, scaled_min_length: int):
+def resize_webp_avif_gif_pillow(
+    filepath_in: Path, filepath_out: Path, scaled_min_length: int, resampling: ImageResamplingMethod = "bicubic", quality: int = 85
+):
     """Scale an animated image sequence (GIF/WebP/AVIF) and preserve frame durations."""
 
     # format specific optimizations:
     FORMAT_OPTIONS = {
         ".gif": {"optimize": True},
-        ".webp": {"quality": 85, "method": 0, "lossless": False},
-        ".avif": {"quality": 85, "speed": 10, "lossless": False},
+        ".webp": {"quality": quality, "method": 0, "lossless": False},
+        ".avif": {"quality": quality, "speed": 10, "lossless": False},
     }
     try:
         format_params = FORMAT_OPTIONS[filepath_out.suffix.lower()]
     except KeyError as exc:
         raise RuntimeError(f"Unsupported format: {filepath_out.suffix.lower()}") from exc
 
+    method = get_pil_resampling(resampling)
     pil_animated_img = Image.open(filepath_in)
     durations: list[int] = []
     resized_frames: list[Image.Image] = []
     for frame in ImageSequence.Iterator(pil_animated_img):
         frame.load()  # ensure metadata is parsed so for AVIF/WEBP duration is avail. GIF is different and would not need this.
         thumb = frame.copy()
-        thumb.thumbnail((scaled_min_length, scaled_min_length), Image.Resampling.BICUBIC)
+        thumb.thumbnail((scaled_min_length, scaled_min_length), method)
         resized_frames.append(thumb)
         d = frame.info.get("duration", pil_animated_img.info.get("duration", 1000))
         durations.append(int(d))
@@ -211,7 +216,7 @@ def resize_mp4(filepath_in: Path, filepath_out: Path, scaled_min_length: int):
             output.mux(packet)
 
 
-def resize(filepath_in: Path, filepath_out: Path, scaled_min_length: int, resampling: ImageResamplingMethod = "fast") -> None:
+def resize(filepath_in: Path, filepath_out: Path, scaled_min_length: int, resampling: ImageResamplingMethod = "fast", quality: int = 85) -> None:
     assert isinstance(filepath_in, Path)
     assert isinstance(filepath_out, Path)
 
@@ -220,13 +225,13 @@ def resize(filepath_in: Path, filepath_out: Path, scaled_min_length: int, resamp
     # logger.debug(f"resize {filepath_in} to length {scaled_min_length}, save in {filepath_out}")
 
     if suffix.lower() in (".jpg", ".jpeg"):
-        resize_jpeg(filepath_in, filepath_out, scaled_min_length, resampling)
+        resize_jpeg(filepath_in, filepath_out, scaled_min_length, resampling, quality=quality)
     elif suffix.lower() == ".gif":
         resize_gif_pyav(filepath_in, filepath_out, scaled_min_length)
         # could be done by pillow also, but pillow is very slow at it, so we use pyav.
     elif suffix.lower() == ".mp4":
         resize_mp4(filepath_in, filepath_out, scaled_min_length)
     elif suffix.lower() in (".webp", ".avif"):
-        resize_webp_avif_gif_pillow(filepath_in, filepath_out, scaled_min_length)
+        resize_webp_avif_gif_pillow(filepath_in, filepath_out, scaled_min_length, resampling, quality=quality)
     else:
         raise RuntimeError(f"filetype with suffix '{suffix}' not supported")

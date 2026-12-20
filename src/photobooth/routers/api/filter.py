@@ -4,6 +4,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Response, status
 
+from ...appconfig import appconfig
 from ...container import container
 from ...services.config.groups.actions import SingleImageProcessing
 from ...services.config.models.models import PluginFilters
@@ -44,7 +45,9 @@ def api_get_preview_image_filtered(mediaitem_id: UUID, filter: str):
         manipulated_image = process_image_inner(file_in=thumbnail.filepath, config=config, preview=True)
 
         buffer_preview_pipeline_applied = io.BytesIO()
-        manipulated_image.save(buffer_preview_pipeline_applied, format="jpeg", quality=80, optimize=False)
+        manipulated_image.save(
+            buffer_preview_pipeline_applied, format="jpeg", quality=appconfig.mediaprocessing.display_image_quality, optimize=False
+        )
 
         return Response(
             content=buffer_preview_pipeline_applied.getvalue(),
