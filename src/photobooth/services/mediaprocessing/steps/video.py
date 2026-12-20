@@ -145,16 +145,16 @@ class BoomerangStep(PipelineStep):
             out_scaled_time_base = in_time_base_fraction / Fraction(self.boomerang_speed).limit_denominator(100)
 
             out_stream = output.add_stream("h264", rate=in_fps)
-            out_stream.cctx.width = in_stream.cctx.width
-            out_stream.cctx.height = in_stream.cctx.height
+            out_stream.codec_context.width = in_stream.codec_context.width
+            out_stream.codec_context.height = in_stream.codec_context.height
             out_stream.time_base = out_scaled_time_base
-            out_stream.cctx.pix_fmt = "yuv420p"
+            out_stream.codec_context.pix_fmt = "yuv420p"
             out_stream.codec_context.options["tune"] = "zerolatency"  # Optional: faster encoding for real-time
             out_stream.codec_context.options["preset"] = "veryfast"
             out_stream.codec_context.thread_type = av.codec.context.ThreadType.AUTO
             out_stream.codec_context.thread_count = 0
             out_stream.codec_context.time_base = out_scaled_time_base  # Critical to sync timebase for stream/codec!
-            out_stream.cctx.bit_rate = in_stream.cctx.bit_rate
+            out_stream.codec_context.bit_rate = in_stream.codec_context.bit_rate
 
             # --- PASS 1: decode all frames into RAM ---
             # This is a bit memory intensive, but for small videos it should be fine.

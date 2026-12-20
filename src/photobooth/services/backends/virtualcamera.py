@@ -151,11 +151,11 @@ class VirtualCameraBackend(AbstractBackend):
 
         with av.open(file_in, mode="r") as input_device:
             input_stream = input_device.streams.video[0]
-            input_stream.cctx.thread_type = av.codec.context.ThreadType.AUTO
-            input_stream.cctx.thread_count = 0
+            input_stream.codec_context.thread_type = av.codec.context.ThreadType.AUTO
+            input_stream.codec_context.thread_count = 0
 
-            rW = input_stream.cctx.width
-            rH = input_stream.cctx.height
+            rW = input_stream.codec_context.width
+            rH = input_stream.codec_context.height
 
             for i, frame in enumerate(input_device.decode(input_stream)):
                 resized_frame = reformatter.reformat(frame, width=rW, height=rH, interpolation=Interpolation.BILINEAR, format="yuv420p").to_ndarray()

@@ -138,9 +138,9 @@ def pyav_rescale_gif(gif_filepath: Path, tmp_path: Path, target_max_size=1000):
     stream_out = container_out.add_stream("gif", rate=25)
     stream_out.time_base = tb_in
     stream_out.codec_context.time_base = tb_in
-    stream_out.cctx.width = new_w
-    stream_out.cctx.height = new_h
-    stream_out.cctx.pix_fmt = "rgb8"
+    stream_out.codec_context.width = new_w
+    stream_out.codec_context.height = new_h
+    stream_out.codec_context.pix_fmt = "rgb8"
 
     last_pts = 0
     last_rescaled = None

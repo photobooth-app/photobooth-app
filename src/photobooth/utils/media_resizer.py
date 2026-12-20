@@ -131,9 +131,9 @@ def resize_gif_pyav(filepath_in: Path, filepath_out: Path, scaled_min_length: in
         stream_out = container_out.add_stream("gif", rate=25)
         stream_out.time_base = tb_in
         stream_out.codec_context.time_base = tb_in
-        stream_out.cctx.width = new_w
-        stream_out.cctx.height = new_h
-        stream_out.cctx.pix_fmt = "rgb8"
+        stream_out.codec_context.width = new_w
+        stream_out.codec_context.height = new_h
+        stream_out.codec_context.pix_fmt = "rgb8"
 
         last_pts = 0
         rescaled = None
@@ -181,18 +181,18 @@ def resize_mp4(filepath_in: Path, filepath_out: Path, scaled_min_length: int):
     with av.open(filepath_in) as input, av.open(filepath_out, mode="w", options={"movflags": "faststart"}) as output:
         in_stream = input.streams.video[0]
 
-        in_stream.cctx.thread_type = av.codec.context.ThreadType.AUTO  # speed up decoding, see benchmark results.
-        in_stream.cctx.thread_count = 0
+        in_stream.codec_context.thread_type = av.codec.context.ThreadType.AUTO  # speed up decoding, see benchmark results.
+        in_stream.codec_context.thread_count = 0
         in_fps = in_stream.codec_context.framerate  # or input_stream.average_rate?
         in_time_base = in_stream.time_base
         assert in_time_base, "cannot determine timebase of input stream"
 
-        ow, oh = scale_image_to_min_longest_side(in_stream.cctx.width, in_stream.cctx.height, scaled_min_length)
+        ow, oh = scale_image_to_min_longest_side(in_stream.codec_context.width, in_stream.codec_context.height, scaled_min_length)
         out_stream: VideoStream = output.add_stream("h264", rate=in_fps)  # rate is fps
-        out_stream.cctx.thread_type = av.codec.context.ThreadType.AUTO  # speed up encoding
-        out_stream.cctx.thread_count = 0
-        out_stream.cctx.width = ow
-        out_stream.cctx.height = oh
+        out_stream.codec_context.thread_type = av.codec.context.ThreadType.AUTO  # speed up encoding
+        out_stream.codec_context.thread_count = 0
+        out_stream.codec_context.width = ow
+        out_stream.codec_context.height = oh
         out_stream.time_base = in_time_base
         out_stream.codec_context.time_base = in_time_base  # Critical to sync timebase for stream/codec!
         out_stream.codec_context.options["preset"] = "veryfast"
@@ -202,8 +202,8 @@ def resize_mp4(filepath_in: Path, filepath_out: Path, scaled_min_length: int):
         for frame in input.decode(in_stream):
             # Das Frame in der Zielgröße skalieren
             scaled_frame = frame.reformat(
-                width=out_stream.cctx.width,
-                height=out_stream.cctx.height,
+                width=out_stream.codec_context.width,
+                height=out_stream.codec_context.height,
                 # interpolation=Interpolation.BILINEAR, # default is BILINEAR
             )
 

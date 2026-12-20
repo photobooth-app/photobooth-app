@@ -1325,7 +1325,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "alembic", specifier = ">=1.15.2" },
-    { name = "av", specifier = ">=19.1.0,<19.2.0" },
+    { name = "av", specifier = ">=18.0.0,<19.2.0" },
     { name = "fastapi", specifier = ">=0.140.0" },
     { name = "gphoto2", marker = "sys_platform == 'darwin' or sys_platform == 'linux'", specifier = ">=2.6.1,<2.7" },
     { name = "gpiozero", specifier = "~=2.0.0" },

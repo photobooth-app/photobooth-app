@@ -38,7 +38,7 @@ def test_video_boomerang_stage():
         input_video = container_in.streams.video[0]
         output_video = container_out.streams.video[0]
         assert input_video.frames * 2 - 2 == output_video.frames
-        assert input_video.cctx.codec.id == output_video.cctx.codec.id
+        assert input_video.codec_context.codec.id == output_video.codec_context.codec.id
 
         logger.warning(container_in.format)
         logger.warning(container_in.bit_rate)
@@ -50,18 +50,18 @@ def test_video_boomerang_stage():
         logger.warning(input_video.guessed_rate)
         logger.warning(input_video.base_rate)
         logger.warning(input_video.average_rate)
-        logger.warning(input_video.cctx.codec)
+        logger.warning(input_video.codec_context.codec)
         logger.warning(input_video.codec_context)
         logger.warning(input_video.metadata)
         logger.warning(input_video.duration)
         logger.warning(input_video.frames)
         logger.warning(input_video.type)
 
-        logger.warning(input_video.cctx.height)
-        logger.warning(input_video.cctx.width)
-        logger.warning(input_video.cctx.framerate)
-        logger.warning(input_video.cctx.rate)
-        logger.warning(input_video.cctx.pix_fmt)
+        logger.warning(input_video.codec_context.height)
+        logger.warning(input_video.codec_context.width)
+        logger.warning(input_video.codec_context.framerate)
+        logger.warning(input_video.codec_context.rate)
+        logger.warning(input_video.codec_context.pix_fmt)
 
 
 def test_video_loop_stage():

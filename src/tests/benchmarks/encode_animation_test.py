@@ -108,10 +108,10 @@ def pyav_encode_mp4(images: list[Image.Image], frame_duration: int = 125):
         container = av.open(tmp.name, mode="w")
         stream = container.add_stream("h264", rate=fps, options={"crf": "28", "preset": "veryfast"})  # crf lower is better quality
         stream.codec_context.time_base = Fraction(1, fps)
-        stream.cctx.width = even_w
-        stream.cctx.height = even_h
+        stream.codec_context.width = even_w
+        stream.codec_context.height = even_h
         # high compat. # TODO: does this automatically reformat if the input is different or just states it should be yuv420?
-        stream.cctx.pix_fmt = "yuv420p"
+        stream.codec_context.pix_fmt = "yuv420p"
 
         my_pts = 0
         for idx in sequence:
@@ -148,9 +148,9 @@ def pyav_encode_gif(images: list[Image.Image], frame_duration: int = 125):
         container = av.open(tmp.name, mode="w")
         stream = container.add_stream("gif", rate=fps)
         # stream.codec_context.time_base = Fraction(1, fps)
-        stream.cctx.width = images[0].width
-        stream.cctx.height = images[0].height
-        stream.cctx.pix_fmt = "rgb8"
+        stream.codec_context.width = images[0].width
+        stream.codec_context.height = images[0].height
+        stream.codec_context.pix_fmt = "rgb8"
 
         my_pts = 0
         for idx in sequence:
@@ -189,11 +189,11 @@ def pyav_encode_avif(images: list[Image.Image], frame_duration: int = 125):
         stream = container.add_stream("libsvtav1", rate=fps)
         assert isinstance(stream, av.VideoStream)
         # stream.codec_context.time_base = Fraction(1, fps)
-        stream.cctx.width = images[0].width
-        stream.cctx.height = images[0].height
-        stream.cctx.pix_fmt = "yuv420p10le"
+        stream.codec_context.width = images[0].width
+        stream.codec_context.height = images[0].height
+        stream.codec_context.pix_fmt = "yuv420p10le"
         # 3. SVT-AV1 spezifische Parameter setzen
-        stream.cctx.options = {
+        stream.codec_context.options = {
             "crf": "26",  # Qualität (0-63, niedriger = besser)
             "preset": "10",  # größer= höhere Geschwindigkeit (0-13, 6-8 ist optimal für Alltag)
             "svtav1-params": "tune=0",  # 0 = Visuelle Qualität (VQ), 1 = PSNR
@@ -236,11 +236,11 @@ def pyav_encode_webp(images: list[Image.Image], frame_duration: int = 125):
         stream = container.add_stream("libwebp", rate=fps)
         assert isinstance(stream, av.VideoStream)
         # stream.codec_context.time_base = Fraction(1, fps)
-        stream.cctx.width = images[0].width
-        stream.cctx.height = images[0].height
-        stream.cctx.pix_fmt = "yuv420p"
+        stream.codec_context.width = images[0].width
+        stream.codec_context.height = images[0].height
+        stream.codec_context.pix_fmt = "yuv420p"
         # 3. WebP-spezifische Optionen setzen
-        stream.cctx.options = {
+        stream.codec_context.options = {
             "lossless": "0",  # 0 = Verlustbehaftet (kleine Datei), 1 = Verlustfrei (groß)
             "quality": "80",  # Qualität von 0-100 (nur aktiv bei lossless=0)
             "compression_level": "2",  # Encoding-Aufwand von 0-6 (höher = kleinere Datei, langsamer)
