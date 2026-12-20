@@ -29,6 +29,20 @@ def test_resize_jpg(tmp_path):
         img.verify()
 
 
+@pytest.mark.parametrize("method", ["bilinear", "bicubic", "lanczos"])
+def test_resize_jpeg_resampling(tmp_path, method):
+    source = tmp_path / "source.jpg"
+    output = tmp_path / "output.jpg"
+    source.write_bytes(get_exiforiented_jpeg(get_jpeg((600, 400)), 6).getvalue())
+
+    with patch.object(mr, "resize_jpeg_pillow", wraps=mr.resize_jpeg_pillow) as resize_pillow:
+        mr.resize(source, output, 300, resampling=method)
+        resize_pillow.assert_called_once_with(source, output, 300, Image.Resampling[method.upper()])
+
+    with Image.open(output) as image:
+        assert ImageOps.exif_transpose(image).size == (200, 300)
+
+
 def test_resize_jpg_force_simplejpeg(tmp_path):
     input = Path("src/tests/assets/input.jpg")
     output = tmp_path / "output.jpg"

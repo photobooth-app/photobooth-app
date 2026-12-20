@@ -7,6 +7,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from ....utils.media_resizer import ImageResamplingMethod
+
 RembgModelType = Literal["modnet", "u2netp", "u2net"]
 
 
@@ -22,6 +24,10 @@ class GroupMediaprocessing(BaseModel):
         le=5000,
         description="Minimum dimension of the longer side used to scale full captures. The shorter side is calculated to keep aspect ratio. For best performance choose as low as possible but still gives decent print quality. Example: 1500/6inch=250dpi",
     )
+    full_resampling_method: ImageResamplingMethod = Field(
+        default="bicubic",
+        description="Resize method for cached full-size JPEGs used for processing. Fast uses approximate JPEG decoder scaling. Clear the cache to update existing images.",
+    )
     preview_still_length: int = Field(
         default=1200,
         ge=200,
@@ -35,6 +41,10 @@ class GroupMediaprocessing(BaseModel):
         description="Minimum dimension of the longer side used to scale thumbnails captures. The shorter side is calculated to keep aspect ratio.",
     )
 
+    display_resampling_method: ImageResamplingMethod = Field(
+        default="fast",
+        description="Resize method for cached JPEG previews and thumbnails. Fast uses approximate JPEG decoder scaling. Clear the cache to update existing images.",
+    )
     video_bitrate: int = Field(
         default=3000,
         ge=1000,

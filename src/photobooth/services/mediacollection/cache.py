@@ -21,7 +21,8 @@ class Cache:
         self._lock_cache_check: Lock = Lock()
 
     def get_cached_repr(self, item: Mediaitem, dimension: DimensionTypes, processed: bool = True) -> Cacheditem:
-        dimension_pixel = getattr(appconfig.mediaprocessing, f"{dimension}_still_length", None)
+        config = appconfig.mediaprocessing
+        dimension_pixel = getattr(config, f"{dimension}_still_length", None)
 
         if not item.id:
             raise ValueError("there is no item.id given - cannot create cached representation without id!")
@@ -62,6 +63,7 @@ class Cache:
                             filepath_in=file_in,
                             filepath_out=cacheditem_new.filepath,
                             scaled_min_length=dimension_pixel,
+                            resampling=config.full_resampling_method if dimension == "full" else config.display_resampling_method,
                         )
 
                     session.add(cacheditem_new)

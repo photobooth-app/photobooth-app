@@ -5,10 +5,14 @@ from unittest import mock
 from unittest.mock import patch
 from uuid import uuid4
 
+import pytest
+from fastapi import BackgroundTasks
 from fastapi.testclient import TestClient
-from PIL import Image
+from PIL import Image, ImageOps
 
+from photobooth.appconfig import appconfig
 from photobooth.container import container
+from photobooth.routers.api.processing import api_get_preview_image_filtered
 from photobooth.services.processing import ProcessingService
 from photobooth.services.processor.models import Capture
 
@@ -102,3 +106,14 @@ def test_api_get_preview_image_filtered_not_found(client: TestClient):
         response = client.get(f"/processing/approval/{capture_id}")
         assert response.status_code == 404
         assert "cannot be found" in response.json()["detail"]
+
+
+@pytest.mark.parametrize("method, expected", [("fast", Image.Resampling.BILINEAR), ("lanczos", Image.Resampling.LANCZOS)])
+def test_approval_resampling(tmp_path, method, expected):
+    appconfig.mediaprocessing.display_resampling_method = method
+    capture = Capture(tmp_path / "capture.jpg", target_width=100, target_height=100)
+    capture.filepath.write_bytes(get_jpeg((400, 300)).getvalue())
+    with patch.object(container.processing_service, "get_capture", return_value=capture), patch.object(ImageOps, "fit", wraps=ImageOps.fit) as fit:
+        response = api_get_preview_image_filtered(capture.uuid, BackgroundTasks())
+        Path(response.path).unlink()
+        assert fit.call_args.kwargs["method"] == expected

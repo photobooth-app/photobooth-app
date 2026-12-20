@@ -9,7 +9,7 @@ from PIL import Image, ImageOps
 
 from ...appconfig import appconfig
 from ...container import container
-from ...utils.media_resizer import resize
+from ...utils.media_resizer import get_pil_resampling, resize
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/processing", tags=["processing"])
@@ -23,11 +23,14 @@ def api_get_preview_image_filtered(capture_id: UUID, background_tasks: Backgroun
         filepath_in = capture.filepath
         filepath_out = Path(NamedTemporaryFile(mode="wb", delete=False, dir="tmp", prefix="approval_img_", suffix=filepath_in.suffix).name)
 
+        config = appconfig.mediaprocessing
         if capture.target_height and capture.target_width:
-            img = ImageOps.fit(Image.open(filepath_in), (capture.target_width, capture.target_height), method=Image.Resampling.BILINEAR)
+            img = ImageOps.fit(
+                Image.open(filepath_in), (capture.target_width, capture.target_height), method=get_pil_resampling(config.display_resampling_method)
+            )
             img.save(filepath_out)
         else:
-            resize(filepath_in, filepath_out, appconfig.mediaprocessing.preview_still_length)
+            resize(filepath_in, filepath_out, config.preview_still_length, resampling=config.display_resampling_method)
 
         background_tasks.add_task(lambda path: path.unlink(), filepath_out)
 

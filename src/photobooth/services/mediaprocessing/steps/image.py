@@ -110,11 +110,7 @@ class ImageMountStep(PipelineStep):
 
         # fit background image to actual image size
         # this might crop the background but fills the image fully. automatic centered.
-        background_img_adjusted = ImageOps.fit(
-            background_img,
-            context.image.size,
-            method=Image.Resampling.BICUBIC,
-        )
+        background_img_adjusted = ImageOps.fit(background_img, context.image.size, method=context.resampling)
 
         # paste the actual image to the background
         if self.reverse:
@@ -171,7 +167,7 @@ class ImageFrameStep(PipelineStep):
         logger.info(f"detected transparent area {transparent_xy=}, {transparent_size=}")
 
         # create a fitted version of input image (captured) that will cover-fit the transparent area
-        image_fitted = ImageOps.fit(context.image, transparent_size, method=Image.Resampling.BICUBIC)
+        image_fitted = ImageOps.fit(context.image, transparent_size, method=context.resampling)
 
         # create new image
         result_image = Image.new("RGBA", image_frame.size)  # with alpha channel of same size as frame image
@@ -197,7 +193,7 @@ class CanvasElementsStep(PipelineStep):
 
         for element in self.elements:
             if isinstance(element, models.ImageElementConfig):
-                updated_image = self.apply_image(updated_image, element)
+                updated_image = self.apply_image(updated_image, element, context.resampling)
             else:
                 self.apply_text(updated_image, element)
 
@@ -236,7 +232,7 @@ class CanvasElementsStep(PipelineStep):
         )
 
     @staticmethod
-    def apply_image(image: Image.Image, imageconfig: models.ImageElementConfig) -> Image.Image:
+    def apply_image(image: Image.Image, imageconfig: models.ImageElementConfig, resampling: Image.Resampling) -> Image.Image:
         logger.debug(f"apply image: {imageconfig.image}")
 
         if not imageconfig.image:
@@ -248,7 +244,7 @@ class CanvasElementsStep(PipelineStep):
             raise PipelineError(f"file {imageconfig.image} not found!") from exc
 
         box = (imageconfig.width, imageconfig.height)
-        fitted = ImageOps.contain(element_img, box, method=Image.Resampling.BICUBIC)
+        fitted = ImageOps.contain(element_img, box, method=resampling)
         layer = Image.new("RGBA", box, (0, 0, 0, 0))
         layer.paste(fitted, ((box[0] - fitted.width) // 2, (box[1] - fitted.height) // 2))
 
@@ -282,12 +278,12 @@ class WatermarkStep(PipelineStep):
             raise PipelineError(f"file {self.image} not found!") from exc
 
         if self.fill_method == "cover":
-            watermark = ImageOps.fit(watermark, context.image.size, method=Image.Resampling.BICUBIC)
+            watermark = ImageOps.fit(watermark, context.image.size, method=context.resampling)
         elif self.fill_method == "contain":
-            fitted = ImageOps.contain(watermark, context.image.size, method=Image.Resampling.BICUBIC)
+            fitted = ImageOps.contain(watermark, context.image.size, method=context.resampling)
             # catch 1px width/height only watermarks (extreme cases, but watermarks might be strange ;)
             if not fitted.width or not fitted.height:
-                fitted = watermark.resize((max(1, fitted.width), max(1, fitted.height)), Image.Resampling.BICUBIC)
+                fitted = watermark.resize((max(1, fitted.width), max(1, fitted.height)), context.resampling)
             watermark = fitted
         else:
             raise ValueError(f"unsupported watermark fill method: {self.fill_method}")

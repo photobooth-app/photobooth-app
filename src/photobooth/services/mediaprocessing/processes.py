@@ -10,6 +10,7 @@ from PIL import Image, ImageOps
 from ...appconfig import appconfig
 from ...database.models import Mediaitem
 from ...utils.media_encode import encode
+from ...utils.media_resizer import get_pil_resampling
 from ...utils.metrics_timer import MetricsTimer
 from ..config.groups.actions import AnimationProcessing, CollageProcessing, MulticameraProcessing, SingleImageProcessing, VideoProcessing
 from .context import AnimationContext, CollageContext, ImageContext, MulticameraContext, VideoContext
@@ -36,7 +37,9 @@ def process_image_inner(file_in: Path, config: SingleImageProcessing, preview: b
     image = Image.open(file_in)
     ImageOps.exif_transpose(image, in_place=True)  # to correct for any orientation set.
 
-    context = ImageContext(image, preview)
+    settings = appconfig.mediaprocessing
+    method = settings.display_resampling_method if preview else settings.full_resampling_method
+    context = ImageContext(image, preview, get_pil_resampling(method))
     pipeline = Pipeline[ImageContext]()
 
     # assemble pipeline
@@ -127,7 +130,8 @@ def process_and_generate_collage(files_in: list[Path], mediaitem: Mediaitem):
     canvas = Image.new("RGBA", canvas_size, color=None)
     collage_images: list[Image.Image] = [Image.open(image_in) for image_in in files_in]
 
-    context = CollageContext(canvas, collage_images)
+    resampling = get_pil_resampling(appconfig.mediaprocessing.full_resampling_method)
+    context = CollageContext(canvas, collage_images, resampling)
     steps_phase1: list[PipelineStep[CollageContext]] = []
     steps_phase1.append(AddPredefinedImagesStep(config.merge_definition))
     steps_phase1.append(PostPredefinedImagesStep(config.merge_definition))
@@ -138,7 +142,7 @@ def process_and_generate_collage(files_in: list[Path], mediaitem: Mediaitem):
     canvas = context.canvas
 
     ## phase 2
-    context = ImageContext(canvas, False)
+    context = ImageContext(canvas, resampling=resampling)
     steps_phase2: list[PipelineStep[ImageContext]] = []
 
     # assemble pipeline
@@ -185,7 +189,7 @@ def process_and_generate_animation(files_in: list[Path], mediaitem: Mediaitem):
     ## stage: merge captured images and predefined to one image with transparency
     animation_images: list[Image.Image] = [Image.open(image_in) for image_in in files_in]
 
-    context = AnimationContext(animation_images)
+    context = AnimationContext(animation_images, get_pil_resampling(appconfig.mediaprocessing.full_resampling_method))
     pipeline = Pipeline[AnimationContext]()
     pipeline.append(AddPredefinedImagesStep(config.merge_definition))
     pipeline.append(PostPredefinedImagesStep(config.merge_definition))

@@ -10,17 +10,20 @@ from PIL import Image
 class ImageContext:
     image: Image.Image
     preview: bool = False
+    resampling: Image.Resampling = Image.Resampling.BICUBIC
 
 
 @dataclass
 class CollageContext:
     canvas: Image.Image
     images: list[Image.Image]
+    resampling: Image.Resampling = Image.Resampling.BICUBIC
 
 
 @dataclass
 class AnimationContext:
     images: list[Image.Image]
+    resampling: Image.Resampling = Image.Resampling.BICUBIC
 
 
 @dataclass

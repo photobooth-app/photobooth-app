@@ -1,39 +1,34 @@
 import logging
+import shutil
 from pathlib import Path
+from typing import Literal
 
 import av
 import av.codec.context
 import piexif
 from av import VideoStream
-from PIL import Image, ImageOps, ImageSequence
+from PIL import Image, ImageSequence
 from simplejpeg import decode_jpeg, decode_jpeg_header, encode_jpeg
-from typing_extensions import deprecated
 
 logger = logging.getLogger(__name__)
+ImageResamplingMethod = Literal["fast", "bilinear", "bicubic", "lanczos"]
 
 
-@deprecated("use resize_jpeg_simplejpeg")
-def resize_jpeg_pillow(filepath_in: Path, filepath_out: Path, scaled_min_length: int):
-    """scale a jpeg buffer to another buffer using pillow"""
+def get_pil_resampling(method: ImageResamplingMethod) -> Image.Resampling:
+    if method == "fast":
+        return Image.Resampling.BILINEAR
+    return Image.Resampling[method.upper()]
 
-    image = Image.open(filepath_in)
 
-    # scale by factor to determine
-    original_length = max(image.width, image.height)  # scale for the max length
-    scaling_factor = scaled_min_length / original_length
+def resize_jpeg_pillow(filepath_in: Path, filepath_out: Path, scaled_min_length: int, method: Image.Resampling = Image.Resampling.BICUBIC):
+    with Image.open(filepath_in) as image:
+        if max(image.size) <= scaled_min_length:
+            shutil.copyfile(filepath_in, filepath_out)
+            return
 
-    width = int(image.width * scaling_factor)
-    height = int(image.height * scaling_factor)
-    dim = (width, height)
-
-    # https://pillow.readthedocs.io/en/latest/handbook/concepts.html#filters-comparison-table
-    image.thumbnail(dim, Image.Resampling.BICUBIC)  # bicubic for comparison, does not upscale, which is what we want.
-
-    # transpose the image to the correct orientation (same as piexif transplant the exif data)
-    ImageOps.exif_transpose(image, in_place=True)
-
-    # encode to jpeg again
-    image.save(filepath_out, quality=85)
+        image.thumbnail((scaled_min_length, scaled_min_length), resample=method)
+        # Keep the orientation tag for the processing pipeline, like the fast path.
+        image.save(filepath_out, quality=85, exif=image.info.get("exif", b""))
 
 
 def resize_jpeg_simplejpeg(filepath_in: Path, filepath_out: Path, scaled_min_length: int):
@@ -63,8 +58,11 @@ def resize_jpeg_simplejpeg(filepath_in: Path, filepath_out: Path, scaled_min_len
     piexif.insert(piexif.dump(piexif.load(str(filepath_in))), str(filepath_out))
 
 
-def resize_jpeg(filepath_in: Path, filepath_out: Path, scaled_min_length: int):
-    resize_jpeg_simplejpeg(filepath_in, filepath_out, scaled_min_length)  # faster
+def resize_jpeg(filepath_in: Path, filepath_out: Path, scaled_min_length: int, resampling: ImageResamplingMethod = "fast"):
+    if resampling == "fast":
+        resize_jpeg_simplejpeg(filepath_in, filepath_out, scaled_min_length)
+    else:
+        resize_jpeg_pillow(filepath_in, filepath_out, scaled_min_length, get_pil_resampling(resampling))
 
 
 def resize_webp_avif_gif_pillow(filepath_in: Path, filepath_out: Path, scaled_min_length: int):
@@ -213,7 +211,7 @@ def resize_mp4(filepath_in: Path, filepath_out: Path, scaled_min_length: int):
             output.mux(packet)
 
 
-def resize(filepath_in: Path, filepath_out: Path, scaled_min_length: int) -> None:
+def resize(filepath_in: Path, filepath_out: Path, scaled_min_length: int, resampling: ImageResamplingMethod = "fast") -> None:
     assert isinstance(filepath_in, Path)
     assert isinstance(filepath_out, Path)
 
@@ -222,7 +220,7 @@ def resize(filepath_in: Path, filepath_out: Path, scaled_min_length: int) -> Non
     # logger.debug(f"resize {filepath_in} to length {scaled_min_length}, save in {filepath_out}")
 
     if suffix.lower() in (".jpg", ".jpeg"):
-        resize_jpeg(filepath_in, filepath_out, scaled_min_length)
+        resize_jpeg(filepath_in, filepath_out, scaled_min_length, resampling)
     elif suffix.lower() == ".gif":
         resize_gif_pyav(filepath_in, filepath_out, scaled_min_length)
         # could be done by pillow also, but pillow is very slow at it, so we use pyav.
