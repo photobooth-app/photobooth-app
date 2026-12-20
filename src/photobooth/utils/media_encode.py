@@ -63,10 +63,10 @@ def __pyav_mp4_save(images: list[Image.Image], file_out: Path, durations: int | 
         stream = container.add_stream("h264", rate=fps, options={"crf": "20", "preset": "veryfast"})  # crf lower is better quality
         stream.time_base = Fraction(1, 1000)  # time base is now in milliseconds so we can directly assign the pts from duration
         stream.codec_context.time_base = Fraction(1, 1000)
-        stream.width = even_w
-        stream.height = even_h
+        stream.cctx.width = even_w
+        stream.cctx.height = even_h
         # high compat. # TODO: does this automatically reformat if the input is different or just states it should be yuv420?
-        stream.pix_fmt = "yuv420p"
+        stream.cctx.pix_fmt = "yuv420p"
 
         my_pts = 0  # [milliseconds]
         for idx, image in enumerate(images):
@@ -99,9 +99,9 @@ def __pyav_gif_save(images: list[Image.Image], file_out: Path, durations: int | 
         stream = container.add_stream("gif", rate=fps)
         stream.time_base = Fraction(1, 1000)  # time base is now in milliseconds so we can directly assign the pts from duration
         stream.codec_context.time_base = Fraction(1, 1000)
-        stream.width = images[0].width
-        stream.height = images[0].height
-        stream.pix_fmt = "rgb8"
+        stream.cctx.width = images[0].width
+        stream.cctx.height = images[0].height
+        stream.cctx.pix_fmt = "rgb8"
 
         my_pts = 0  # [milliseconds]
         for idx, image in enumerate(images):

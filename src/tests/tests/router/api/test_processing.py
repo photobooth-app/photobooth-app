@@ -12,7 +12,7 @@ from PIL import Image, ImageOps
 
 from photobooth.appconfig import appconfig
 from photobooth.container import container
-from photobooth.routers.api.processing import api_get_preview_image_filtered
+from photobooth.routers.api.processing import api_get_approval_image
 from photobooth.services.processing import ProcessingService
 from photobooth.services.processor.models import Capture
 
@@ -83,7 +83,7 @@ def test_abort_exception(client: TestClient):
         assert "detail" in response.json()
 
 
-def test_api_get_preview_image_filtered_success(client: TestClient, tmp_path: Path):
+def test_api_get_approval_image_success(client: TestClient, tmp_path: Path):
     capture_id = uuid4()
     file_in = Path(tmp_path, "file_in.jpg")
     file_in.write_bytes(get_jpeg((800, 500)).getbuffer())
@@ -99,7 +99,7 @@ def test_api_get_preview_image_filtered_success(client: TestClient, tmp_path: Pa
         img.verify()
 
 
-def test_api_get_preview_image_filtered_not_found(client: TestClient):
+def test_api_get_approval_image_not_found(client: TestClient):
     capture_id = uuid4()
 
     with patch("photobooth.services.processing.ProcessingService.get_capture", side_effect=FileNotFoundError("not found")):
@@ -114,6 +114,6 @@ def test_approval_resampling(tmp_path, method, expected):
     capture = Capture(tmp_path / "capture.jpg", target_width=100, target_height=100)
     capture.filepath.write_bytes(get_jpeg((400, 300)).getvalue())
     with patch.object(container.processing_service, "get_capture", return_value=capture), patch.object(ImageOps, "fit", wraps=ImageOps.fit) as fit:
-        response = api_get_preview_image_filtered(capture.uuid, BackgroundTasks())
+        response = api_get_approval_image(capture.uuid, BackgroundTasks())
         Path(response.path).unlink()
         assert fit.call_args.kwargs["method"] == expected

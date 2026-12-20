@@ -70,6 +70,7 @@ class SoftwareVideoRecorder:
 
     def _thread_fun(self, video_framerate: int, subdevice_index: int):
         assert self._thread
+        assert self._output_filepath is not None
 
         logger.info("SoftwareVideoRecorder: start")
 
@@ -78,19 +79,19 @@ class SoftwareVideoRecorder:
 
         with av.open(self._output_filepath, mode="w", options={"movflags": "faststart"}) as container:
             stream = container.add_stream("h264", rate=video_framerate, options={})
-            stream.width = width
-            stream.height = height
+            stream.cctx.width = width
+            stream.cctx.height = height
             timebase_res = 90000  # 90000 is a default value in mp4/mjpeg
             stream.time_base = Fraction(1, timebase_res)
-            stream.codec_context.time_base = Fraction(1, timebase_res)  # Critical to sync timebase for stream/codec!
-            stream.codec_context.max_b_frames = 0
-            stream.codec_context.options["tune"] = "zerolatency"  # Optional: faster encoding for real-time
-            stream.codec_context.options["preset"] = "veryfast"
-            stream.codec_context.thread_type = av.codec.context.ThreadType.AUTO
-            stream.codec_context.thread_count = 0
-            stream.codec_context.bit_rate = appconfig.mediaprocessing.video_bitrate * 1000
+            stream.cctx.time_base = Fraction(1, timebase_res)  # Critical to sync timebase for stream/codec!
+            stream.cctx.max_b_frames = 0
+            stream.cctx.options["tune"] = "zerolatency"  # Optional: faster encoding for real-time
+            stream.cctx.options["preset"] = "veryfast"
+            stream.cctx.thread_type = av.codec.context.ThreadType.AUTO
+            stream.cctx.thread_count = 0
+            stream.cctx.bit_rate = appconfig.mediaprocessing.video_bitrate * 1000
             if appconfig.mediaprocessing.video_compatibility_mode:
-                stream.pix_fmt = "yuv420p"
+                stream.cctx.pix_fmt = "yuv420p"
 
             self._backend.wait_for_lores_image(subdevice_index)
             start_wallclock = time.monotonic()

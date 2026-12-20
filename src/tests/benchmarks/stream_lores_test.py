@@ -23,11 +23,11 @@ def pyav_scale_simplejpeg_encode():
     with input_device:
         input_stream = input_device.streams.video[0]
         # shall speed up processing, ... lets keep an eye on this one...
-        input_stream.thread_type = av.codec.context.ThreadType.AUTO
-        input_stream.thread_count = 0
+        input_stream.cctx.thread_type = av.codec.context.ThreadType.AUTO
+        input_stream.cctx.thread_count = 0
         # lores stream width/height
-        rW = input_stream.width // 2
-        rH = input_stream.height // 2
+        rW = input_stream.cctx.width // 2
+        rH = input_stream.cctx.height // 2
 
         for frame in input_device.decode(input_stream):
             resized_frame = reformatter.reformat(frame, width=rW, height=rH, interpolation=Interpolation.BILINEAR, format="yuv420p").to_ndarray()
@@ -49,12 +49,12 @@ def pyav_scale_cv2_encode():
     with input_device:
         input_stream = input_device.streams.video[0]
         # shall speed up processing, ... lets keep an eye on this one...
-        input_stream.thread_type = av.codec.context.ThreadType.AUTO
-        input_stream.thread_count = 0
+        input_stream.cctx.thread_type = av.codec.context.ThreadType.AUTO
+        input_stream.cctx.thread_count = 0
 
         # lores stream width/height
-        rW = input_stream.width // 2
-        rH = input_stream.height // 2
+        rW = input_stream.cctx.width // 2
+        rH = input_stream.cctx.height // 2
 
         for frame in input_device.decode(input_stream):
             resized_frame = reformatter.reformat(frame, width=rW, height=rH, interpolation=Interpolation.BILINEAR, format="yuv420p").to_ndarray()
@@ -72,8 +72,8 @@ def pyav_turbojpeg_scale():
     with input_device:
         input_stream = input_device.streams.video[0]
         # shall speed up processing, ... lets keep an eye on this one...
-        input_stream.thread_type = av.codec.context.ThreadType.AUTO
-        input_stream.thread_count = 0
+        input_stream.cctx.thread_type = av.codec.context.ThreadType.AUTO
+        input_stream.cctx.thread_count = 0
         # lores stream width/height
 
         for packet in input_device.demux():  # forever
@@ -90,8 +90,8 @@ def pyav_simplejpeg_scale():
     with input_device:
         input_stream = input_device.streams.video[0]
         # shall speed up processing, ... lets keep an eye on this one...
-        input_stream.thread_type = av.codec.context.ThreadType.AUTO
-        input_stream.thread_count = 0
+        input_stream.cctx.thread_type = av.codec.context.ThreadType.AUTO
+        input_stream.cctx.thread_count = 0
         # lores stream width/height
 
         for packet in input_device.demux():  # forever
@@ -113,12 +113,12 @@ def pyav_pillow_scale():
     with input_device:
         input_stream = input_device.streams.video[0]
         # shall speed up processing, ... lets keep an eye on this one...
-        input_stream.thread_type = av.codec.context.ThreadType.AUTO
-        input_stream.thread_count = 0
+        input_stream.cctx.thread_type = av.codec.context.ThreadType.AUTO
+        input_stream.cctx.thread_count = 0
 
         # lores stream width/height
-        rW = input_stream.width // 2
-        rH = input_stream.height // 2
+        rW = input_stream.cctx.width // 2
+        rH = input_stream.cctx.height // 2
 
         for packet in input_device.demux():  # forever
             print(packet)
@@ -136,8 +136,8 @@ def pyav_cv2_scale():
     with input_device:
         input_stream = input_device.streams.video[0]
         # shall speed up processing, ... lets keep an eye on this one...
-        input_stream.thread_type = av.codec.context.ThreadType.AUTO
-        input_stream.thread_count = 0
+        input_stream.cctx.thread_type = av.codec.context.ThreadType.AUTO
+        input_stream.cctx.thread_count = 0
 
         for packet in input_device.demux():  # forever
             if not packet.buffer_size:
