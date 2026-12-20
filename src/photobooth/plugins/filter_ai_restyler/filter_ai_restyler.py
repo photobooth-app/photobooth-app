@@ -38,7 +38,8 @@ class FilterAiRestyler(BaseFilter[FilterAiRestylerConfig]):
 
     @hookimpl
     def mp_avail_filter(self) -> list[str]:
-        # always list all styles, so actions referencing a style stay valid if the plugin is disabled.
+        if not self._config.common.enabled:
+            return []
         return [self.unify(style.id) for style in self._config.styles]
 
     @hookimpl

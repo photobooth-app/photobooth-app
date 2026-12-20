@@ -8,9 +8,7 @@ from ... import PATH_PROCESSED
 from ...database.models import Mediaitem
 from ...utils.helper import filename_str_time
 from ..acquisition import AcquisitionService
-from ..config.groups.actions import CollageConfigurationSet, SingleImageProcessing
-from ..config.models.frameoverlay import FrameOverlay
-from ..config.models.models import PluginFilters
+from ..config.groups.actions import CollageConfigurationSet
 from ..mediaprocessing.processes import process_and_generate_collage
 from .base import JobModelBase
 from .models import Capture, CaptureSet, UiCaptureDefinition, UiFrameOverlay
@@ -95,16 +93,7 @@ class JobModelCollage(JobModelBase[CollageConfigurationSet]):
         for index, capture_to_process in enumerate(captures_to_process):
             logger.info(f"postprocessing capture: {capture_to_process=}")
 
-            _config = SingleImageProcessing(
-                remove_background=self._configuration_set.processing.capture_remove_background,
-                fill_background_enable=self._configuration_set.processing.capture_fill_background_enable,
-                fill_background_color=self._configuration_set.processing.capture_fill_background_color,
-                img_background_enable=self._configuration_set.processing.capture_img_background_enable,
-                img_background_file=self._configuration_set.processing.capture_img_background_file,
-                elements_enable=False,
-                img_frame=FrameOverlay(enable=False),
-                image_filter=merge_definition_capture_only[index].image_filter if index is not None else PluginFilters("original"),
-            )
+            _config = self._configuration_set.processing.capture_processing(merge_definition_capture_only[index])
 
             show_in_gallery = self._configuration_set.jobcontrol.show_individual_captures_in_gallery
             captured_original = self._move_capture_to_original(capture_to_process.filepath, show_in_gallery)

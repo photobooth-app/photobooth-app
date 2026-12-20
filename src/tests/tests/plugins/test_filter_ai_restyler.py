@@ -127,8 +127,7 @@ def test_superhero_preview(plugin: FilterAiRestyler, httpserver: HTTPServer):
 def test_disabled_plugin(plugin: FilterAiRestyler, image):
     plugin._config.common.enabled = False
 
-    # avail filters remain so configured actions stay valid
-    assert "FilterAiRestyler.cartoon" in plugin.mp_avail_filter()
+    assert plugin.mp_avail_filter() == []
     assert plugin.mp_userselectable_filter() == []
     with pytest.raises(RuntimeError):
         plugin.mp_filter_pipeline_step(image, "FilterAiRestyler.cartoon", preview=False)

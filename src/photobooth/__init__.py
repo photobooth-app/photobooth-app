@@ -17,6 +17,7 @@ PATH_UNPROCESSED = "".join([MEDIA_PATH, "unprocessed_original/"])  # remove late
 PATH_PROCESSED = "".join([MEDIA_PATH, "processed_full/"])
 # folder not touched, used by user
 USERDATA_PATH = "./userdata/"
+DEMOASSETS_PATH = Path(__file__).resolve().parent / "demoassets" / "userdata"
 # logfiles
 LOG_PATH = "./log/"
 # configuration
@@ -54,11 +55,10 @@ def _copy_demo_assets_to_userdata():
         else:
             os.symlink(src_path, dst_path, target_is_directory=True)
 
-    src_path = Path(__file__).parent.resolve().joinpath("demoassets/userdata").absolute()
     dst_path = Path(USERDATA_PATH, "demoassets").absolute()
 
     if not dst_path.exists():
-        create_link(src_path, dst_path)
+        create_link(DEMOASSETS_PATH, dst_path)
     elif dst_path.is_symlink() or (os.name == "nt" and dst_path.is_junction()):
         return
     else:

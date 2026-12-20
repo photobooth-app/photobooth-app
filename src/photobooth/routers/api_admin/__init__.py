@@ -3,7 +3,7 @@
 from fastapi import APIRouter, Depends
 
 from ..auth_dependencies_bearer import get_current_active_user
-from . import auth, config, enumerate, files, information, multicamera, share
+from . import auth, config, enumerate, files, information, layout_preview, multicamera, share
 
 __all__ = [
     "auth",
@@ -11,6 +11,7 @@ __all__ = [
     "enumerate",
     "files",
     "information",
+    "layout_preview",
     "multicamera",
     "share",
 ]
@@ -23,3 +24,4 @@ router.include_router(files.router, dependencies=[Depends(get_current_active_use
 router.include_router(information.router, dependencies=[Depends(get_current_active_user)])
 router.include_router(multicamera.router, dependencies=[Depends(get_current_active_user)])
 router.include_router(share.router, dependencies=[Depends(get_current_active_user)])
+router.include_router(layout_preview.router, dependencies=[Depends(get_current_active_user)])

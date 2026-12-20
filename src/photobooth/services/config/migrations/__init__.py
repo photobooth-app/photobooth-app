@@ -10,6 +10,9 @@ from .triggers import migrate_triggers
 
 
 def migrate_config(data: dict[str, Any]) -> dict[str, Any]:
+    processing = data.get("mediaprocessing")
+    if isinstance(processing, dict) and processing.get("full_resampling_method") == "fast":
+        data = {**data, "mediaprocessing": {**processing, "full_resampling_method": "bicubic"}}
     if "cameras" in data:
         data = {**data, "cameras": migrate_indices(data["cameras"])}
     return migrate_triggers(migrate_texts(data))

@@ -4,7 +4,7 @@ from pathlib import Path
 from fastapi import APIRouter, HTTPException
 from fastapi.responses import FileResponse
 
-from .. import USERDATA_PATH
+from .. import DEMOASSETS_PATH, USERDATA_PATH
 from ..utils.helper import filenames_sanitize
 
 logger = logging.getLogger(__name__)
@@ -15,8 +15,7 @@ userdata_router = APIRouter(prefix="/userdata", tags=["userdata"])
 def api_get_userfiles(filepath: str):
     try:
         if filepath == "demoassets" or filepath.startswith("demoassets/"):
-            demoassets_path = Path(__file__).resolve().parents[1] / "demoassets" / "userdata"
-            file_out = filenames_sanitize(filepath.removeprefix("demoassets/"), demoassets_path)
+            file_out = filenames_sanitize(filepath.removeprefix("demoassets/"), DEMOASSETS_PATH)
         else:
             file_out = filenames_sanitize(filepath, Path(USERDATA_PATH))
 

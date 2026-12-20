@@ -7,9 +7,12 @@ import logging
 import os
 
 import pytest
+from pydantic import ValidationError
 
 from photobooth.appconfig import AppConfig, appconfig
 from photobooth.services.config.groups.actions import CollageProcessing, SingleImageProcessing
+from photobooth.services.config.groups.mediaprocessing import GroupMediaprocessing
+from photobooth.services.config.migrations import migrate_config
 from photobooth.services.config.migrations.texts import migrate_legacy_texts
 from photobooth.services.config.models.models import ImageElementConfig, TextElementConfig
 
@@ -132,3 +135,17 @@ def test_canvas_elements_mixed_and_untyped():
 
     # roundtrip as stored in config file / database
     assert SingleImageProcessing.model_validate(config.model_dump(mode="json")) == config
+
+
+def test_fast_resampling_only_for_display():
+    settings = {"full_resampling_method": "fast", "display_resampling_method": "fast"}
+    with pytest.raises(ValidationError):
+        GroupMediaprocessing.model_validate(settings)
+
+    migrated = migrate_config({"mediaprocessing": settings})
+    config = GroupMediaprocessing.model_validate(migrated["mediaprocessing"])
+    assert config.full_resampling_method == "bicubic"
+    assert config.display_resampling_method == "fast"
+    fields = GroupMediaprocessing.model_json_schema()["properties"]
+    assert fields["full_resampling_method"]["enum"] == ["bilinear", "bicubic", "lanczos"]
+    assert "fast" in fields["display_resampling_method"]["enum"]

@@ -11,7 +11,8 @@ from PIL import Image, ImageSequence
 from simplejpeg import decode_jpeg, decode_jpeg_header, encode_jpeg
 
 logger = logging.getLogger(__name__)
-ImageResamplingMethod = Literal["fast", "bilinear", "bicubic", "lanczos"]
+FullResamplingMethod = Literal["bilinear", "bicubic", "lanczos"]
+ImageResamplingMethod = Literal["fast", FullResamplingMethod]
 
 
 def get_pil_resampling(method: ImageResamplingMethod) -> Image.Resampling:

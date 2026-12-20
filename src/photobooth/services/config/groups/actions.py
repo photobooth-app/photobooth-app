@@ -256,6 +256,19 @@ class CollageProcessing(BaseModel):
         collage.merge_definition.append(CollageMergeDefinition(pos_x=0, pos_y=0, width=collage.canvas_width, height=collage.canvas_height))
         return collage
 
+    def capture_processing(self, slot: CollageMergeDefinition) -> SingleImageProcessing:
+        """Phase one settings shared by camera jobs and editor renders."""
+        return SingleImageProcessing(
+            remove_background=self.capture_remove_background,
+            fill_background_enable=self.capture_fill_background_enable,
+            fill_background_color=self.capture_fill_background_color,
+            img_background_enable=self.capture_img_background_enable,
+            img_background_file=self.capture_img_background_file,
+            image_filter=slot.image_filter,
+            elements_enable=False,
+            img_frame=FrameOverlay(enable=False),
+        )
+
     def save_issues(self) -> Iterator[SaveIssue]:
         yield from _capture_issues(self)
         if self.capture_img_background_enable and not self.capture_img_background_file:
