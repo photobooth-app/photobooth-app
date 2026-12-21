@@ -75,50 +75,37 @@ class BoomerangStep(PipelineStep):
         self.boomerang_speed: float = boomerang_speed
         self.drop_first_last: bool = drop_first_last
 
+    @staticmethod
+    def _clone_frame(f: av.VideoFrame) -> av.VideoFrame:
+        """Clone the frame so forward and backward encoding use fresh frames.
+
+        During encoding pts/dts and internal metadata can be mutated, causing the
+        second pass to fail. Respecting each plane's line_size avoids reading past
+        the source buffer when destination padding exceeds source stride.
+        """
+        new = av.VideoFrame(f.width, f.height, f.format.name)
+
+        for dst, src in zip(new.planes, f.planes, strict=True):
+            src_mv = memoryview(src)
+            dst_mv = memoryview(dst)
+
+            src_stride = src.line_size
+            dst_stride = dst.line_size
+            copy_width = min(src_stride, dst_stride)
+
+            for row in range(dst.height):
+                src_start = row * src_stride
+                dst_start = row * dst_stride
+                dst_mv[dst_start : dst_start + copy_width] = src_mv[src_start : src_start + copy_width]
+
+        return new
+
     def __call__(self, context: VideoContext, next_step: NextStep) -> None:
-        def clone_frame(f: av.VideoFrame) -> av.VideoFrame:
-            """clone the frame so forward and backward encoding use fresh frames. this is needed because during
-            encoding the pts/dts and some metadata might be changed internally and the second encoding pass fails.
-            all this is very efficient and consumes only microseconds usually
+        if self.boomerang_speed <= 0:
+            raise ValueError("boomerang_speed must be greater than 0")
 
-            Tested alternative is following, but does not work, maybe revisit in future?
-            This simple clone method does not work, because the line_size is not respected.
-            source line_size could be padded to match being divisible by 16, newly created frame not.
-
-            new = av.VideoFrame(f.width, f.height, f.format.name)
-
-            logger.warning(f"{f=}, {f.planes[0].line_size=}, {new=}, {new.planes[0].line_size=}, {f.format.name}")
-
-            for dst, src in zip(new.planes, f.planes, strict=True):
-                print(src)
-                print(src.line_size)
-                print(src.buffer_size)
-                print(dst)
-                print(dst.line_size)
-                print(dst.buffer_size)
-
-                dst.update(src)  # type: ignore # https://github.com/PyAV-Org/PyAV/pull/1286/changes
-            return new
-
-            """
-            new = av.VideoFrame(f.width, f.height, f.format.name)
-
-            for dst, src in zip(new.planes, f.planes, strict=True):
-                src_mv = memoryview(src)
-                dst_mv = memoryview(dst)
-
-                src_stride = src.line_size
-                dst_stride = dst.line_size
-
-                for row in range(dst.height):
-                    src_row = src_mv[row * src_stride : row * src_stride + dst_stride]
-                    dst_row = dst_mv[row * dst_stride : (row + 1) * dst_stride]
-                    dst_row[:] = src_row
-
-            return new
-
-        def encode_frame(f: av.VideoFrame, pts, offset_ts: int) -> None:
-            fc = clone_frame(f)
+        def encode_frame(f: av.VideoFrame, pts: int, offset_ts: int) -> None:
+            fc = self._clone_frame(f)
             fc.pts = pts + offset_ts
             fc.dts = pts + offset_ts  # dts is derived from pts by pyav/ffmpeg usually, but we keep it safe...
 
@@ -128,65 +115,75 @@ class BoomerangStep(PipelineStep):
         input_path = Path(context.video_in)
         output_path = Path("tmp", f"boomerang_{uuid.uuid4().hex}").with_suffix(".mp4")
 
-        # setup in/out containers
-        with av.open(input_path) as input, av.open(output_path, mode="w", options={"movflags": "faststart"}) as output:
-            # setup in/out streams
-            in_stream = input.streams.video[0]
-            in_stream.codec_context.thread_type = av.codec.context.ThreadType.AUTO
-            in_stream.codec_context.thread_count = 0
+        try:
+            # setup in/out containers
+            with av.open(input_path) as input, av.open(output_path, mode="w", options={"movflags": "faststart"}) as output:
+                # setup in/out streams
+                in_stream = input.streams.video[0]
+                in_stream.codec_context.thread_type = av.codec.context.ThreadType.AUTO
+                in_stream.codec_context.thread_count = 0
 
-            in_time_base = in_stream.time_base
-            in_stream_duration = in_stream.duration
-            in_fps = in_stream.codec_context.framerate
-            assert in_time_base, "cannot determine timebase of input stream"
-            assert in_stream_duration, "cannot determine duration of input stream"
-            frame_duration_ts = int((1 / in_fps) / in_time_base)
-            in_time_base_fraction = Fraction(in_time_base.numerator, in_time_base.denominator)
-            out_scaled_time_base = in_time_base_fraction / Fraction(self.boomerang_speed).limit_denominator(100)
+                in_time_base = in_stream.time_base
+                in_fps = in_stream.average_rate or in_stream.guessed_rate or in_stream.codec_context.framerate or in_stream.base_rate
+                if not in_time_base:
+                    raise RuntimeError("cannot determine timebase of input stream")
+                if not in_fps or in_fps <= 0:
+                    raise RuntimeError("cannot determine framerate of input stream")
 
-            out_stream = output.add_stream("h264", rate=in_fps)
-            out_stream.codec_context.width = in_stream.codec_context.width
-            out_stream.codec_context.height = in_stream.codec_context.height
-            out_stream.time_base = out_scaled_time_base
-            out_stream.codec_context.pix_fmt = "yuv420p"
-            out_stream.codec_context.options["tune"] = "zerolatency"  # Optional: faster encoding for real-time
-            out_stream.codec_context.options["preset"] = "veryfast"
-            out_stream.codec_context.thread_type = av.codec.context.ThreadType.AUTO
-            out_stream.codec_context.thread_count = 0
-            out_stream.codec_context.time_base = out_scaled_time_base  # Critical to sync timebase for stream/codec!
-            out_stream.codec_context.bit_rate = in_stream.codec_context.bit_rate
+                frame_duration_ts = max(1, int((1 / in_fps) / in_time_base))
+                in_time_base_fraction = Fraction(in_time_base.numerator, in_time_base.denominator)
+                out_scaled_time_base = in_time_base_fraction / Fraction(self.boomerang_speed).limit_denominator(100)
 
-            # --- PASS 1: decode all frames into RAM ---
-            # This is a bit memory intensive, but for small videos it should be fine.
-            # decoded frames are correctly sorted by pts/dts, no need to sort manually.
-            frames: list[av.VideoFrame] = [frame.reformat(format="yuv420p") for frame in input.decode(in_stream)]
-            frames_pts = [frame.pts for frame in frames]
+                out_stream = output.add_stream("h264", rate=in_fps)
+                out_stream.codec_context.width = in_stream.codec_context.width
+                out_stream.codec_context.height = in_stream.codec_context.height
+                out_stream.time_base = out_scaled_time_base
+                out_stream.codec_context.pix_fmt = "yuv420p"
+                out_stream.codec_context.options["tune"] = "zerolatency"  # Optional: faster encoding for real-time
+                out_stream.codec_context.options["preset"] = "veryfast"
+                out_stream.codec_context.thread_type = av.codec.context.ThreadType.AUTO
+                out_stream.codec_context.thread_count = 0
+                out_stream.codec_context.time_base = out_scaled_time_base  # Critical to sync timebase for stream/codec!
+                if in_stream.codec_context.bit_rate:
+                    out_stream.codec_context.bit_rate = in_stream.codec_context.bit_rate
 
-            if len(frames) < 3:
-                raise RuntimeError("Video too short for boomerang")
+                # --- PASS 1: decode all frames into RAM ---
+                # This is a bit memory intensive, but for small videos it should be fine.
+                # decoded frames are correctly sorted by pts/dts, no need to sort manually.
+                frames: list[av.VideoFrame] = [frame.reformat(format="yuv420p") for frame in input.decode(in_stream)]
+                if len(frames) < 3:
+                    raise RuntimeError("Video too short for boomerang")
 
-            # --- PASS 2: encode forward + reversed ---
-            # forward: full video
-            for i, f in enumerate(frames):
-                encode_frame(f, frames_pts[i], 0)
+                frames_pts: list[int] = [frame.pts if frame.pts is not None else i * frame_duration_ts for i, frame in enumerate(frames)]
+                in_stream_duration = in_stream.duration
+                if not in_stream_duration:
+                    in_stream_duration = (frames_pts[-1] - frames_pts[0]) + frame_duration_ts
 
-            # reverse: trimmed (no first, no last) #TODO: maybe not an option in the future...
-            if self.drop_first_last:
-                middle_frames: list[av.VideoFrame] = frames[1:-1]
-                middle_pts = frames_pts[1:-1]
-                # subtract 1 frame duration to account for the removed frame if drop_first_last is True
-                offset_ts = in_stream_duration - frame_duration_ts
-            else:
-                middle_frames = frames
-                middle_pts = frames_pts
-                offset_ts = in_stream_duration
+                # --- PASS 2: encode forward + reversed ---
+                # forward: full video
+                for i, f in enumerate(frames):
+                    encode_frame(f, frames_pts[i], 0)
 
-            for i, f in enumerate(reversed(middle_frames)):
-                encode_frame(f, middle_pts[i], offset_ts)
+                # reverse: trimmed (no first, no last) #TODO: maybe not an option in the future...
+                if self.drop_first_last:
+                    middle_frames: list[av.VideoFrame] = frames[1:-1]
+                    middle_pts = frames_pts[1:-1]
+                    # subtract 1 frame duration to account for the removed frame if drop_first_last is True
+                    offset_ts = in_stream_duration - frame_duration_ts
+                else:
+                    middle_frames = frames
+                    middle_pts = frames_pts
+                    offset_ts = in_stream_duration
 
-            # flush encoder
-            for packet in out_stream.encode(None):
-                output.mux(packet)
+                for i, f in enumerate(reversed(middle_frames)):
+                    encode_frame(f, middle_pts[i], offset_ts)
+
+                # flush encoder
+                for packet in out_stream.encode(None):
+                    output.mux(packet)
+        except Exception:
+            output_path.unlink(missing_ok=True)
+            raise
 
         context.video_processed = output_path
         next_step(context)

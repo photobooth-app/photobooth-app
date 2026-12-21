@@ -57,7 +57,11 @@ class ThreadedRegularSync:
     def get_current_removable_media(self):
         """Returns set of removable drives detected on the computer."""
         if self.usb_drive_change_monitor:
-            return {device for device in psutil.disk_partitions(all=False)}
+            try:
+                return {device for device in psutil.disk_partitions(all=False)}
+            except Exception as exc:
+                logger.warning(f"failed to enumerate disk partitions: {exc}")
+                return set()
         else:
             return set()
 
@@ -72,12 +76,18 @@ class ThreadedRegularSync:
             self._stats.last_check_started = datetime.now()
 
             for r in self.remotes:
+                if self._worker.stopped():
+                    break
+
                 try:
                     # returns a list of the remote main dir or raises an exception 404 if the folder does not exist
                     # this is used to avoid submitting operations to a usb drive that is not attached currently.
                     self.rclone.ls(r.name, r.subdir)
                 except RcloneProcessException as exc:
                     logger.error(f"{r.name}{r.subdir} not available, error code {exc.status}, skipping.")
+                    continue
+                except Exception as exc:
+                    logger.error(f"failed checking remote {r.name}{r.subdir}: {exc}")
                     continue
 
                 if r.copy_only_mode:
@@ -87,17 +97,23 @@ class ThreadedRegularSync:
                     logger.info(f"sync files to '{r.name}{r.subdir}'")
                     fn_op = self.rclone.sync_async
 
-                job = fn_op(
-                    str(Path(MEDIA_PATH).absolute()),
-                    f"{r.name}{Path(r.subdir, get_corresponding_remote_file(Path(MEDIA_PATH))).as_posix()}",
-                )
-
-                full_sync_jobids.append(job.jobid)
+                try:
+                    job = fn_op(
+                        str(Path(MEDIA_PATH).absolute()),
+                        f"{r.name}{Path(r.subdir, get_corresponding_remote_file(Path(MEDIA_PATH))).as_posix()}",
+                    )
+                    full_sync_jobids.append(job.jobid)
+                except Exception as exc:
+                    logger.error(f"failed starting regular sync for '{r.name}{r.subdir}': {exc}")
+                    continue
 
             ## wait until finished
             if full_sync_jobids:
-                self.rclone.wait_for_jobs(full_sync_jobids)
-                logger.info("All enabled rclone jobs finished, waiting for next run...")
+                try:
+                    self.rclone.wait_for_jobs(full_sync_jobids)
+                    logger.info("All enabled rclone jobs finished, waiting for next run...")
+                except Exception as exc:
+                    logger.error(f"error waiting for regular rclone sync jobs {full_sync_jobids}: {exc}")
 
             ## Sleeping phase
             self._stats.next_check = datetime.now() + timedelta(seconds=self.sync_interval_s)
@@ -124,4 +140,4 @@ class ThreadedRegularSync:
                     _previous_devices = current_devices
 
                 # otherwise sleep until run due...
-                time.sleep(1)
+                self._worker._stop_event.wait(1)

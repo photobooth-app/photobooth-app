@@ -2,7 +2,6 @@ import itertools
 import logging
 import random
 import threading
-import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from queue import Empty, PriorityQueue
@@ -34,6 +33,7 @@ class PrioritizedJob:
     priority: int
     job_id: int = field(compare=False)
     operation: CopyOperation | DeleteOperation = field(compare=False)
+    remote_subdir: str = field(default="", compare=False)
 
     def __str__(self):
         return f"{self.operation} @prio {self.priority:>2}"
@@ -68,7 +68,8 @@ class ThreadedImmediateSyncPipeline:
             w.join()
 
     def reset(self):
-        self.results = {}
+        with self._lock:
+            self.results.clear()
 
     # --------------------------------------------------------
     # Stats
@@ -86,16 +87,7 @@ class ThreadedImmediateSyncPipeline:
     # Public API
     # --------------------------------------------------------
     def submit(self, task: TaskCopy | TaskDelete, priority: int = 10):
-
         for r in self.remotes:
-            try:
-                # returns a list of the remote main dir or raises an exception 404 if the folder does not exist
-                # this is used to avoid submitting operations to a usb drive that is not attached currently.
-                self.rclone.ls(r.name, r.subdir)
-            except RcloneProcessException as exc:
-                logger.info(f"{r.name}{r.subdir} not available, error code {exc.status}, skipping.")
-                continue
-
             # translate task to rclone operation for all remotes listed here
             if isinstance(task, TaskCopy):
                 op = CopyOperation(
@@ -107,7 +99,7 @@ class ThreadedImmediateSyncPipeline:
                 continue
 
             job_id = next(self._job_counter)
-            job = PrioritizedJob(priority=priority, job_id=job_id, operation=op)
+            job = PrioritizedJob(priority=priority, job_id=job_id, operation=op, remote_subdir=r.subdir)
 
             with self._lock:
                 self.results[job_id] = JobResult(JobStatus.PENDING, 0, None)
@@ -126,6 +118,7 @@ class ThreadedImmediateSyncPipeline:
 
             attempts = 0
             success = False
+            last_error: str | None = None
 
             while attempts < self.max_retries and not self._stop_event.is_set():
                 attempts += 1
@@ -136,6 +129,15 @@ class ThreadedImmediateSyncPipeline:
                 op = job.operation
 
                 try:
+                    try:
+                        # returns a list of the remote main dir or raises 404 if the folder does not exist.
+                        # checked on the worker thread so submit() never blocks callers and unmounted USB targets are skipped.
+                        self.rclone.ls(op.dst_fs, job.remote_subdir)
+                    except RcloneProcessException as exc:
+                        logger.info(f"{op.dst_fs}{job.remote_subdir} not available, error code {exc.status}, skipping.")
+                        last_error = f"remote not available (status {exc.status})"
+                        break
+
                     if isinstance(op, CopyOperation):
                         self.rclone.copyfile(op.src_fs, op.src_remote, op.dst_fs, op.dst_remote)
                     elif isinstance(op, DeleteOperation):
@@ -152,12 +154,13 @@ class ThreadedImmediateSyncPipeline:
                     break  # <-- job finished successfully, quit retry loop
 
                 except Exception as exc:
+                    last_error = str(exc)
                     with self._lock:
-                        self.results[job.job_id] = JobResult(JobStatus.TRANSFERRING, attempts, str(exc))
+                        self.results[job.job_id] = JobResult(JobStatus.TRANSFERRING, attempts, last_error)
 
-                    time.sleep(self.retry_delay + random.uniform(0, 0.5))
+                    self._stop_event.wait(self.retry_delay + random.uniform(0, 0.5))
 
             # at this point all failed...
             if not success:
                 with self._lock:
-                    self.results[job.job_id] = JobResult(JobStatus.FAILED, attempts, "max retries exceeded")
+                    self.results[job.job_id] = JobResult(JobStatus.FAILED, attempts, last_error or "max retries exceeded")

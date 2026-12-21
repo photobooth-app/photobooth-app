@@ -540,3 +540,57 @@ def test_img_frame_stage_notransparency_rgbmode(pil_image: Image.Image, tmp_path
         pipeline = Pipeline[ImageContext](*steps)
         pipeline(context)
         _ = context.image
+
+
+def test_rembg_cache_key_includes_model_name_and_returns_copy(monkeypatch: pytest.MonkeyPatch):
+    from unittest.mock import MagicMock
+
+    from photobooth.services.mediaprocessing.steps import image as image_steps
+
+    saved_cache = image_steps.REMOVE_CACHE.copy()
+    saved_session = image_steps.rembg_session
+    image_steps.REMOVE_CACHE.clear()
+    image_steps.rembg_session = None
+
+    sessions_created: list[str] = []
+    remove_calls: list[str] = []
+
+    def fake_new_session(model_name: str):
+        sessions_created.append(model_name)
+        sess = MagicMock()
+        sess.name.return_value = model_name
+        return sess
+
+    def fake_remove(img: Image.Image, session):
+        model = session.name()
+        remove_calls.append(model)
+        color = (10, 20, 30, 255) if model == "u2netp" else (200, 150, 100, 255)
+        return Image.new("RGBA", img.size, color)
+
+    monkeypatch.setattr(image_steps, "new_session", fake_new_session)
+    monkeypatch.setattr(image_steps, "remove", fake_remove)
+
+    try:
+        src = Image.new("RGB", (16, 16), (1, 2, 3))
+
+        ctx1 = ImageContext(src)
+        Pipeline[ImageContext](RemovebgStep("u2netp"))(ctx1)
+        assert ctx1.image.getpixel((0, 0)) == (10, 20, 30, 255)
+        # Mutate returned image to ensure cached entry is protected
+        ctx1.image.putpixel((0, 0), (0, 0, 0, 0))
+
+        ctx2 = ImageContext(src)
+        Pipeline[ImageContext](RemovebgStep("u2netp"))(ctx2)
+        assert ctx2.image.getpixel((0, 0)) == (10, 20, 30, 255)
+        assert remove_calls == ["u2netp"]
+
+        # Switching model on identical input must miss cache and re-run with new model
+        ctx3 = ImageContext(src)
+        Pipeline[ImageContext](RemovebgStep("modnet"))(ctx3)
+        assert ctx3.image.getpixel((0, 0)) == (200, 150, 100, 255)
+        assert sessions_created == ["u2netp", "modnet"]
+        assert remove_calls == ["u2netp", "modnet"]
+    finally:
+        image_steps.REMOVE_CACHE.clear()
+        image_steps.REMOVE_CACHE.update(saved_cache)
+        image_steps.rembg_session = saved_session

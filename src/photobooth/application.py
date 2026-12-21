@@ -7,6 +7,7 @@ from contextlib import asynccontextmanager
 from importlib.metadata import version
 from pathlib import Path
 from types import FrameType
+from typing import Any
 
 from fastapi import FastAPI
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
@@ -30,16 +31,24 @@ async def lifespan(_: FastAPI):
     # https://github.com/encode/uvicorn/issues/1579#issuecomment-1419635974
 
     # start app
-    default_sigint_handler = signal.getsignal(signal.SIGINT)
+    previous_handlers: dict[signal.Signals, Any] = {}
+    shutdown_requested = False
 
     def terminate_now(signum: int, frame: FrameType | None = None):
-        logger.debug("shutting down app via signal handler")
-        sse_service.request_shutdown()
+        nonlocal shutdown_requested
 
-        container.stop()
+        if not shutdown_requested:
+            shutdown_requested = True
+            logger.debug(f"shutting down app via signal handler ({signum})")
+            sse_service.request_shutdown()
+            container.stop()
 
-        if callable(default_sigint_handler):
-            default_sigint_handler(signum, frame)
+        previous_handler = previous_handlers.get(signal.Signals(signum))
+        if callable(previous_handler):
+            previous_handler(signum, frame)
+        elif previous_handler == signal.SIG_DFL:
+            signal.signal(signum, signal.SIG_DFL)
+            signal.raise_signal(signum)
 
     if threading.current_thread() is not threading.main_thread():
         # https://github.com/encode/uvicorn/pull/871
@@ -48,12 +57,18 @@ async def lifespan(_: FastAPI):
         logger.debug("lifecycle hook not installing signal, because current_thread not main_thread")
     else:
         logger.debug("lifecycle hook installing signal to handle app shutdown")
-        signal.signal(signal.SIGINT, terminate_now)  # invoked when CTRL-C
-        signal.signal(signal.SIGTERM, terminate_now)  # sent by systemd on stop
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            previous_handlers[sig] = signal.getsignal(sig)
+            signal.signal(sig, terminate_now)
 
     # deliver app
-    yield
-    # Clean up
+    try:
+        yield
+    finally:
+        # Clean up: restore original signal handlers
+        for sig, previous_handler in previous_handlers.items():
+            if previous_handler is not None:
+                signal.signal(sig, previous_handler)
 
 
 def _create_app() -> FastAPI:

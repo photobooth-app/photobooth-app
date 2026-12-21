@@ -282,3 +282,132 @@ def test_regularSync_uses_copy_for_upload_only_remotes():
     assert rclone.sync_async.call_count == 1
     assert rclone.wait_for_jobs.call_count == 1
     assert rclone.wait_for_jobs.call_args.args[0] == [11, 22]
+
+
+def test_stop_resets_state_and_disables_hooks(sync: Synchronizer):
+    sync.stop()
+
+    assert sync._rclone_client is None
+    assert sync._regular_sync is None
+    assert sync._immediate_pipeline is None
+    assert sync._shareondemand is None
+    assert sync.get_share_links(Path("media/file.jpg"), uuid4(), revision=0) == []
+    assert sync.get_stats() is None
+
+    # Collection hooks must be safe no-ops after stop
+    sync.collection_files_added([Path("media/file.jpg")], priority_modifier=0)
+    sync.collection_files_updated([Path("media/file.jpg")])
+    sync.collection_files_deleted([Path("media/file.jpg")])
+
+
+def test_get_share_links_skips_disabled_remote(sync: Synchronizer):
+    sync._config.remotes[0].enabled = False
+    sync._config.remotes[0].shareconfig.enabled = True
+    sync._rclone_client.publiclink.return_value.link = "https://remote/link"  # type: ignore
+
+    out = sync.get_share_links(Path("media/file.jpg"), uuid4(), revision=0)
+
+    assert out == ["http://test123"]
+    sync._rclone_client.publiclink.assert_not_called()  # type: ignore
+
+
+def test_get_stats_uses_1024_mib_divisor(sync: Synchronizer):
+    mock_client = sync._rclone_client
+    active_transfer = MagicMock(name="file.jpg", percentage=50, speedAvg=2 * 1024 * 1024)
+    active_transfer.name = "file.jpg"
+
+    mock_client.core_stats.return_value = MagicMock(  # type: ignore
+        bytes=1024 * 1024,
+        totalBytes=2 * 1024 * 1024,
+        eta=10,
+        errors=0,
+        speed=1024 * 1024,
+        totalTransfers=1,
+        deletes=0,
+        lastError="",
+        transferring=[active_transfer],
+    )
+    mock_client.job_list.return_value = MagicMock(runningIds=[])  # type: ignore
+
+    from photobooth.models.genericstats import SubList
+
+    stats = sync.get_stats()
+    assert stats is not None
+    core_sublist = stats.stats[0]
+    assert isinstance(core_sublist, SubList)
+    speed_stat = next(s for s in core_sublist.val if s.name == "speed")
+    assert speed_stat.val == pytest.approx(1.0)
+    transfer_sublist = next(s for s in stats.stats if s.name == "Transfer #0")
+    assert isinstance(transfer_sublist, SubList)
+    speed_avg_stat = next(s for s in transfer_sublist.val if s.name == "speedAvg")
+    assert speed_avg_stat.val == pytest.approx(2.0)
+
+
+def test_immediate_sync_submit_nonblocking_and_worker_skips_unavailable():
+    import time
+
+    from rclone_api.exceptions import RcloneProcessException
+
+    from photobooth.plugins.synchronizer.types import JobStatus, TaskCopy
+
+    remotes = [
+        RemoteConfig(enabled=True, description="usb", name="usb:", subdir="photos", shareconfig=ShareConfig()),
+    ]
+    rclone = MagicMock()
+    rclone.ls.side_effect = RcloneProcessException("not found", input=None, status=404, path="operations/list")
+
+    # submit() must not call rclone.ls synchronously
+    pipeline_no_workers = ThreadedImmediateSyncPipeline(rclone=rclone, remotes=remotes, max_concurrency=0)
+    pipeline_no_workers.submit(TaskCopy(Path("media/test.jpg")))
+    rclone.ls.assert_not_called()
+
+    # worker checks ls and skips unavailable remote without retrying
+    pipeline = ThreadedImmediateSyncPipeline(rclone=rclone, remotes=remotes, max_concurrency=1, max_retries=3, retry_delay=0.01)
+    try:
+        pipeline.submit(TaskCopy(Path("media/test.jpg")))
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline:
+            if pipeline.get_stats().failed == 1:
+                break
+            time.sleep(0.01)
+
+        assert pipeline.get_stats().failed == 1
+        assert rclone.ls.call_count == 1
+        rclone.copyfile.assert_not_called()
+        assert pipeline.results[0].status == JobStatus.FAILED
+        assert pipeline.results[0].attempts == 1
+    finally:
+        pipeline.stop()
+
+
+def test_regular_sync_survives_exceptions_and_continues():
+    import time
+
+    remotes = [
+        RemoteConfig(enabled=True, description="broken", name="broken:", subdir="a", copy_only_mode=True, shareconfig=ShareConfig()),
+        RemoteConfig(enabled=True, description="healthy", name="healthy:", subdir="b", copy_only_mode=False, shareconfig=ShareConfig()),
+    ]
+
+    rclone = MagicMock()
+
+    def ls_side_effect(name: str, _subdir: str):
+        if name == "broken:":
+            raise RuntimeError("transient connection error")
+        return []
+
+    rclone.ls.side_effect = ls_side_effect
+    rclone.sync_async.return_value = MagicMock(jobid=42)
+    rclone.wait_for_jobs.side_effect = RuntimeError("wait timeout")
+
+    regular_sync = ThreadedRegularSync(rclone=rclone, fullsync_remotes=remotes, sync_interval_s=999, usb_drive_change_monitor=False)
+    try:
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and rclone.wait_for_jobs.call_count < 1:
+            time.sleep(0.01)
+
+        assert rclone.sync_async.call_count == 1
+        assert rclone.wait_for_jobs.call_count == 1
+        assert regular_sync._worker.is_alive()
+    finally:
+        regular_sync.stop()
+        assert not regular_sync._worker.is_alive()

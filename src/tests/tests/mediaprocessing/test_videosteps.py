@@ -80,3 +80,68 @@ def test_video_loop_stage():
     out_dur = video_duration(video_out)
 
     assert out_dur == pytest.approx(in_dur * loops, abs=0.5 * loops)
+
+
+def test_boomerang_clone_frame_handles_smaller_src_stride():
+    class _TightPlane:
+        def __init__(self, width: int, height: int, data: bytes):
+            self.width = width
+            self.height = height
+            self.line_size = width
+            self._data = data
+
+        def __buffer__(self, flags: int):
+            return memoryview(self._data)
+
+    class _FakeFormat:
+        name = "yuv420p"
+
+    class _FakeFrame:
+        width = 18
+        height = 8
+        format = _FakeFormat()
+
+        def __init__(self):
+            y_bytes = bytes((row * 18 + col) % 256 for row in range(8) for col in range(18))
+            u_bytes = bytes((row * 9 + col + 50) % 256 for row in range(4) for col in range(9))
+            v_bytes = bytes((row * 9 + col + 100) % 256 for row in range(4) for col in range(9))
+            self.planes = [_TightPlane(18, 8, y_bytes), _TightPlane(9, 4, u_bytes), _TightPlane(9, 4, v_bytes)]
+
+    from typing import cast
+
+    src = _FakeFrame()
+    cloned = BoomerangStep._clone_frame(cast(av.VideoFrame, src))
+
+    assert cloned.width == 18
+    assert cloned.height == 8
+    # PyAV typically aligns destination planes to >= 32 bytes, larger than src line_size (18)
+    dst_y = memoryview(cloned.planes[0])
+    dst_stride = cloned.planes[0].line_size
+    for row in range(8):
+        expected = bytes((row * 18 + col) % 256 for col in range(18))
+        assert bytes(dst_y[row * dst_stride : row * dst_stride + 18]) == expected
+
+
+def test_boomerang_validates_speed_and_cleans_up_on_short_video(tmp_path: Path):
+    with pytest.raises(ValueError, match="boomerang_speed"):
+        Pipeline[VideoContext](BoomerangStep(0))(VideoContext(Path("src/tests/assets/video.mp4")))
+
+    short_video = tmp_path / "short.mp4"
+    with av.open(short_video, mode="w") as out:
+        stream = out.add_stream("h264", rate=10)
+        stream.codec_context.width = 32
+        stream.codec_context.height = 32
+        stream.codec_context.pix_fmt = "yuv420p"
+        for i in range(2):
+            frame = av.VideoFrame(32, 32, "yuv420p")
+            frame.pts = i
+            for pkt in stream.encode(frame):
+                out.mux(pkt)
+        for pkt in stream.encode(None):
+            out.mux(pkt)
+
+    before = set(Path("tmp").glob("boomerang_*.mp4"))
+    with pytest.raises(RuntimeError, match="Video too short"):
+        Pipeline[VideoContext](BoomerangStep(2))(VideoContext(short_video))
+    after = set(Path("tmp").glob("boomerang_*.mp4"))
+    assert after == before

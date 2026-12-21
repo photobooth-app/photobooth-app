@@ -307,16 +307,27 @@ class RemovebgStep(PipelineStep):
         h.update(img.tobytes())
         return h.hexdigest()
 
-    def remove_with_cache(self, img: Image.Image, session):
-        key = self.hash_image_fast(img)
+    def remove_with_cache(self, img: Image.Image, session: BaseSession | None = None) -> Image.Image:
+        global rembg_session
+
+        key = f"{self.model_name}:{self.hash_image_fast(img)}"
 
         with LOCK_CACHE:
             if key in REMOVE_CACHE:
                 REMOVE_CACHE.move_to_end(key)
-                return REMOVE_CACHE[key]
+                return REMOVE_CACHE[key].copy()
+
+            if session is None:
+                # maybe in future we can reuse a session and predownload models, but as of now we start a session only on first use
+                if not rembg_session or rembg_session.name() != self.model_name:
+                    logger.debug(f"ai background removal model {self.model_name} session initialized")
+                    rembg_session = new_session(model_name=self.model_name)
+                session = rembg_session
 
             with MetricsTimer(f"background removal using AI model '{self.model_name}'"):
                 result = remove(img=img, session=session)
+
+            assert type(result) is Image.Image
 
             REMOVE_CACHE[key] = result
             REMOVE_CACHE.move_to_end(key)
@@ -324,18 +335,11 @@ class RemovebgStep(PipelineStep):
             if len(REMOVE_CACHE) > MAX_CACHE:
                 REMOVE_CACHE.popitem(last=False)
 
-        return result
+            return result.copy()
 
     def __call__(self, context: ImageContext, next_step: NextStep) -> None:
-        global rembg_session
-
         try:
-            # maybe in future we can reuse a session and predownload models, but as of now we start a session only on first use
-            if not rembg_session or rembg_session.name() != self.model_name:
-                logger.debug(f"ai background removal model {self.model_name} session initialized")
-                rembg_session = new_session(model_name=self.model_name)
-
-            cutout_image = self.remove_with_cache(img=context.image, session=rembg_session)
+            cutout_image = self.remove_with_cache(img=context.image)
 
             assert type(cutout_image) is Image.Image
             assert cutout_image is not context.image

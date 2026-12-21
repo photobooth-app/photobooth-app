@@ -45,7 +45,7 @@ class Synchronizer(BasePlugin[SynchronizerConfig]):
         _config_file = Path("./config/rclone.conf")
         _immediate_sync_remotes: list[RemoteConfig] = [x for x in self._config.remotes if x and x.enable_immediate_sync and x.enabled]
         _full_sync_remotes: list[RemoteConfig] = [x for x in self._config.remotes if x and x.enable_regular_sync and x.enabled]
-        _copy_sharepage_to_remotes = [x for x in self._config.remotes if x.enabled and x.enable_sharepage_sync and x.enabled]
+        _copy_sharepage_to_remotes = [x for x in self._config.remotes if x and x.enabled and x.enable_sharepage_sync]
 
         self._rclone_client = RcloneApi(
             bind_gui=_bind_gui,
@@ -80,24 +80,45 @@ class Synchronizer(BasePlugin[SynchronizerConfig]):
             )
 
             self._shareondemand.start()
+        else:
+            self._shareondemand = None
 
         for r in _copy_sharepage_to_remotes:
             self._copy_sharepage_to_remotes(r)
 
     @hookimpl
     def stop(self):
+        try:
+            if self._regular_sync:
+                self._regular_sync.stop()
+        except Exception as exc:
+            logger.warning(f"error stopping regular sync: {exc}")
+        finally:
+            self._regular_sync = None
 
-        if self._regular_sync:
-            self._regular_sync.stop()
+        try:
+            if self._immediate_pipeline:
+                self._immediate_pipeline.stop()
+        except Exception as exc:
+            logger.warning(f"error stopping immediate sync pipeline: {exc}")
+        finally:
+            self._immediate_pipeline = None
 
-        if self._immediate_pipeline:
-            self._immediate_pipeline.stop()
+        try:
+            if self._shareondemand:
+                self._shareondemand.stop()
+        except Exception as exc:
+            logger.warning(f"error stopping shareondemand service: {exc}")
+        finally:
+            self._shareondemand = None
 
-        if self._shareondemand:
-            self._shareondemand.stop()
-
-        if self._rclone_client:
-            self._rclone_client.stop()
+        try:
+            if self._rclone_client:
+                self._rclone_client.stop()
+        except Exception as exc:
+            logger.warning(f"error stopping rclone client: {exc}")
+        finally:
+            self._rclone_client = None
 
     def wait_until_ready(self, timeout: float = 5) -> None:
         if not self._rclone_client:
@@ -135,7 +156,7 @@ class Synchronizer(BasePlugin[SynchronizerConfig]):
                     SubStats("Total Amount", core_stats.totalBytes / 1024 / 1024, unit="Mb"),
                     SubStats("eta", core_stats.eta, unit="s"),
                     SubStats("errors", core_stats.errors),
-                    SubStats("speed", core_stats.speed / 1014 / 1014, decimals=1, unit="Mb/s"),
+                    SubStats("speed", core_stats.speed / 1024 / 1024, decimals=1, unit="Mb/s"),
                     SubStats("totalTransfers", core_stats.totalTransfers),
                     SubStats("deletes", core_stats.deletes),
                 ],
@@ -175,7 +196,7 @@ class Synchronizer(BasePlugin[SynchronizerConfig]):
                     val=[
                         SubStats("file", active_transfer.name),
                         SubStats("percentage", active_transfer.percentage, unit="%"),
-                        SubStats("speedAvg", active_transfer.speedAvg / 1014 / 1014, decimals=1, unit="MB/s"),
+                        SubStats("speedAvg", active_transfer.speedAvg / 1024 / 1024, decimals=1, unit="MB/s"),
                     ],
                 )
             )
@@ -216,7 +237,7 @@ class Synchronizer(BasePlugin[SynchronizerConfig]):
 
     @hookimpl
     def get_share_links(self, filepath_local: Path, identifier: UUID, revision: int) -> list[str]:
-        if not self._rclone_client:
+        if not self._config.common.enabled or not self._rclone_client:
             return []
 
         share_links: list[str] = []
@@ -241,7 +262,7 @@ class Synchronizer(BasePlugin[SynchronizerConfig]):
             shareconfig = remote.shareconfig
             mediaitem_link: str | None = None
 
-            if not shareconfig.enabled:
+            if not remote.enabled or not shareconfig.enabled:
                 continue
 
             if shareconfig.manual_public_link:
