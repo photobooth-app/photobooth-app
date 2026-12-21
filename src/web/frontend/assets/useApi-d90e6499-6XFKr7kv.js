@@ -1,1 +1,0 @@
-import{w as e}from"./runtime-core.esm-bundler-BbRIklXC.js";import{n as t,r as n}from"./index-BAyfMg45.js";function r(){return e(n)}function i(n){return e(t)}export{r as n,i as t};
