@@ -208,6 +208,29 @@ def test_share_command_failure_does_not_increment_quota(mock_run, _container: Co
     assert not _container.information_service._gather_stats_counter()
 
 
+@pytest.mark.parametrize(
+    "error",
+    [
+        subprocess.TimeoutExpired(["echo"], timeout=6),
+        OSError("executable not found"),
+    ],
+)
+@patch("photobooth.services.share.sse_service.dispatch_event")
+@patch("subprocess.run")
+def test_share_command_timeout_and_oserror_dispatch_failure_sse(mock_run, mock_dispatch, error, _container: Container):
+    action = appconfig.share.actions[0]
+    mock_run.side_effect = error
+
+    with pytest.raises(ShareCommandError, match="Share command failed"):
+        _container.share_service.share(Mediaitem(media_type="image", processed=Path("1.jpg")), action.id)
+
+    dispatched_keys = [call.args[0].message_key for call in mock_dispatch.call_args_list if hasattr(call.args[0], "message_key")]
+    assert "share.process_started" in dispatched_keys
+    assert "share.process_failed" in dispatched_keys
+    with Session(engine) as session:
+        assert session.get(ShareLimits, action.id) is None
+
+
 def test_limits_follow_id_after_rename_and_reorder(_container: Container):
     action = appconfig.share.actions[0]
     _container.share_service.record_successful_share(action.id)

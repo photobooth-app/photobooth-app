@@ -219,6 +219,7 @@ class ShareService(BaseService):
         except Exception as exc:
             # other errors (timeout, OSError, etc.)
             logger.exception("Unexpected error running share command")
+            sse_service.dispatch_event(SseEventTranslateableFrontendNotification(color="negative", message_key="share.process_failed"))
             raise ShareCommandError("Share command failed.") from exc
 
         else:

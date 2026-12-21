@@ -107,7 +107,8 @@ def test_pinhandler_register_longpress(pinhandler1: PinHandler):
 
 
 @patch("subprocess.check_call")
-def test_button_shutdown(mock_check_call, gpio_service):
+def test_button_shutdown(mock_check_call, gpio_service, monkeypatch):
+    monkeypatch.setattr(appconfig.misc, "cmd_shutdown", "custom-shutdown --halt now")
     service, processing, share, mediacollection = gpio_service
     ph = PinHandler(17)
     assert ph  # only assert because we assume always to have this configured and tested
@@ -117,12 +118,13 @@ def test_button_shutdown(mock_check_call, gpio_service):
     # wait hold time
     time.sleep(DEBOUNCE_TIME + HOLD_TIME_SHUTDOWN + 0.5)
 
-    # check subprocess.check_call was invoked
-    mock_check_call.assert_called()
+    # check subprocess.check_call was invoked with configured command
+    mock_check_call.assert_called_once_with(["custom-shutdown", "--halt", "now"])
 
 
 @patch("subprocess.check_call")
-def test_button_reboot(mock_check_call, gpio_service):
+def test_button_reboot(mock_check_call, gpio_service, monkeypatch):
+    monkeypatch.setattr(appconfig.misc, "cmd_reboot", "custom-reboot --force")
     service, processing, share, mediacollection = gpio_service
     # assert _container.gpio_service.reboot_btn
     # emulate gpio active low driven (simulates button press)
@@ -134,8 +136,8 @@ def test_button_reboot(mock_check_call, gpio_service):
     # wait hold time
     time.sleep(DEBOUNCE_TIME + HOLD_TIME_REBOOT + 0.5)
 
-    # check subprocess.check_call was invoked
-    mock_check_call.assert_called()
+    # check subprocess.check_call was invoked with configured command
+    mock_check_call.assert_called_once_with(["custom-reboot", "--force"])
 
 
 def test_action_buttons(gpio_service):

@@ -6,6 +6,7 @@ Pin Numbering: https://gpiozero.readthedocs.io/en/stable/recipes.html#pin-number
 """
 
 import logging
+import shlex
 import subprocess
 from collections.abc import Callable
 from typing import Any
@@ -148,11 +149,17 @@ class GpioService(BaseService):
 
     def _handle_shutdown(self):
         logger.info("Shutting down host")
-        subprocess.check_call(["poweroff"])
+        args = shlex.split(appconfig.misc.cmd_shutdown)
+        if not args:
+            raise ValueError("Shutdown command is empty")
+        subprocess.check_call(args)
 
     def _handle_reboot(self):
         logger.info("Rebooting host")
-        subprocess.check_call(["reboot"])
+        args = shlex.split(appconfig.misc.cmd_reboot)
+        if not args:
+            raise ValueError("Reboot command is empty")
+        subprocess.check_call(args)
 
     def _dispatch(self, actions: dict[str, str]):
         # Snapshot the state once, even if a callback immediately starts or ends a job.
