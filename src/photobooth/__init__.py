@@ -4,7 +4,10 @@ import subprocess
 from pathlib import Path
 
 # set locale to systems default
-locale.setlocale(locale.LC_ALL, "")
+try:
+    locale.setlocale(locale.LC_ALL, "")
+except locale.Error:
+    pass
 
 # database
 DATABASE_PATH = "./database/"
@@ -56,11 +59,22 @@ def _copy_demo_assets_to_userdata():
             os.symlink(src_path, dst_path, target_is_directory=True)
 
     dst_path = Path(USERDATA_PATH, "demoassets").absolute()
+    is_link = dst_path.is_symlink() or (os.name == "nt" and dst_path.is_junction())
 
-    if not dst_path.exists():
+    if is_link:
+        if dst_path.exists():
+            try:
+                if dst_path.resolve() == DEMOASSETS_PATH.resolve():
+                    return
+            except OSError:
+                pass
+        if os.name == "nt" and dst_path.is_junction():
+            dst_path.rmdir()
+        else:
+            dst_path.unlink()
         create_link(DEMOASSETS_PATH, dst_path)
-    elif dst_path.is_symlink() or (os.name == "nt" and dst_path.is_junction()):
-        return
+    elif not dst_path.exists():
+        create_link(DEMOASSETS_PATH, dst_path)
     else:
         raise RuntimeError(f"error setup demoassets, {dst_path} exists but is no symlink!")
 

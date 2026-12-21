@@ -1273,6 +1273,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "gphoto2", marker = "sys_platform == 'darwin' or sys_platform == 'linux'" },
     { name = "gpiozero" },
+    { name = "httpx2" },
     { name = "jsonref" },
     { name = "linuxpy", marker = "sys_platform == 'linux'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -1306,7 +1307,6 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "coverage" },
-    { name = "httpx2" },
     { name = "poethepoet" },
     { name = "pydot" },
     { name = "pytest" },
@@ -1329,6 +1329,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.140.0" },
     { name = "gphoto2", marker = "sys_platform == 'darwin' or sys_platform == 'linux'", specifier = ">=2.6.1,<2.7" },
     { name = "gpiozero", specifier = "~=2.0.0" },
+    { name = "httpx2" },
     { name = "jsonref", specifier = ">=1.1.0" },
     { name = "linuxpy", marker = "sys_platform == 'linux'", specifier = ">=0.10.0" },
     { name = "numpy", specifier = ">=2.0.0" },
@@ -1361,7 +1362,6 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "coverage", extras = ["toml"] },
-    { name = "httpx2" },
     { name = "poethepoet" },
     { name = "pydot" },
     { name = "pytest" },

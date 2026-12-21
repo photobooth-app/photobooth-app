@@ -63,6 +63,7 @@ dependencies = [
   "wigglecam>=0.4.2",                                                                      # to use the imagemessagedataclass, no dependencies in base module
   "pynng~=0.9.0",                                                                          # needs python3-dev package
   "requests",
+  "httpx2",
   "pywin32; platform_system == 'Windows'",
   "olympuswifi>=1.0.2",
 ]
@@ -143,7 +144,6 @@ dev = [
   "pytest-asyncio",
   "pytest-benchmark[histogram]>=5.1.0",
   "coverage[toml]",
-  "httpx2",
   "pydot",
   # "pre-commit",
   "ty",

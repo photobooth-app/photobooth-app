@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt
 from ..baseconfig import SaveIssue, new_item_default
 from ..config_id import ConfigId
 
-Orientation = Literal["1: 0°", "2: 0° mirrored", "3: 180°", "4: 180° mirrored", "5: 90°", "6: 90° mirrored", "7: 270°", "8: 270° mirrored"]
+Orientation = Literal["1: 0°", "2: 0° mirrored", "3: 180°", "4: 180° mirrored", "5: 90° mirrored", "6: 90°", "7: 270° mirrored", "8: 270°"]
 
 
 class BaseModelCamera(BaseModel):

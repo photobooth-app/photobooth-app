@@ -23,14 +23,14 @@ def set_exif_orientation(jpeg_image: Path | bytes | bytearray, orientation_choic
 
     Args:
         jpeg_image (Path|bytes): jpeg to modify
-        orientation_choice (Literal): Orientierung (1=0°, 3=180°, 5=90°, 7=270°)
+        orientation_choice (Literal): EXIF orientation (1=0°, 2=0° mirrored, 3=180°, 4=180° mirrored, 5=90° mirrored, 6=90°, 7=270° mirrored, 8=270°)
     """
 
     def _get_updated_exif_bytes(maybe_image, orientation_choice: Orientation):
         assert isinstance(orientation_choice, str)
 
-        orientation = int(orientation_choice[0])
-        if 1 < orientation > 8:
+        orientation = int(orientation_choice.split(":", 1)[0])
+        if not (1 <= orientation <= 8):
             raise ValueError(f"invalid orientation choice {orientation_choice} results in invalid value: {orientation}.")
 
         exif_dict = piexif.load(maybe_image)

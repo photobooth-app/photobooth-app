@@ -180,3 +180,52 @@ def test_persist_is_atomic_and_preserves_existing_on_failure(tmp_path, monkeypat
 
     assert path.read_text(encoding="utf-8") == original
     assert not list(tmp_path.glob(".*.tmp"))
+
+
+def test_migrate_legacy_camera_orientations_and_exif_range():
+    import io
+
+    import piexif
+    from PIL import Image, ImageOps
+
+    from photobooth.services.backends.utils.rotate_exif import set_exif_orientation
+    from photobooth.services.config.groups.cameras import GroupCameras
+
+    legacy_cases = {
+        "5: 90°": ("5: 90° mirrored", 5, [1, 3, 2, 4]),
+        "6: 90° mirrored": ("6: 90°", 6, [3, 1, 4, 2]),
+        "7: 270°": ("7: 270° mirrored", 7, [4, 2, 3, 1]),
+        "8: 270° mirrored": ("8: 270°", 8, [2, 4, 1, 3]),
+    }
+
+    for legacy, (expected_label, expected_tag, expected_pixels) in legacy_cases.items():
+        migrated = migrate_config(
+            {
+                "cameras": {
+                    "backend_stills_id": "Virtual0",
+                    "backend_video_id": "Virtual0",
+                    "backend_multicam_id": "Virtual0",
+                    "group_backends": [
+                        {
+                            "id": "Virtual0",
+                            "backend_config": {"backend_type": "VirtualCamera", "orientation": legacy},
+                        }
+                    ],
+                }
+            }
+        )
+        cameras = GroupCameras.model_validate(migrated["cameras"])
+        assert cameras.group_backends[0].backend_config.orientation == expected_label
+
+        img = Image.new("L", (2, 2))
+        img.putdata([1, 2, 3, 4])
+        img.info["exif"] = piexif.dump({"0th": {piexif.ImageIFD.Orientation: expected_tag}})
+        assert list(ImageOps.exif_transpose(img).get_flattened_data()) == expected_pixels
+
+    jpeg_buf = io.BytesIO()
+    Image.new("RGB", (4, 4)).save(jpeg_buf, format="JPEG")
+    jpeg_bytes = jpeg_buf.getvalue()
+
+    for invalid in ("0: invalid", "-1: invalid", "9: invalid", "10: invalid"):
+        with pytest.raises(ValueError, match="invalid orientation choice"):
+            set_exif_orientation(jpeg_bytes, invalid)  # type: ignore[arg-type]

@@ -39,6 +39,11 @@ class SystemService(BaseService):
         if not platform.system() == "Linux":
             raise RuntimeError("service control supported on linux platform only")
 
+        if state == "start":
+            logger.info(f"starting service {SERVICE_NAME}")
+            subprocess.run(["systemctl", "--user", state, SERVICE_NAME], timeout=10, check=True)
+            return
+
         try:
             # will return 0 for active else inactive.
             subprocess.run(args=["systemctl", "--user", "is-active", "--quiet", SERVICE_NAME], timeout=10, check=True)
@@ -49,9 +54,9 @@ class SystemService(BaseService):
             logger.error(f"error: {exc}")
 
         else:
-            # no error, service restart ok
-            logger.info(f"service {SERVICE_NAME} currently active, restarting")
-            subprocess.run(["systemctl", "--user", state, SERVICE_NAME])
+            # no error, service active
+            logger.info(f"service {SERVICE_NAME} currently active, executing {state}")
+            subprocess.run(["systemctl", "--user", state, SERVICE_NAME], timeout=10, check=True)
 
     def install_service(self):
         # install booth service
@@ -84,7 +89,7 @@ class SystemService(BaseService):
             logger.info(f"using working directory '{path_photobooth_working_dir}'")
             logger.info(f"using sys_executable '{sys.executable}'")
         try:
-            subprocess.run("systemctl --user enable photobooth-app.service", shell=True)
+            subprocess.run(["systemctl", "--user", "enable", f"{SERVICE_NAME}.service"], timeout=10, check=True)
             logger.info("service enabled")
         except Exception as exc:
             raise RuntimeError("error enable the service") from exc
@@ -93,7 +98,7 @@ class SystemService(BaseService):
         # uninstall booth service
 
         try:
-            subprocess.run("systemctl --user disable photobooth-app.service", shell=True)
+            subprocess.run(["systemctl", "--user", "disable", f"{SERVICE_NAME}.service"], timeout=10, check=True)
         except Exception as exc:
             raise RuntimeError("error disable the service") from exc
 

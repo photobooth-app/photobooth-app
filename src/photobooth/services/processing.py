@@ -164,8 +164,8 @@ class ProcessingService(BaseService):
             logger.info(f"no user input within {timeout}s so assume to continue next")
             event = "next"
         finally:
-            # clear the event queue, which indicates events sending not possible for externals
-            pass
+            # clear the event so external callers know user input is no longer requested (including after timeout)
+            self._external_cmd_required.clear()
 
         return event
 

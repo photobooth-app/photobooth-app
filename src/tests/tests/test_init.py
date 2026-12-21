@@ -52,3 +52,30 @@ def test_init_userdata_after_init_there_is_demoassets_symlink():
         assert target.is_junction()
     else:
         assert target.is_symlink()
+
+
+@pytest.mark.skipif(os.name == "nt", reason="POSIX broken symlink test")
+def test_init_recreates_broken_demoassets_symlink(tmp_path: Path):
+    from photobooth import DEMOASSETS_PATH, _copy_demo_assets_to_userdata
+
+    target = Path(USERDATA_PATH, "demoassets")
+    target.unlink(missing_ok=True)
+    os.symlink(tmp_path / "does-not-exist", target, target_is_directory=True)
+    assert target.is_symlink()
+    assert not target.exists()
+
+    _copy_demo_assets_to_userdata()
+
+    assert target.is_symlink()
+    assert target.exists()
+    assert target.resolve() == DEMOASSETS_PATH.resolve()
+
+
+def test_init_ignores_unsupported_locale():
+    import importlib
+    import locale
+
+    import photobooth
+
+    with patch.object(locale, "setlocale", side_effect=locale.Error("unsupported locale setting")):
+        importlib.reload(photobooth)

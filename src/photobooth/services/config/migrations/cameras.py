@@ -5,6 +5,34 @@ from pydantic import TypeAdapter
 from ..config_id import new_config_id
 from ..groups.cameras import _DEFAULT_ID, _ROLES, GroupBackend
 
+_LEGACY_ORIENTATIONS = {
+    "5: 90°": "5: 90° mirrored",
+    "6: 90° mirrored": "6: 90°",
+    "7: 270°": "7: 270° mirrored",
+    "8: 270° mirrored": "8: 270°",
+}
+
+
+def migrate_orientations(data: Any) -> Any:
+    if not isinstance(data, dict):
+        return data
+    entries = data.get("group_backends")
+    if not isinstance(entries, list):
+        return data
+
+    changed = False
+    migrated = []
+    for entry in entries:
+        if isinstance(entry, dict) and isinstance(entry.get("backend_config"), dict):
+            backend_cfg = entry["backend_config"]
+            orientation = backend_cfg.get("orientation")
+            if isinstance(orientation, str) and orientation in _LEGACY_ORIENTATIONS:
+                entry = {**entry, "backend_config": {**backend_cfg, "orientation": _LEGACY_ORIENTATIONS[orientation]}}
+                changed = True
+        migrated.append(entry)
+
+    return {**data, "group_backends": migrated} if changed else data
+
 
 def migrate_indices(data: Any) -> Any:
 

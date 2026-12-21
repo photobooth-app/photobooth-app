@@ -173,6 +173,16 @@ def test_video(_container: Container):
 
     # ensure written video is about in tolerance duration
     assert out_dur == pytest.approx(desired_video_duration, abs=0.5)
+    assert not _container.processing_service.is_user_input_requested()
+
+
+def test_request_user_input_timeout_clears_flag(_container: Container):
+    event = _container.processing_service._request_user_input(timeout=0.05)
+
+    assert event == "next"
+    assert not _container.processing_service.is_user_input_requested()
+    with pytest.raises(RuntimeError, match="currently no user input is requested"):
+        _container.processing_service.continue_process()
 
 
 def test_video_stop_early(_container: Container):
