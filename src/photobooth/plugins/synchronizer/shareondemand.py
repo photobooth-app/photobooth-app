@@ -69,25 +69,27 @@ class ShareOnDemandService(ResilientService):
         api_source_path = Path(str(resources.files("web").joinpath("shareondemand/api.php")))
         assert api_source_path.is_file()
 
-        # replace the default apikey by the chosen one
+        # replace the default apikey by the chosen one (escaped for PHP single-quoted string)
         content = api_source_path.read_text(encoding="utf-8")
-        patched = content.replace("changedefault!", self.apikey, 1)  # count=1, only replace first occurence, keyword since 3.13 only
+        escaped_apikey = self.apikey.replace("\\", "\\\\").replace("'", "\\'")
+        patched = content.replace("const APIKEY = 'changedefault!';", f"const APIKEY = '{escaped_apikey}';", 1)
 
-        # write patched version to a temp file
+        # write patched version to a temp file and clean up after upload
         with tempfile.NamedTemporaryFile("w", delete=False, encoding="utf-8") as tmp:
             tmp.write(patched)
             tmp_path = Path(tmp.name)
 
         logger.info(f"update api to {self.remote_name}{self.remote_subdir}")
 
-        # add to queue for later upload.
-        # this way if no internet the startup is not causing issues preventing the complete app from startup
-        self.rclone.copyfile(
-            tmp_path.parent.as_posix(),
-            tmp_path.name,
-            self.remote_name,
-            Path(self.remote_subdir, api_source_path.name).as_posix(),
-        )
+        try:
+            self.rclone.copyfile(
+                tmp_path.parent.as_posix(),
+                tmp_path.name,
+                self.remote_name,
+                Path(self.remote_subdir, api_source_path.name).as_posix(),
+            )
+        finally:
+            tmp_path.unlink(missing_ok=True)
 
         indexhtml_source_path = Path(str(resources.files("web").joinpath("sharepage/index.html")))
         assert indexhtml_source_path.is_file()

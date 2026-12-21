@@ -4,7 +4,7 @@ from uuid import uuid4
 
 import pytest
 
-from photobooth.plugins.synchronizer.config import RemoteConfig, ShareConfig, SynchronizerConfig
+from photobooth.plugins.synchronizer.config import OndemandShareConfig, RemoteConfig, ShareConfig, SynchronizerConfig
 from photobooth.plugins.synchronizer.immediate_synchronizer import ThreadedImmediateSyncPipeline
 from photobooth.plugins.synchronizer.regular_synchronizer import ThreadedRegularSync
 from photobooth.plugins.synchronizer.shareondemand import ShareOnDemandService
@@ -130,6 +130,53 @@ def test_shareondemand_revision_changes_url_and_upload_id(tmp_path: Path):
         service.run_service()
 
     service._mediacollection_db.get_item.assert_called_once_with(identifier)
+
+
+def test_shareondemand_default_apikey_entropy():
+    cfg = OndemandShareConfig()
+    assert len(cfg.apikey) == 32
+    int(cfg.apikey, 16)
+
+
+def test_shareondemand_copy_frontend_escapes_apikey_and_cleans_tempfile():
+    uploaded_paths: list[Path] = []
+    uploaded_api_php_content: list[str] = []
+
+    def fake_copyfile(src_fs: str, src_remote: str, dst_fs: str, dst_remote: str):
+        path = Path(src_fs) / src_remote
+        if dst_remote.endswith("api.php"):
+            uploaded_paths.append(path)
+            uploaded_api_php_content.append(path.read_text(encoding="utf-8"))
+
+    rclone = MagicMock()
+    rclone.copyfile.side_effect = fake_copyfile
+    apikey = "sec'ret\\$key123"
+    service = ShareOnDemandService(rclone, "remote:", "sub", "https://example.test/share", apikey)
+
+    service._copy_frontend_to_remote()
+
+    assert len(uploaded_paths) == 1
+    assert not uploaded_paths[0].exists()
+    assert "const APIKEY = 'sec\\'ret\\\\$key123';" in uploaded_api_php_content[0]
+    assert "hash_equals('changedefault!', $this->apiKey)" in uploaded_api_php_content[0]
+
+
+def test_shareondemand_copy_frontend_cleans_tempfile_on_error():
+    uploaded_paths: list[Path] = []
+
+    def failing_copyfile(src_fs: str, src_remote: str, _dst_fs: str, _dst_remote: str):
+        uploaded_paths.append(Path(src_fs) / src_remote)
+        raise RuntimeError("upload failed")
+
+    rclone = MagicMock()
+    rclone.copyfile.side_effect = failing_copyfile
+    service = ShareOnDemandService(rclone, "remote:", "sub", "https://example.test/share", "0123456789abcdef")
+
+    with pytest.raises(RuntimeError, match="upload failed"):
+        service._copy_frontend_to_remote()
+
+    assert len(uploaded_paths) == 1
+    assert not uploaded_paths[0].exists()
 
 
 # ---------------------------------------------------------------------------

@@ -5,7 +5,7 @@ namespace Photobooth;
 use RuntimeException;
 use function strlen, count, intval; // use global functions
 
-const APIKEY = "changedefault!";   // <-- user changes this
+const APIKEY = 'changedefault!';   // <-- user changes this
 
 
 class AuthException extends RuntimeException
@@ -32,23 +32,39 @@ final class ShareService
         private int $maxSize = 25 * 2 ** 20, //25 Mb
         private int $timeout = 15   // s
     ) {
-        ini_set('display_startup_errors', 0);
-        ini_set('display_errors', 0);
-        ini_set('log_errors', 1);
-        ini_set('error_log', __DIR__ . "/php-error.log");
+        ini_set('display_startup_errors', '0');
+        ini_set('display_errors', '0');
+        ini_set('log_errors', '1');
     }
 
-    private function validateApiKey(string $key): void
+    private function validateApiKey(mixed $key): void
     {
         if (strlen($this->apiKey) < 8) {
             throw new AuthException('The API key is empty or too short! The key needs to be at least 8 characters.');
         }
-        if ($this->apiKey == "changedefault!") {
+        if (hash_equals('changedefault!', $this->apiKey)) {
             throw new AuthException('The API key is the default value! You need to set a custom api key.');
         }
-        if ($key !== $this->apiKey) {
+        if (!is_string($key) || !hash_equals($this->apiKey, $key)) {
             throw new AuthException("Invalid API key!");
         }
+    }
+
+    private function validateJobId(mixed $id, bool $allowRevision = false): string
+    {
+        if (!is_string($id) || $id === '') {
+            throw new RuntimeException("Missing id");
+        }
+
+        $pattern = $allowRevision
+            ? '/^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32})(?:_[0-9]+)?$/'
+            : '/^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32})$/';
+
+        if (preg_match($pattern, $id) !== 1) {
+            throw new RuntimeException("Invalid id");
+        }
+
+        return $id;
     }
 
     private function clearJob(string $id): void
@@ -106,11 +122,7 @@ final class ShareService
     public function accept(): void
     {
         $this->validateApiKey($_POST['apikey'] ?? '');
-        $id = $_POST['id'] ?? null;
-
-        if (!$id) {
-            throw new RuntimeException("Missing id");
-        }
+        $id = $this->validateJobId($_POST['id'] ?? null, allowRevision: true);
 
         if (!$this->hasStatus($id, "pending")) {
             throw new RuntimeException("Job not pending");
@@ -124,12 +136,7 @@ final class ShareService
     public function upload(): void
     {
         $this->validateApiKey($_POST['apikey'] ?? '');
-
-        $id = $_POST['id'] ?? null;
-
-        if (!$id) {
-            throw new RuntimeException("Missing id");
-        }
+        $id = $this->validateJobId($_POST['id'] ?? null, allowRevision: true);
 
         if (!$this->hasStatus($id, "assigned")) {
             throw new RuntimeException("File not assigned to a client to upload, id=$id");
@@ -175,10 +182,7 @@ final class ShareService
 
     public function download(): void
     {
-        $id = $_GET['id'] ?? null;
-        if (!$id) {
-            throw new RuntimeException("Missing id");
-        }
+        $id = $this->validateJobId($_GET['id'] ?? null, allowRevision: false);
 
         $revision = $_GET['rev'] ?? null;
         if ($revision !== null) {

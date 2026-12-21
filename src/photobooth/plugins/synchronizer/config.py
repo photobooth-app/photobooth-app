@@ -121,7 +121,7 @@ class OndemandShareConfig(BaseModel):
     )
     apikey: str = Field(
         json_schema_extra={"writeOnly": True},
-        default_factory=lambda: secrets.token_hex(4),
+        default_factory=lambda: secrets.token_hex(16),
         description="Random key that is used to protect the api.php endpoint against unauthorized use.",
     )
     baseurl: str = Field(
