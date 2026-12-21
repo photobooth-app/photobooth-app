@@ -1,7 +1,6 @@
 import logging
 import subprocess
 from collections.abc import Generator
-from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -14,6 +13,7 @@ from photobooth.database.database import engine
 from photobooth.database.models import Mediaitem, ShareLimits
 from photobooth.services.config.groups.share import ShareConfigurationSet, ShareProcessing, ShareProcessingParameters
 from photobooth.utils.exceptions import ShareCommandError, ShareParameterError, WrongMediaTypeError
+from tests.tests.util import backdate_last_share
 
 logger = logging.getLogger(name=None)
 
@@ -64,13 +64,6 @@ def _container() -> Generator[Container, None, None]:
     container.stop()
 
 
-def _backdate_last_share(action_id: str, seconds: float):
-    """simulate the time passed since the last share without actually waiting"""
-    with Session(engine) as session, session.begin():
-        limits = session.get_one(ShareLimits, action_id)
-        limits.last_used_at -= timedelta(seconds=seconds)
-
-
 @patch("subprocess.run")
 def test_print_service_disabled(mock_run, _container: Container):
     """test answer when disabled globally"""
@@ -101,10 +94,10 @@ def test_print_image_blocked(mock_run, _container: Container):
 
     # two prints issued
     _container.share_service.share(Mediaitem(media_type="image", processed=Path("1.jpg")), appconfig.share.actions[1].id)
-    _backdate_last_share(appconfig.share.actions[1].id, 2.5)
+    backdate_last_share(appconfig.share.actions[1].id, 2.5)
 
     _container.share_service.share(Mediaitem(media_type="image", processed=Path("1.jpg")), appconfig.share.actions[1].id)
-    _backdate_last_share(appconfig.share.actions[1].id, 1)
+    backdate_last_share(appconfig.share.actions[1].id, 1)
     with pytest.raises(BlockingIOError):
         _container.share_service.share(Mediaitem(media_type="image", processed=Path("1.jpg")), appconfig.share.actions[1].id)
 

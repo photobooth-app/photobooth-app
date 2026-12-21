@@ -1,6 +1,5 @@
 import logging
 import subprocess
-import time
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -18,6 +17,8 @@ from photobooth.plugins.commander.models import HttpRequestParameters, TaskComma
 from photobooth.services.acquisition import AcquisitionService
 from photobooth.services.processing import PluginEventHooks, ProcessingMachine
 from photobooth.services.processor.image import JobModelImage
+
+from ..util import wait_until
 
 logger = logging.getLogger(name=None)
 
@@ -199,7 +200,8 @@ def test_invoke_command(commander_plugin: Commander):
         for cmd in commander_plugin._config.tasks_commands:
             commander_plugin.invoke_command(cmd, "finished", None)
 
-        time.sleep(0.4)  # wait until thread has finished actually even on not waiting to make mock count
+        # not all commands are waited for to complete
+        wait_until(lambda: mock_subprocess_run.call_count >= len(commander_plugin._config.tasks_commands))
 
         assert mock_subprocess_run.call_count == len(commander_plugin._config.tasks_commands)
 
@@ -223,7 +225,8 @@ def test_invoke_http(commander_plugin: Commander):
         for req in commander_plugin._config.tasks_httprequests:
             commander_plugin.invoke_httprequest(req, "finished", None)
 
-        time.sleep(0.4)  # wait until thread has finished actually even on not waiting to make mock count
+        # not all requests are waited for to complete
+        wait_until(lambda: mock_requests_request.call_count >= len(commander_plugin._config.tasks_httprequests))
 
         assert mock_requests_request.call_count == len(commander_plugin._config.tasks_httprequests)
 

@@ -1,7 +1,7 @@
 import asyncio
 import io
 import logging
-import time
+import threading
 from unittest import mock
 from unittest.mock import patch
 
@@ -11,6 +11,7 @@ from PIL import Image
 from starlette.websockets import WebSocketDisconnect
 
 from photobooth.appconfig import appconfig
+from photobooth.container import container
 from photobooth.services.acquisition import AcquisitionService
 from photobooth.utils.exceptions import BackendNotRunning
 
@@ -48,17 +49,24 @@ def test_aquire_still_exception(client: TestClient):
 
 
 def test_aquire_multiple_withmodechange(client: TestClient):
-    for _i in range(4):
-        response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/capture")
-        assert response.status_code == 202
+    backend = container.acquisition_service.get_backend(appconfig.cameras.backend_stills_id)
+    switched_to_still = threading.Event()
 
-        # virtual countdown
-        time.sleep(0.2)
+    # active_mode cannot be polled, because the virtual camera returns to video mode right after switching to still
+    with patch.object(backend, "_handle_switchmode_still_mode", side_effect=switched_to_still.set):
+        for _i in range(4):
+            switched_to_still.clear()
 
-        capture(client)
+            response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/capture")
+            assert response.status_code == 202
 
-        response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/video")
-        assert response.status_code == 202
+            # virtual countdown, long enough to change the mode
+            assert switched_to_still.wait(timeout=2)
+
+            capture(client)
+
+            response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/video")
+            assert response.status_code == 202
 
 
 def test_aquire_multiple_nomodechange(client: TestClient):
@@ -128,7 +136,7 @@ async def test_websocket_stream_stall_if_no_ready_from_client(mock_gen_stream, c
         await asyncio.wait_for(asyncio.to_thread(websocket.receive_bytes), timeout=2)
 
         with pytest.raises(TimeoutError):
-            await asyncio.wait_for(asyncio.to_thread(websocket.receive_bytes), timeout=2)
+            await asyncio.wait_for(asyncio.to_thread(websocket.receive_bytes), timeout=0.5)
 
 
 @patch(

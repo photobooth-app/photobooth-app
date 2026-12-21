@@ -2,6 +2,8 @@ import io
 import logging
 import shutil
 import time
+from collections.abc import Callable
+from datetime import timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 from uuid import uuid4
@@ -10,26 +12,39 @@ import av
 import numpy as np
 import piexif
 from PIL import Image, ImageChops
+from sqlalchemy.orm import Session
 
 from photobooth import PATH_CAMERA_ORIGINAL, PATH_PROCESSED
-from photobooth.database.models import Mediaitem
+from photobooth.database.database import engine
+from photobooth.database.models import Mediaitem, ShareLimits
 from photobooth.services.backends.abstractbackend import AbstractBackend
 from photobooth.utils.helper import filename_str_time
 
 logger = logging.getLogger(name=None)
 
 
+def wait_until(condition: Callable[[], bool], timeout: float = 2.0) -> bool:
+    """Wait until the condition is met. Returns False if it is not met within timeout seconds."""
+    deadline = time.monotonic() + timeout
+    while not condition():
+        if time.monotonic() > deadline:
+            return False
+        time.sleep(0.01)
+
+    return True
+
+
 def block_until_device_is_running(backend: AbstractBackend):
     """Mostly used for testing to ensure the device is up."""
+    if not wait_until(backend.is_running, timeout=10):
+        raise RuntimeError("abort waiting for startup!")
 
-    counter = 0
-    while not backend.is_running():
-        logger.debug("wait for startup")
-        time.sleep(0.5)
-        counter += 1
 
-        if counter == 20:  # max 10s
-            raise RuntimeError("abort waiting for startup!")
+def backdate_last_share(action_id: str, seconds: float):
+    """simulate the time passed since the last share without actually waiting"""
+    with Session(engine) as session, session.begin():
+        limits = session.get_one(ShareLimits, action_id)
+        limits.last_used_at -= timedelta(seconds=seconds)
 
 
 def get_images(backend: AbstractBackend, multicam_is_error: bool = False):

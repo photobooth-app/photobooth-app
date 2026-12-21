@@ -1,5 +1,4 @@
 import subprocess
-import time
 from collections.abc import Generator
 from unittest import mock
 from unittest.mock import patch
@@ -11,6 +10,8 @@ from fastapi.testclient import TestClient
 from photobooth.appconfig import appconfig
 from photobooth.container import container
 from photobooth.services.collection import MediacollectionService
+
+from ...util import backdate_last_share
 
 
 @pytest.fixture(scope="module")
@@ -71,27 +72,31 @@ def test_print_exception(mock_run: mock.Mock, modules_client: TestClient):
 @patch("subprocess.run")
 def test_print_check_blocking(mock_run: mock.Mock, modules_client: TestClient):
     # get config
-    appconfig.share.actions[0].processing.share_blocked_time = 2
+    share_blocked_time = 10
+    appconfig.share.actions[0].processing.share_blocked_time = share_blocked_time
     container.processing_service.trigger_action(appconfig.actions.image[0].id)
     container.processing_service.wait_until_job_finished()
 
-    # initial request so the next one in block_time/2 blocks.
+    # initial request so the next one after half of the block time is blocked.
     modules_client.post(f"/share/actions/latest/{appconfig.share.actions[0].id}")
 
-    time.sleep(appconfig.share.actions[0].processing.share_blocked_time / 2)
+    mock_run.assert_called()
+    calls_before_blocked = mock_run.call_count
+
+    backdate_last_share(appconfig.share.actions[0].id, share_blocked_time / 2)
 
     response = modules_client.post(f"/share/actions/latest/{appconfig.share.actions[0].id}")  # should be blocked and error
 
     assert response.status_code == 200  # gives 200 nowadays, triggers separate event.
-    mock_run.assert_called()
+    assert mock_run.call_count == calls_before_blocked
 
-    # wait a little more until printing is fine again
-    time.sleep((appconfig.share.actions[0].processing.share_blocked_time / 2) + 0.2)
+    # the block time elapsed, printing is fine again
+    backdate_last_share(appconfig.share.actions[0].id, share_blocked_time / 2)
 
     response = modules_client.post(f"/share/actions/latest/{appconfig.share.actions[0].id}")  # should give no error again
 
     assert response.status_code == 200
-    mock_run.assert_called()
+    assert mock_run.call_count > calls_before_blocked
 
 
 def test_latest_filenotfound_exception(modules_client: TestClient):
