@@ -1,3 +1,4 @@
+import time
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -275,13 +276,35 @@ def test_regularSync_uses_copy_for_upload_only_remotes():
     rclone.sync_async.return_value = MagicMock(jobid=22)
 
     regular_sync = ThreadedRegularSync(rclone=rclone, fullsync_remotes=remotes, sync_interval_s=999)
-    regular_sync._worker.join(timeout=1)
-    regular_sync.stop()
+    try:
+        deadline = time.monotonic() + 2.0
+        while time.monotonic() < deadline and rclone.job_list.call_count < 1:
+            time.sleep(0.01)
+    finally:
+        regular_sync.stop()
 
     assert rclone.copy_async.call_count == 1
     assert rclone.sync_async.call_count == 1
-    assert rclone.wait_for_jobs.call_count == 1
-    assert rclone.wait_for_jobs.call_args.args[0] == [11, 22]
+    assert rclone.job_list.call_count == 1
+
+
+def test_regular_sync_stop_does_not_wait_for_running_jobs():
+    remotes = [RemoteConfig(enabled=True, description="sync", name="sync:", subdir="archive", shareconfig=ShareConfig())]
+
+    rclone = MagicMock()
+    rclone.sync_async.return_value = MagicMock(jobid=42)
+    rclone.copy_async.return_value = MagicMock(jobid=42)
+    rclone.job_list.return_value = MagicMock(runningIds=[42])  # large transfer, never finishes during the test
+
+    regular_sync = ThreadedRegularSync(rclone=rclone, fullsync_remotes=remotes, sync_interval_s=999, usb_drive_change_monitor=False)
+    deadline = time.monotonic() + 2.0
+    while time.monotonic() < deadline and rclone.job_list.call_count < 2:
+        time.sleep(0.01)
+    assert rclone.job_list.call_count >= 2, "worker is expected to wait while the job is running"
+
+    regular_sync._worker.stop()
+    regular_sync._worker.join(timeout=1)
+    assert not regular_sync._worker.is_alive()
 
 
 def test_stop_resets_state_and_disables_hooks(sync: Synchronizer):
@@ -344,8 +367,6 @@ def test_get_stats_uses_1024_mib_divisor(sync: Synchronizer):
 
 
 def test_immediate_sync_submit_nonblocking_and_worker_skips_unavailable():
-    import time
-
     from rclone_api.exceptions import RcloneProcessException
 
     from photobooth.plugins.synchronizer.types import JobStatus, TaskCopy
@@ -381,8 +402,6 @@ def test_immediate_sync_submit_nonblocking_and_worker_skips_unavailable():
 
 
 def test_regular_sync_survives_exceptions_and_continues():
-    import time
-
     remotes = [
         RemoteConfig(enabled=True, description="broken", name="broken:", subdir="a", copy_only_mode=True, shareconfig=ShareConfig()),
         RemoteConfig(enabled=True, description="healthy", name="healthy:", subdir="b", copy_only_mode=False, shareconfig=ShareConfig()),
@@ -397,16 +416,16 @@ def test_regular_sync_survives_exceptions_and_continues():
 
     rclone.ls.side_effect = ls_side_effect
     rclone.sync_async.return_value = MagicMock(jobid=42)
-    rclone.wait_for_jobs.side_effect = RuntimeError("wait timeout")
+    rclone.job_list.side_effect = RuntimeError("wait timeout")
 
     regular_sync = ThreadedRegularSync(rclone=rclone, fullsync_remotes=remotes, sync_interval_s=999, usb_drive_change_monitor=False)
     try:
         deadline = time.monotonic() + 2.0
-        while time.monotonic() < deadline and rclone.wait_for_jobs.call_count < 1:
+        while time.monotonic() < deadline and rclone.job_list.call_count < 1:
             time.sleep(0.01)
 
         assert rclone.sync_async.call_count == 1
-        assert rclone.wait_for_jobs.call_count == 1
+        assert rclone.job_list.call_count == 1
         assert regular_sync._worker.is_alive()
     finally:
         regular_sync.stop()

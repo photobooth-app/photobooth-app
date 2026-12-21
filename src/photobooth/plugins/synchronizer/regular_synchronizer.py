@@ -65,6 +65,14 @@ class ThreadedRegularSync:
         else:
             return set()
 
+    def _wait_for_jobs(self, job_ids: list[int]) -> bool:
+        """Wait until all jobs finished. Returns False if stop was requested meanwhile, so large transfers do not block the shutdown."""
+        while not set(job_ids).isdisjoint(self.rclone.job_list().runningIds):
+            if self._worker._stop_event.wait(0.1):
+                return False
+
+        return True
+
     def _worker_loop(self):
         last_run = 0  # 0 to ensure first loop runs always.
         _previous_devices = self.get_current_removable_media()
@@ -110,8 +118,10 @@ class ThreadedRegularSync:
             ## wait until finished
             if full_sync_jobids:
                 try:
-                    self.rclone.wait_for_jobs(full_sync_jobids)
-                    logger.info("All enabled rclone jobs finished, waiting for next run...")
+                    if self._wait_for_jobs(full_sync_jobids):
+                        logger.info("All enabled rclone jobs finished, waiting for next run...")
+                    else:
+                        logger.info(f"stop requested, not waiting for running rclone jobs {full_sync_jobids}")
                 except Exception as exc:
                     logger.error(f"error waiting for regular rclone sync jobs {full_sync_jobids}: {exc}")
 

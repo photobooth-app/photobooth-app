@@ -212,8 +212,13 @@ class InformationService(BaseService):
         }
 
     def _on_cpu_percent_fun(self):
-        while not self._cpu_percent_thread.stopped():
-            self._cpu_percent = psutil.cpu_percent(interval=2)
+        # check the stop event of the thread running this function. self._cpu_percent_thread might already refer to its
+        # successor after a quick stop/start and the old thread would never end.
+        thread = cast(StoppableThread, threading.current_thread())
+
+        psutil.cpu_percent(interval=None)  # first call only sets the reference for the following calls
+        while not thread._stop_event.wait(2):
+            self._cpu_percent = psutil.cpu_percent(interval=None)
 
     def _gather_cpu_percent(self) -> float:
         return self._cpu_percent

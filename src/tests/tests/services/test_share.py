@@ -1,7 +1,7 @@
 import logging
 import subprocess
-import time
 from collections.abc import Generator
+from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -64,6 +64,13 @@ def _container() -> Generator[Container, None, None]:
     container.stop()
 
 
+def _backdate_last_share(action_id: str, seconds: float):
+    """simulate the time passed since the last share without actually waiting"""
+    with Session(engine) as session, session.begin():
+        limits = session.get_one(ShareLimits, action_id)
+        limits.last_used_at -= timedelta(seconds=seconds)
+
+
 @patch("subprocess.run")
 def test_print_service_disabled(mock_run, _container: Container):
     """test answer when disabled globally"""
@@ -94,10 +101,10 @@ def test_print_image_blocked(mock_run, _container: Container):
 
     # two prints issued
     _container.share_service.share(Mediaitem(media_type="image", processed=Path("1.jpg")), appconfig.share.actions[1].id)
-    time.sleep(2.5)
+    _backdate_last_share(appconfig.share.actions[1].id, 2.5)
 
     _container.share_service.share(Mediaitem(media_type="image", processed=Path("1.jpg")), appconfig.share.actions[1].id)
-    time.sleep(1)
+    _backdate_last_share(appconfig.share.actions[1].id, 1)
     with pytest.raises(BlockingIOError):
         _container.share_service.share(Mediaitem(media_type="image", processed=Path("1.jpg")), appconfig.share.actions[1].id)
 

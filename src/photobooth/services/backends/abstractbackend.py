@@ -200,9 +200,8 @@ class ModeController:
 
         logger.info(f"pausing livestream on backend {self.backend} after {self.idle_timeout}s is enabled.")
 
-        while not self._monitor_thread.stopped():
-            time.sleep(1)
-
+        # wait on the stop event instead of sleeping, so stop() does not need to wait for the interval to elapse
+        while not self._monitor_thread._stop_event.wait(1):
             should_standby = False
             with self._int_lock:
                 if self._last_live_request is not None:

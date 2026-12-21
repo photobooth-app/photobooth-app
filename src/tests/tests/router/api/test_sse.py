@@ -22,7 +22,7 @@ logger = logging.getLogger(name=None)
 def test_sse_stream1(client: TestClient, monkeypatch: pytest.MonkeyPatch):
     # TestClient buffers the stream until it ends, so bound the iterator just
     # for this test and shorten FastAPI's idle keepalive interval.
-    monkeypatch.setattr(sse_service, "event_iterator", partial(sse_service.event_iterator, timeout=3.5))
+    monkeypatch.setattr(sse_service, "event_iterator", partial(sse_service.event_iterator, timeout=1.0))
     monkeypatch.setattr("fastapi.routing._PING_INTERVAL", 0.1)
 
     processstateinfo_counter = 0

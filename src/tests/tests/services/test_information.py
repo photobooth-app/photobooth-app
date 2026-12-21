@@ -10,6 +10,21 @@ from photobooth.services.sse import sse_service
 from photobooth.services.sse.sse_ import Client
 
 
+def test_cpu_percent_thread_ends_on_quick_restart():
+    service = information_module.InformationService(MagicMock())
+    service.start()
+    first_thread = service._cpu_percent_thread
+    try:
+        service.stop()
+        service.start()
+
+        first_thread.join(timeout=1)
+        assert not first_thread.is_alive()
+        assert service._cpu_percent_thread.is_alive()
+    finally:
+        service.stop()
+
+
 def test_interval_timer_skips_when_no_sse_clients(monkeypatch: pytest.MonkeyPatch):
     gather_mock = MagicMock()
     monkeypatch.setattr(container.information_service, "get_interval_inforecord", gather_mock)

@@ -81,6 +81,13 @@ class PinHandler:
             return  # nothing to tear down
 
         logger.info("closing all gpio pin handler instances")
+
+        # button.close() joins gpiozero's hold thread, which polls for the stop signal every 0.1s only.
+        # signal all threads first so they end simultaneously instead of adding up the delay for every pin.
+        for instance in cls._instances.values():
+            if instance.button._hold_thread:
+                instance.button._hold_thread.stopping.set()
+
         closed_pins = []
         while cls._instances:
             pin, instance = cls._instances.popitem()

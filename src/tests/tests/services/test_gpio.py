@@ -1,4 +1,5 @@
 import logging
+import threading
 import time
 from collections.abc import Generator
 from typing import cast
@@ -8,7 +9,8 @@ import pytest
 from gpiozero.pins.mock import MockPin
 
 from photobooth.appconfig import appconfig
-from photobooth.services.gpio import DEBOUNCE_TIME, HOLD_TIME_REBOOT, HOLD_TIME_SHUTDOWN, GpioService, PinHandler
+from photobooth.services import gpio as gpio_module
+from photobooth.services.gpio import DEBOUNCE_TIME, GpioService, PinHandler
 
 logger = logging.getLogger(name=None)
 
@@ -17,6 +19,8 @@ logger = logging.getLogger(name=None)
 def gpio_service(monkeypatch):
     # ensure GPIO is enabled
     monkeypatch.setattr(appconfig.triggers, "gpio_enabled", True)
+    # shorten the hold time, so tests do not need to hold the button for seconds
+    monkeypatch.setattr(gpio_module, "HOLD_TIME_SHUTDOWN", 0.1)
 
     # mock dependencies
     processing = MagicMock()
@@ -113,10 +117,12 @@ def test_button_shutdown(mock_check_call, gpio_service, monkeypatch):
     ph = PinHandler(17)
     assert ph  # only assert because we assume always to have this configured and tested
 
+    called = threading.Event()
+    mock_check_call.side_effect = lambda *_: called.set()
+
     cast(MockPin, ph.button.pin).drive_low()
 
-    # wait hold time
-    time.sleep(DEBOUNCE_TIME + HOLD_TIME_SHUTDOWN + 0.5)
+    assert called.wait(timeout=2)
 
     # check subprocess.check_call was invoked with configured command
     mock_check_call.assert_called_once_with(["custom-shutdown", "--halt", "now"])
@@ -131,10 +137,12 @@ def test_button_reboot(mock_check_call, gpio_service, monkeypatch):
     ph = PinHandler(18)
     assert ph  # only assert because we assume always to have this configured and tested
 
+    called = threading.Event()
+    mock_check_call.side_effect = lambda *_: called.set()
+
     cast(MockPin, ph.button.pin).drive_low()
 
-    # wait hold time
-    time.sleep(DEBOUNCE_TIME + HOLD_TIME_REBOOT + 0.5)
+    assert called.wait(timeout=2)
 
     # check subprocess.check_call was invoked with configured command
     mock_check_call.assert_called_once_with(["custom-reboot", "--force"])

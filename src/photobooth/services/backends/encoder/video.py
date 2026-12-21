@@ -31,6 +31,8 @@ class SoftwareVideoRecorder:
     - is controlled externally
     """
 
+    ABORT_JOIN_TIMEOUT = 3.0  # max seconds to wait for the thread to end if the recording did not start
+
     def __init__(self, backend: AbstractBackend):
         self._backend = backend
 
@@ -64,7 +66,7 @@ class SoftwareVideoRecorder:
             started = self._capture_started.wait(timeout=2)
             if not started:
                 thread.stop()
-                thread.join(timeout=3)
+                thread.join(timeout=self.ABORT_JOIN_TIMEOUT)
                 self._thread = None
                 self._output_filepath = None
                 output_filepath.unlink(missing_ok=True)

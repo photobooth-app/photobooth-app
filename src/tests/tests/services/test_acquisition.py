@@ -49,7 +49,7 @@ def test_get_multicam_files(_acqs: AcquisitionService):
 def test_getvideo(_acqs: AcquisitionService):
     """get video from service"""
     videopath = _acqs.start_recording()
-    time.sleep(2)
+    time.sleep(0.3)
     _acqs.stop_recording()
 
     logger.info(f"video stored to file {videopath}")

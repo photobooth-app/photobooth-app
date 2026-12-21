@@ -10,7 +10,7 @@ import piexif
 import pytest
 from PIL import Image
 
-from photobooth.services.backends.abstractbackend import AbstractBackend, MulticamRequest, StillRequest
+from photobooth.services.backends.abstractbackend import AbstractBackend, ModeController, MulticamRequest, StillRequest
 from photobooth.services.backends.encoder.video import SoftwareVideoRecorder
 
 
@@ -109,6 +109,20 @@ def test_mode_controller_releases_int_lock_during_slow_switch():
         caller.join(timeout=2)
 
 
+def test_mode_controller_stop_does_not_wait_for_monitor_interval():
+    controller = ModeController(_DummyBackend(), idle_timeout=10)
+    controller.start()
+    monitor_thread = controller._monitor_thread
+    assert monitor_thread
+    time.sleep(0.05)  # let the monitor enter its wait interval
+
+    start = time.monotonic()
+    controller.stop()
+
+    assert not monitor_thread.is_alive()
+    assert time.monotonic() - start < 0.5
+
+
 def test_software_video_recorder_recovers_after_start_timeout(monkeypatch):
     backend = MagicMock()
     backend.__class__.__name__ = "MockBackend"
@@ -122,6 +136,9 @@ def test_software_video_recorder_recovers_after_start_timeout(monkeypatch):
 
     backend.wait_for_lores_image.side_effect = slow_frame
     recorder = SoftwareVideoRecorder(backend)
+
+    # The blocked thread outlives the join, no need to wait the full time for it
+    monkeypatch.setattr(recorder, "ABORT_JOIN_TIMEOUT", 0.05)
 
     # Speed up the start wait timeout via Event.wait monkeypatch
     orig_wait = recorder._capture_started.wait
