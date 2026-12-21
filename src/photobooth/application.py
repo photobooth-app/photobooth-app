@@ -42,6 +42,10 @@ async def lifespan(_: FastAPI):
             logger.debug(f"shutting down app via signal handler ({signum})")
             sse_service.request_shutdown()
             container.stop()
+        elif signal.Signals(signum).name == "SIGHUP":
+            # closing a terminal sends SIGHUP multiple times at once and interrupts this handler.
+            # Do not forward repeated ones, because that kills the app before the services are stopped.
+            return
 
         previous_handler = previous_handlers.get(signal.Signals(signum))
         if callable(previous_handler):
@@ -57,7 +61,14 @@ async def lifespan(_: FastAPI):
         logger.debug("lifecycle hook not installing signal, because current_thread not main_thread")
     else:
         logger.debug("lifecycle hook installing signal to handle app shutdown")
-        for sig in (signal.SIGINT, signal.SIGTERM):
+        handle_signals = [signal.SIGINT, signal.SIGTERM]
+        # SIGHUP is sent if the terminal running the app is closed (not avail on Windows). Without handling it, the app is
+        # killed without stopping the services and subprocesses like rclone are left running.
+        # If it is ignored already, the app was started using nohup and shall survive closing the terminal.
+        if hasattr(signal, "SIGHUP") and signal.getsignal(signal.SIGHUP) != signal.SIG_IGN:
+            handle_signals.append(signal.SIGHUP)
+
+        for sig in handle_signals:
             previous_handlers[sig] = signal.getsignal(sig)
             signal.signal(sig, terminate_now)
 
