@@ -148,3 +148,8 @@ class GroupUiSettings(BaseModel):
         default=True,
         description="Show a button to directly trigger the last action again in the presenter after a capture has been taken.",
     )
+
+    keyboard_navigation_enabled: bool = Field(
+        default=False,
+        description="Enable navigating the user interface (start page, gallery, slideshow, ...) with the arrow keys and confirming the selection with enter. Admin pages are not affected. Keys assigned to keyboard triggers take precedence.",
+    )
