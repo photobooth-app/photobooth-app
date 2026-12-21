@@ -70,9 +70,9 @@ class AcquisitionService(BaseService):
             _type_: _description_
         """
         acquisition_stats = {}
-        for backend in self._backends.values():
+        for backend_id, backend in self._backends.items():
             stats = dataclasses.asdict(backend.get_stats())
-            acquisition_stats |= {str(backend): stats}
+            acquisition_stats[backend_id] = stats
 
         return acquisition_stats
 

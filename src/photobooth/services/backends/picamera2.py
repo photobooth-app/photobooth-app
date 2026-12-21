@@ -1,6 +1,5 @@
 import io
 import logging
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -9,10 +8,9 @@ from threading import Lock
 from libcamera import Transform, controls  # type: ignore
 from picamera2 import Picamera2  # type: ignore
 from picamera2.allocators import PersistentAllocator  # type: ignore
-from picamera2.encoders import H264Encoder, MJPEGEncoder, Quality  # type: ignore
-from picamera2.outputs import FileOutput, PyavOutput  # type: ignore
+from picamera2.encoders import MJPEGEncoder, Quality  # type: ignore
+from picamera2.outputs import FileOutput  # type: ignore
 
-from ...appconfig import appconfig
 from ...utils.helper import filename_str_time
 from ..config.groups.cameras import GroupCameraPicamera2
 from .abstractbackend import AbstractBackend, BackendStats, StillRequest
@@ -80,10 +78,6 @@ class Picamera2Backend(AbstractBackend):
         self._mjpeg_encoder: MJPEGEncoder | None = None  # livestream encoder
         self._metadata: dict | None = None
 
-        # video related variables. picamera2 uses local recording implementation and overrides abstractbackend
-        self._video_encoder = None
-        self._video_output = None
-
         self._still_configuration = None
         self._video_configuration = None
         self._switch_configuration_lock = Lock()
@@ -144,32 +138,6 @@ class Picamera2Backend(AbstractBackend):
             return None
 
         return round(value, digits)
-
-    def start_recording(self, video_framerate: int) -> Path:
-        """picamera2 has local start_recording, which overrides the abstract class implementation in favor of local handling by picamera2"""
-        assert self._picamera2
-
-        video_recorded_videofilepath = Path("tmp", f"{self.__class__.__name__}_{uuid.uuid4().hex}").with_suffix(".mp4")
-        self._video_encoder = H264Encoder(
-            bitrate=appconfig.mediaprocessing.video_bitrate * 1000,  # bitrate in k in appconfig, so *1000
-            framerate=video_framerate,
-            profile="baseline" if appconfig.mediaprocessing.video_compatibility_mode else None,  # compat mode, baseline produces yuv420
-        )
-        self._video_output = PyavOutput(str(video_recorded_videofilepath))
-
-        self._picamera2.start_encoder(self._video_encoder, self._video_output, name="lores")
-
-        logger.info("picamera2 video encoder started")
-
-        return video_recorded_videofilepath
-
-    def stop_recording(self):
-        if self._video_encoder and self._video_encoder.running:
-            assert self._picamera2
-            self._picamera2.stop_encoder(self._video_encoder)
-            logger.info("picamera2 video encoder stopped")
-        else:
-            logger.info("no picamera2 video encoder active that could be stopped")
 
     def _handle_switchmode_init(self):
         pass

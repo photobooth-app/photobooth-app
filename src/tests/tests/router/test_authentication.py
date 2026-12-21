@@ -1,17 +1,7 @@
-from collections.abc import Generator
-
 import pytest
 from fastapi.testclient import TestClient
 
 from photobooth.routers.auth_dependencies_bearer import User
-
-
-@pytest.fixture(scope="module")
-def client_authenticated(client: TestClient) -> Generator[TestClient, None, None]:
-    response = client.post("/admin/auth/token", data={"username": "admin", "password": "0000"})
-    token = response.json()["access_token"]
-    client.headers = {"Authorization": f"Bearer {token}"}
-    yield client
 
 
 @pytest.fixture(scope="module")

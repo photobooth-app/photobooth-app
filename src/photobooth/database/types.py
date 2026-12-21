@@ -1,7 +1,8 @@
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
-from sqlalchemy import String, TypeDecorator
+from sqlalchemy import DateTime, String, TypeDecorator
 
 MediaitemTypes = Literal["image", "collage", "animation", "video", "multicamera"]
 # SQLalchemy persists the name, fastapi validates against the value.
@@ -31,3 +32,24 @@ class PathType(TypeDecorator):
             return None
         else:
             return Path(value)
+
+
+class UtcDateTime(TypeDecorator):
+    """Store naive UTC timestamps in SQLite and always return UTC-aware datetimes."""
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value: datetime | None, dialect):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value
+        return value.astimezone(UTC).replace(tzinfo=None)
+
+    def process_result_value(self, value: datetime | None, dialect):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+        return value.astimezone(UTC)

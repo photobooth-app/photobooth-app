@@ -6,6 +6,7 @@ file called appconfig_ to avoid conflicts with the singleton appconfig in __init
 import logging
 import os
 import shutil
+import tempfile
 from collections.abc import Callable, Iterable
 from datetime import datetime
 from pathlib import Path
@@ -122,16 +123,43 @@ class BaseConfig(BaseSettings):
         self.__init__()
 
     def persist(self):
-        """Persist config to file"""
+        """Persist config to file atomically."""
+
+        json_file_cfg = self.model_config.get("json_file")
+        if not json_file_cfg:
+            raise ValueError(f"{type(self).__name__} has no json_file configured.")
+
+        json_file = Path(str(json_file_cfg))
+        encoding = self.model_config.get("json_file_encoding") or "utf-8"
 
         # if a config exists, backup before overwriting
         self._backup_config()
 
-        # write model to disk to persist
-        with open(str(self.model_config.get("json_file")), mode="w", encoding=self.model_config.get("json_file_encoding")) as write_file:
-            write_file.write(self.model_dump_json(context={"secrets_is_allowed": True}, indent=2))
+        json_file.parent.mkdir(parents=True, exist_ok=True)
+        payload = self.model_dump_json(context={"secrets_is_allowed": True}, indent=2)
 
-        logger.debug(f"persisted config to {self.model_config.get('json_file')}")
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="w",
+                encoding=encoding,
+                dir=json_file.parent,
+                prefix=f".{json_file.name}.",
+                suffix=".tmp",
+                delete=False,
+            ) as write_file:
+                tmp_path = Path(write_file.name)
+                write_file.write(payload)
+                write_file.flush()
+                os.fsync(write_file.fileno())
+
+            os.replace(tmp_path, json_file)
+            tmp_path = None
+        finally:
+            if tmp_path is not None:
+                tmp_path.unlink(missing_ok=True)
+
+        logger.debug(f"persisted config to {json_file}")
 
         # remove old config to not clutter the config dir
         self._remove_old_configs()

@@ -3,12 +3,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, get_args
 
-from sqlalchemy import UUID, Boolean, DateTime, Enum, ForeignKey, Integer, String, event
+from sqlalchemy import UUID, Boolean, Enum, ForeignKey, Integer, String, event
 from sqlalchemy.dialects.sqlite import JSON
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 from sqlalchemy.sql import func
 
-from .types import DimensionTypes, MediaitemTypes, PathType
+from .types import DimensionTypes, MediaitemTypes, PathType, UtcDateTime
 
 
 class Base(DeclarativeBase):
@@ -21,7 +21,7 @@ class UsageStats(Base):
     action_id: Mapped[str] = mapped_column(String(8), primary_key=True)
     action_type: Mapped[str] = mapped_column(String)
     count: Mapped[int] = mapped_column(Integer, default=0)
-    last_used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_used_at: Mapped[datetime] = mapped_column(UtcDateTime, server_default=func.now())
 
 
 class ShareLimits(Base):
@@ -29,7 +29,7 @@ class ShareLimits(Base):
 
     action_id: Mapped[str] = mapped_column(String(8), primary_key=True)
     count: Mapped[int] = mapped_column(Integer, default=0)
-    last_used_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_used_at: Mapped[datetime] = mapped_column(UtcDateTime, server_default=func.now())
 
 
 class Mediaitem(Base):
@@ -38,7 +38,7 @@ class Mediaitem(Base):
     rowid: Mapped[int] = mapped_column(Integer, system=True)  # used to get last item (https://stackoverflow.com/a/78857439)
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), default=uuid.uuid4, primary_key=True)
     media_type: Mapped[MediaitemTypes] = mapped_column(Enum(*get_args(MediaitemTypes)))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime, server_default=func.now())
 
     revision: Mapped[int] = mapped_column(Integer, nullable=False, default=0)  # used for cache invalidation/browser cache busting
 

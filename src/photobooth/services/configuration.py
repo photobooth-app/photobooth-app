@@ -54,6 +54,14 @@ class ConfigurationService(BaseService):
         if configurable == "app" and isinstance(triggers, dict):
             updated_config = {**updated_config, "triggers": {**appconfig.triggers.model_dump(mode="json"), **triggers}}
 
+        # Keep the active signing secret when a partial app patch omits misc.secret.
+        if configurable == "app":
+            misc = updated_config.get("misc")
+            if misc is None:
+                updated_config = {**updated_config, "misc": {"secret": appconfig.misc.secret.get_secret_value()}}
+            elif isinstance(misc, dict) and "secret" not in misc:
+                updated_config = {**updated_config, "misc": {**misc, "secret": appconfig.misc.secret.get_secret_value()}}
+
         # validate posted config and persist
         updated_config_validated = appconfig_or_plugin_config.model_validate(updated_config)
         updated_config_validated.validate_for_save()

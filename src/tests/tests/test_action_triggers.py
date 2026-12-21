@@ -235,3 +235,11 @@ def test_gpio_number_and_short_press_validation():
         cfg.validate_for_save()
     cfg.triggers.gpio[-2].action_id = "job.next"
     cfg.validate_for_save()
+
+
+def test_legacy_empty_or_null_hardware_pins_are_disabled():
+    hardware = {"gpio_pin_shutdown": "", "gpio_pin_reboot": None, "gpio_pin_job_abort": "  "}
+    cfg = AppConfig.model_validate(migrate_config({"hardwareinputoutput": hardware}))
+    cfg.validate_for_save()
+    controls = {b.action_id: b for b in cfg.triggers.gpio if b.action_id in ("system.shutdown", "system.reboot", "job.abort")}
+    assert all(b.pin == "" and not b.enabled for b in controls.values())

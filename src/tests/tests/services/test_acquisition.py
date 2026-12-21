@@ -149,3 +149,33 @@ def test_running_backends_keep_their_assigned_roles(monkeypatch):
             service.get_backend(disabled.id)
     finally:
         service.stop()
+
+
+def test_stats_keeps_multiple_backends_of_same_type(monkeypatch):
+    from photobooth.services.backends.abstractbackend import BackendStats
+
+    cameras = appconfig.cameras.model_copy(deep=True)
+    first_cfg = cameras.group_backends[0]
+    second_cfg = first_cfg.model_copy(update={"id": "Virtual1"})
+    cameras.group_backends = [first_cfg, second_cfg]
+    monkeypatch.setattr(appconfig, "cameras", cameras)
+
+    service = AcquisitionService()
+    first, second = mock.MagicMock(), mock.MagicMock()
+    first.__str__.return_value = "VirtualCameraBackend"
+    second.__str__.return_value = "VirtualCameraBackend"
+    first.get_stats.return_value = BackendStats("VirtualCameraBackend", "video", 15)
+    second.get_stats.return_value = BackendStats("VirtualCameraBackend", "standby", 0)
+
+    with (
+        patch.object(service, "_import_backend", return_value=mock.Mock(side_effect=[first, second])),
+        patch("photobooth.services.acquisition.SoftwareVideoRecorder"),
+    ):
+        service.start()
+    try:
+        stats = service.stats()
+        assert set(stats.keys()) == {first_cfg.id, second_cfg.id}
+        assert stats[first_cfg.id]["mode"] == "video"
+        assert stats[second_cfg.id]["mode"] == "standby"
+    finally:
+        service.stop()

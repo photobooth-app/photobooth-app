@@ -29,6 +29,8 @@ _ALIASES = {alias: pin.name[4:] for pin in _HEADER.pins.values() if pin.name.sta
 
 
 def migrate_pin(pin):
+    if pin is None:
+        return ""
     value = str(pin).strip().upper()
     return _ALIASES.get(value, value)
 
@@ -109,6 +111,9 @@ def migrate_triggers(data: Any) -> Any:
         if target in HARDWARE_KEYS:
             key = HARDWARE_KEYS[target]
             if key in hardware:
-                item["pin"] = migrate_pin(hardware[key])
+                migrated_pin = migrate_pin(hardware[key])
+                item["pin"] = migrated_pin
+                if not migrated_pin:
+                    item["enabled"] = False
             bindings["gpio"].append(item)
     return {**result, "triggers": {**switches, **bindings}}

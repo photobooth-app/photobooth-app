@@ -78,15 +78,17 @@ def test_config_patch_rejects_nested_triggers(client_authenticated: TestClient):
     assert response.json()["detail"][0]["loc"] == ["actions", "image", 0]
 
 
-def test_patch_trigger_switch_preserves_factory_bindings(client_authenticated: TestClient, tmp_path, monkeypatch):
+def test_patch_trigger_switch_preserves_factory_bindings(client: TestClient, tmp_path, monkeypatch):
     with monkeypatch.context() as patch_config:
         patch_config.setitem(AppConfig.model_config, "json_file", tmp_path / "fresh.json")
         appconfig.__init__()
+        token = client.post("/admin/auth/token", data={"username": "admin", "password": "0000"}).json()["access_token"]
+        headers = {"Authorization": f"Bearer {token}"}
         original = appconfig.triggers.model_copy(deep=True)
-        response = client_authenticated.patch("/admin/config/app", json={"triggers": {"keyboard_input_enabled": True}})
+        response = client.patch("/admin/config/app", json={"triggers": {"keyboard_input_enabled": True}}, headers=headers)
         assert response.status_code == 200
         assert appconfig.triggers == original.model_copy(update={"keyboard_input_enabled": True})
-        response = client_authenticated.patch("/admin/config/app", json={"triggers": {"keyboard": []}})
+        response = client.patch("/admin/config/app", json={"triggers": {"keyboard": []}}, headers=headers)
         assert response.status_code == 200
         assert appconfig.triggers.keyboard == []
         assert appconfig.triggers.buttons == original.buttons

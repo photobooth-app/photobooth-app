@@ -80,7 +80,7 @@ class GroupUiSettings(BaseModel):
 
     livestream_frameoverlay: FrameOverlay = Field(
         title="Livestream Frame Overlay",
-        description="test",
+        description="Overlay a frame image on top of the live preview stream.",
         default=FrameOverlay(
             enable=True,
             image=Path("userdata/demoassets/frames/frame_image_photobooth-app.png"),

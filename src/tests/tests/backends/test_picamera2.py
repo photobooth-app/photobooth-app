@@ -10,6 +10,7 @@ if not is_rpi():
     pytest.skip("platform not raspberry pi, test of backends skipped", allow_module_level=True)
 
 from photobooth.appconfig import appconfig
+from photobooth.services.backends.encoder.video import SoftwareVideoRecorder
 from photobooth.services.backends.picamera2 import Picamera2Backend
 from photobooth.services.config.groups.cameras import GroupCameraPicamera2
 
@@ -63,9 +64,10 @@ def test_getImages(backend_picamera2):
 
 def test_get_video_picamera2(backend_picamera2):
     """get lores and hires images from backend and assert"""
-    videopath = backend_picamera2.start_recording(video_framerate=5)
+    recorder = SoftwareVideoRecorder(backend_picamera2)
+    videopath = recorder.start_recording(video_framerate=5)
     time.sleep(2)
-    backend_picamera2.stop_recording()
+    recorder.stop_recording()
 
     logger.info(f"video stored to file {videopath}")
     assert videopath and videopath.is_file()

@@ -149,3 +149,34 @@ def test_fast_resampling_only_for_display():
     fields = GroupMediaprocessing.model_json_schema()["properties"]
     assert fields["full_resampling_method"]["enum"] == ["bilinear", "bicubic", "lanczos"]
     assert "fast" in fields["display_resampling_method"]["enum"]
+
+
+def test_appconfig_generates_fresh_secret_on_reset(tmp_path):
+    from pydantic_settings import SettingsConfigDict
+
+    class FreshConfig(AppConfig):
+        model_config = SettingsConfigDict(json_file=tmp_path / "config.json")
+
+    first = FreshConfig()
+    second = FreshConfig()
+    assert first.misc.secret.get_secret_value() != second.misc.secret.get_secret_value()
+
+
+def test_persist_is_atomic_and_preserves_existing_on_failure(tmp_path, monkeypatch):
+    from pydantic_settings import SettingsConfigDict
+
+    path = tmp_path / "config.json"
+
+    class AtomicConfig(AppConfig):
+        model_config = SettingsConfigDict(json_file=path)
+
+    cfg = AtomicConfig()
+    cfg.persist()
+    original = path.read_text(encoding="utf-8")
+
+    monkeypatch.setattr("os.replace", lambda _src, _dst: (_ for _ in ()).throw(OSError("disk full")))
+    with pytest.raises(OSError, match="disk full"):
+        cfg.persist()
+
+    assert path.read_text(encoding="utf-8") == original
+    assert not list(tmp_path.glob(".*.tmp"))

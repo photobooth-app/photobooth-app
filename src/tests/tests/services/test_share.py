@@ -253,3 +253,19 @@ def test_concurrent_share_quota(_container: Container):
         results = [pool.submit(share) for _ in range(2)]
         assert sorted(f.result(timeout=10) for f in results) == [False, True]
         command.assert_called_once()
+
+
+def test_sqlite_wal_and_utc_timestamps(_container: Container):
+    from datetime import UTC
+
+    with engine.connect() as conn:
+        assert conn.exec_driver_sql("PRAGMA journal_mode").scalar() == "wal"
+        assert conn.exec_driver_sql("PRAGMA busy_timeout").scalar() == 5000
+
+    action = appconfig.share.actions[0]
+    _container.share_service.record_successful_share(action.id)
+    with Session(engine) as session:
+        row = session.get(ShareLimits, action.id)
+        assert row is not None
+        assert row.last_used_at.tzinfo == UTC
+        assert _container.share_service.remaining_time_blocked(60, row.last_used_at) > 50

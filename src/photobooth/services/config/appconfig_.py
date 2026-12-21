@@ -7,7 +7,7 @@ import logging
 from collections.abc import Iterator
 from datetime import datetime
 
-from pydantic import PrivateAttr
+from pydantic import Field, PrivateAttr
 from pydantic_settings import SettingsConfigDict
 
 from ... import CONFIG_PATH
@@ -46,14 +46,14 @@ class AppConfig(BaseConfig):
     _processed_at: datetime = PrivateAttr(default_factory=datetime.now)  # private attributes
 
     # groups -> setting items
-    common: GroupCommon = GroupCommon()
-    actions: GroupActions = GroupActions()
-    share: GroupShare = GroupShare()
-    triggers: GroupTriggers = default_triggers()
-    mediaprocessing: GroupMediaprocessing = GroupMediaprocessing()
-    uisettings: GroupUiSettings = GroupUiSettings()
-    cameras: GroupCameras = GroupCameras()
-    misc: GroupMisc = GroupMisc()
+    common: GroupCommon = Field(default_factory=GroupCommon)
+    actions: GroupActions = Field(default_factory=GroupActions)
+    share: GroupShare = Field(default_factory=GroupShare)
+    triggers: GroupTriggers = Field(default_factory=default_triggers)
+    mediaprocessing: GroupMediaprocessing = Field(default_factory=GroupMediaprocessing)
+    uisettings: GroupUiSettings = Field(default_factory=GroupUiSettings)
+    cameras: GroupCameras = Field(default_factory=GroupCameras)
+    misc: GroupMisc = Field(default_factory=GroupMisc)
 
     json_source = AppJsonSource
 

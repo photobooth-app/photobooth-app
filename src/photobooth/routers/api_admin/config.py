@@ -17,11 +17,6 @@ def api_get_configurables():
     return container.config_service.list_configurables()
 
 
-@router.delete("")
-def api_reset_all_config():
-    raise NotImplementedError
-
-
 @router.delete("/{configurable}")
 def api_reset_config(configurable: str):
     container.config_service.reset(configurable)

@@ -196,14 +196,14 @@ class WebcamPyavBackend(AbstractBackend):
 
             with input_device:
                 input_stream = input_device.streams.video[0]
-                input_stream.thread_type = av.codec.context.ThreadType.AUTO  # speed up processing
-                input_stream.thread_count = 0  # speed up processing
-                codec_name = input_stream.codec.name
+                input_stream.codec_context.thread_type = av.codec.context.ThreadType.AUTO  # speed up processing
+                input_stream.codec_context.thread_count = 0  # speed up processing
+                codec_name = input_stream.codec_context.codec.name
 
                 # 1 loop to spit out packet and frame information
                 logger.info(f"input_device: {input_device}")
                 logger.info(f"input_stream: {input_stream} (configured pixel_format: {self._config.pixel_format})")
-                logger.info(f"color_range: {ColorRange(input_stream.color_range).name} (Range JPEG=full, MPEG=limited)")
+                logger.info(f"color_range: {ColorRange(input_stream.codec_context.color_range).name} (Range JPEG=full, MPEG=limited)")
                 logger.info(f"livestream resolution: {rW}x{rH}")
 
                 try:
@@ -270,14 +270,14 @@ class WebcamPyavBackend(AbstractBackend):
                                     height=rH,
                                     interpolation=Interpolation.BILINEAR,
                                     format="yuv420p",
-                                    src_color_range=input_stream.color_range,
+                                    src_color_range=input_stream.codec_context.color_range,
                                     dst_color_range=ColorRange.JPEG,  # simplejpeg is full range
                                 ).to_ndarray()
                             else:
                                 out_frame = reformatter.reformat(
                                     frame,
                                     format="yuv420p",
-                                    src_color_range=input_stream.color_range,
+                                    src_color_range=input_stream.codec_context.color_range,
                                     dst_color_range=ColorRange.JPEG,  # simplejpeg is full range
                                 ).to_ndarray()
 

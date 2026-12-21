@@ -201,7 +201,7 @@ class GroupCameraPyav(BaseModelCamera):
     backend_type: Literal["WebcamPyav"] = "WebcamPyav"
 
     device_identifier: str = Field(
-        default="Insta360 Link 2C",
+        default="0",
         description="Device name (Windows) or index (Linux, Mac) of the webcam.",
         json_schema_extra={"list_api": "/api/admin/enumerate/usbcameras"},
     )

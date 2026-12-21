@@ -31,11 +31,6 @@ class CalibrationRequest(BaseModel):
     board_definition: CharucoBoardDefinition
 
 
-@router.get("/calibration")
-def api_get_calibration_stats():
-    raise NotImplementedError
-
-
 @router.post("/calibration/charuco")
 def api_get_calibration_generate_charucoboard(req: CharucoBoardDefinition):
     try:

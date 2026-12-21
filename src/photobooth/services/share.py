@@ -1,7 +1,7 @@
 import logging
 import shlex
 import subprocess
-from datetime import datetime
+from datetime import UTC, datetime
 from threading import Lock
 from typing import cast
 
@@ -283,7 +283,8 @@ class ShareService(BaseService):
         if last_used_at is None:
             return 0.0
 
-        delta = (datetime.now() - last_used_at).total_seconds()
+        last_used_utc = last_used_at.replace(tzinfo=UTC) if last_used_at.tzinfo is None else last_used_at.astimezone(UTC)
+        delta = (datetime.now(UTC) - last_used_utc).total_seconds()
 
         if delta >= shall_block_time_s:
             # last print is longer than configured time in the past - return 0 to indicate no wait time
