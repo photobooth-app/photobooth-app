@@ -178,11 +178,6 @@ def test_capture_multicamera(client: TestClient):
         with Image.open(file) as img:
             img.verify()
 
-        response_download = client.get(f"/aquisition/multicam/{file}")
-        assert response_download.status_code == 200
-        with Image.open(io.BytesIO(response_download.content)) as img:
-            img.verify()
-
 
 def test_backend_id_api_rejects_indices_and_unknown_devices(client: TestClient):
     assert client.get("/aquisition/mode/0/video").status_code == 422

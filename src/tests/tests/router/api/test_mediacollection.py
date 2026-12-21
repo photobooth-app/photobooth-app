@@ -54,23 +54,3 @@ def test_delete_item(mock_remove, client: TestClient):
 
     # check os.remove was invoked
     mock_remove.assert_called()
-
-
-@patch("pathlib.Path.unlink")
-def test_delete_items(mock_remove, client: TestClient):
-    response = client.delete("/mediacollection/")
-
-    assert response.is_success
-
-    # check os.remove was invoked
-    mock_remove.assert_called()
-
-
-def test_delete_items_exception(client: TestClient):
-    error_mock = mock.MagicMock()
-    error_mock.side_effect = Exception("mock error")
-
-    with patch.object(MediacollectionService, "clear_all", error_mock):
-        response = client.delete("/mediacollection/")
-        assert response.status_code == 500
-        assert "detail" in response.json()

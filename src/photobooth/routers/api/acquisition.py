@@ -13,7 +13,6 @@ from ...services.config.config_id import ConfigId
 from ...services.sse import sse_service
 from ...services.sse.sse_ import SseEventTranslateableFrontendNotification
 from ...utils.exceptions import BackendNotRunning
-from ...utils.helper import filenames_sanitize
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/aquisition", tags=["aquisition"])
@@ -187,12 +186,6 @@ def api_multicam_get() -> list[Path]:
     except Exception as exc:
         logger.exception(exc)
         raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"something went wrong, Exception: {exc}") from exc
-
-
-@router.get("/multicam/{file_path:path}")
-def api_multicam_loadfile_get(file_path: Path):
-    filepath_sanitized = filenames_sanitize(file_path)
-    return FileResponse(filepath_sanitized, filename=filepath_sanitized.name)  # cannot catch exceptions here since async internally.
 
 
 @router.get("/mode/{backend_id}/{mode}", status_code=status.HTTP_202_ACCEPTED)

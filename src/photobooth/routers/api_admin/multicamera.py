@@ -94,6 +94,20 @@ def api_post_calibrate_all(req: CalibrationRequest):
         return {"ok": True}
 
 
+@router.get("/file/{file_path:path}")
+def api_multicam_loadfile_get(file_path: Path):
+    try:
+        candidate = filenames_sanitize(file_path)
+        filepath_sanitized = filenames_sanitize(candidate, Path(TMP_PATH))
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"illegal file requested: {file_path}") from exc
+
+    if not filepath_sanitized.is_file():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"cannot find {file_path}")
+
+    return FileResponse(filepath_sanitized, filename=filepath_sanitized.name)
+
+
 @router.get("/result")
 def api_get_result():
     file_out = Path(TMP_PATH, "wiggledemo.webp")

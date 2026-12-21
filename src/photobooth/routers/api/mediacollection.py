@@ -38,14 +38,3 @@ def api_gallery_delete(item_id: UUID):
         logger.exception(exc)
         raise HTTPException(500, f"deleting failed: {exc}") from exc
     return {"ok": True}
-
-
-@router.delete("/")
-def api_gallery_delete_all():
-    try:
-        container.mediacollection_service.clear_all()
-    except Exception as exc:
-        logger.exception(exc)
-        raise HTTPException(500, f"deleting all media items failed: {exc}") from exc
-
-    return {"ok": True}

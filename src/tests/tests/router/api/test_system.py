@@ -1,4 +1,3 @@
-import platform
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -17,17 +16,7 @@ def system_service_endpoint(request):
     yield request.param
 
 
-@pytest.fixture(params=["/system/systemctl/start", "/system/systemctl/restart", "/system/systemctl/stop"])
-def system_systemctl_endpoint(request):
-    yield request.param
-
-
-@pytest.fixture(params=["/system/systemctl/install", "/system/systemctl/uninstall"])
-def system_systemctl_installuninstall_endpoint(request):
-    yield request.param
-
-
-@pytest.fixture(params=["/system/host/xxx", "/system/service/xxx", "/system/systemctl/xxx"])
+@pytest.fixture(params=["/system/host/xxx", "/system/service/xxx"])
 def system_nonexistant_endpoint(request):
     yield request.param
 
@@ -46,25 +35,6 @@ def test_system_service_endpoints(client: TestClient, system_service_endpoint):
         assert response.status_code == 200
 
         mock_reload.assert_called()
-
-
-def test_system_systemctl_endpoints(client: TestClient, system_systemctl_endpoint):
-    with patch.object(container.system_service, "util_systemd_control") as mock:
-        response = client.get(system_systemctl_endpoint)
-        assert response.status_code == 200
-
-        mock.assert_called()
-
-
-@patch("subprocess.run")
-def test_system_systemctl_installuninstall_endpoints(mock_run: MagicMock, client: TestClient, system_systemctl_installuninstall_endpoint):
-    response = client.get(system_systemctl_installuninstall_endpoint)
-
-    if platform.system() == "Linux":
-        assert response.status_code == 200
-        mock_run.assert_called()
-    else:
-        assert response.status_code == 500
 
 
 def test_system_nonexistant_endpoint(client: TestClient, system_nonexistant_endpoint):

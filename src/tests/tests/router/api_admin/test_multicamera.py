@@ -94,3 +94,32 @@ def test_get_result_failure(mock_process, client_authenticated: TestClient):
     response = client_authenticated.get("/admin/multicamera/result")
     assert response.status_code == 500
     assert "something went wrong" in response.json()["detail"]
+
+
+def test_multicamera_loadfile_success(client_authenticated: TestClient):
+    response = client_authenticated.get("/aquisition/multicam")
+    assert response.status_code == 200
+
+    files: list[str] = response.json()
+    assert files
+
+    for file in files:
+        response_download = client_authenticated.get(f"/admin/multicamera/file/{file}")
+        assert response_download.status_code == 200
+        with Image.open(io.BytesIO(response_download.content)) as img:
+            img.verify()
+
+
+def test_multicamera_loadfile_requires_auth(client: TestClient):
+    response = client.get("/admin/multicamera/file/tmp/nonexistent.jpg", headers={"Authorization": ""})
+    assert response.status_code == 401
+
+
+def test_multicamera_loadfile_rejects_outside_tmp(client_authenticated: TestClient):
+    response = client_authenticated.get("/admin/multicamera/file/config/config.json")
+    assert response.status_code == 400
+
+
+def test_multicamera_loadfile_not_found(client_authenticated: TestClient):
+    response = client_authenticated.get("/admin/multicamera/file/tmp/does_not_exist.jpg")
+    assert response.status_code == 404
