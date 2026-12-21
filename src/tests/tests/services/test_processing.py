@@ -256,3 +256,79 @@ def test_multicamera(_container: Container):
     else:
         with Image.open(phase2_item.processed, formats=["GIF", "AVIF", "WEBP"]) as img:
             img.verify()
+
+
+def test_move_capture_to_original_handles_cross_device_link(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    import errno
+    import os
+    from pathlib import Path
+    from unittest.mock import MagicMock
+
+    from photobooth import PATH_CAMERA_ORIGINAL
+    from photobooth.services.processor.image import JobModelImage
+
+    src = tmp_path / "capture.jpg"
+    src.write_bytes(b"jpeg-bytes")
+
+    def raise_exdev(s, d):
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    monkeypatch.setattr(os, "rename", raise_exdev)
+    job = JobModelImage(appconfig.actions.image[0], MagicMock())
+    moved: Path | None = None
+    try:
+        moved = job._move_capture_to_original(src, show_in_gallery=False)
+
+        assert not src.exists()
+        assert moved.is_file()
+        assert moved.parent == Path(PATH_CAMERA_ORIGINAL)
+        assert moved.name.endswith("_hidden.jpg")
+        assert moved.read_bytes() == b"jpeg-bytes"
+    finally:
+        if moved is not None:
+            moved.unlink(missing_ok=True)
+
+
+def test_video_on_enter_completed_handles_cross_device_link(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    import errno
+    import os
+    from pathlib import Path
+    from unittest.mock import MagicMock
+
+    from photobooth import PATH_CAMERA_ORIGINAL
+    from photobooth.services.processor import video as video_module
+    from photobooth.services.processor.models import Capture, CaptureSet
+    from photobooth.services.processor.video import JobModelVideo
+
+    src = tmp_path / "recording.mp4"
+    src.write_bytes(b"mp4-bytes")
+
+    def raise_exdev(s, d):
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    def fake_process_video(captured_original: Path, mediaitem):
+        mediaitem.processed.parent.mkdir(parents=True, exist_ok=True)
+        mediaitem.processed.write_bytes(captured_original.read_bytes())
+
+    monkeypatch.setattr(os, "rename", raise_exdev)
+    monkeypatch.setattr(video_module, "process_video", fake_process_video)
+
+    job = JobModelVideo(appconfig.actions.video[0], MagicMock())
+    job._capture_sets = [CaptureSet([Capture(src)])]
+    try:
+        job.on_enter_completed()
+
+        assert not src.exists()
+        assert job._result_mediaitems is not None
+        assert len(job._result_mediaitems) == 1
+        item = job._result_mediaitems[0]
+        assert item.captured_original is not None
+        assert item.captured_original.is_file()
+        assert item.captured_original.parent == Path(PATH_CAMERA_ORIGINAL)
+        assert item.captured_original.read_bytes() == b"mp4-bytes"
+        assert item.processed.is_file()
+    finally:
+        for item in job._result_mediaitems or []:
+            if item.captured_original is not None:
+                item.captured_original.unlink(missing_ok=True)
+            item.processed.unlink(missing_ok=True)

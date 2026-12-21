@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import shutil
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import TYPE_CHECKING, Generic, TypeVar
@@ -209,7 +210,9 @@ class JobModelBase(ABC, Generic[T]):
 
     def _move_capture_to_original(self, capture_to_process: Path, show_in_gallery: bool) -> Path:
         original_filenamepath = Path(f"{filename_str_time()}{'' if show_in_gallery else '_hidden'}").with_suffix(capture_to_process.suffix)
-        return capture_to_process.rename(Path(PATH_CAMERA_ORIGINAL, original_filenamepath))
+        target_path = Path(PATH_CAMERA_ORIGINAL, original_filenamepath)
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        return Path(shutil.move(str(capture_to_process), str(target_path)))
 
     def complete_phase1image(
         self,

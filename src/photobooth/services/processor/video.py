@@ -1,4 +1,5 @@
 import logging
+import shutil
 from pathlib import Path
 from uuid import uuid4
 
@@ -83,7 +84,9 @@ class JobModelVideo(JobModelBase[VideoConfigurationSet]):
         original_filenamepath = Path(filename_str_time()).with_suffix(".mp4")
 
         # very first, move the capture_to_process to originals. if anything later fails, at least we got the file in safe place.
-        captured_original = capture_to_process.rename(Path(PATH_CAMERA_ORIGINAL, original_filenamepath))
+        target_path = Path(PATH_CAMERA_ORIGINAL, original_filenamepath)
+        target_path.parent.mkdir(parents=True, exist_ok=True)
+        captured_original = Path(shutil.move(str(capture_to_process), str(target_path)))
 
         mediaitem = Mediaitem(
             id=uuid4(),

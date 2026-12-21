@@ -169,3 +169,57 @@ def test_clear_all_notifies_plugins_and_sse_and_preserves_tmp(cs: Mediacollectio
         assert item.id in removed_ids
     finally:
         tmp_sentinel.unlink(missing_ok=True)
+
+
+def test_delete_item_missing_captured_original_cleans_up_processed_and_notifies(cs: MediacollectionService, monkeypatch: pytest.MonkeyPatch):
+    from photobooth.appconfig import appconfig
+    from photobooth.services.sse.sse_ import SseEventDbRemove
+
+    item = dummy_mediaitem()
+    cs.add_item(item)
+    assert item.captured_original is not None
+    item.captured_original.unlink()
+    assert item.processed.is_file()
+
+    monkeypatch.setattr(appconfig.common, "users_delete_to_recycle_dir", True)
+    with (
+        patch("photobooth.services.collection.pluggy_pm.hook.collection_files_deleted") as mock_hook,
+        patch("photobooth.services.collection.sse_service.dispatch_event") as mock_sse,
+    ):
+        cs.delete_item(item)
+
+    assert not item.processed.exists()
+    with pytest.raises(FileNotFoundError):
+        cs.get_item(item.id)
+    mock_hook.assert_called_once()
+    removed_ids = [call.args[0].mediaitem.id for call in mock_sse.call_args_list if isinstance(call.args[0], SseEventDbRemove)]
+    assert item.id in removed_ids
+
+
+def test_delete_item_moves_to_recycle_across_filesystems(cs: MediacollectionService, monkeypatch: pytest.MonkeyPatch):
+    import errno
+    import os
+
+    from photobooth import RECYCLE_PATH
+    from photobooth.appconfig import appconfig
+
+    item = dummy_mediaitem()
+    cs.add_item(item)
+    assert item.captured_original is not None
+    expected_bytes = item.captured_original.read_bytes()
+    recycled_path = Path(RECYCLE_PATH, item.captured_original.name)
+
+    def raise_exdev(src, dst):
+        raise OSError(errno.EXDEV, "Invalid cross-device link")
+
+    monkeypatch.setattr(appconfig.common, "users_delete_to_recycle_dir", True)
+    monkeypatch.setattr(os, "rename", raise_exdev)
+    try:
+        cs.delete_item(item)
+
+        assert not item.captured_original.exists()
+        assert not item.processed.exists()
+        assert recycled_path.is_file()
+        assert recycled_path.read_bytes() == expected_bytes
+    finally:
+        recycled_path.unlink(missing_ok=True)

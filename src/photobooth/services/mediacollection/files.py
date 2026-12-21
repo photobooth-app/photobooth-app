@@ -23,8 +23,16 @@ class Files:
 
         if mediaitem.captured_original:
             if delete_to_recycle_dir:
-                logger.info(f"moving {mediaitem} to recycle directory")
-                mediaitem.captured_original.rename(Path(RECYCLE_PATH, mediaitem.captured_original.name))
+                if mediaitem.captured_original.is_file():
+                    logger.info(f"moving {mediaitem} to recycle directory")
+                    recycle_dir = Path(RECYCLE_PATH)
+                    recycle_dir.mkdir(parents=True, exist_ok=True)
+                    try:
+                        shutil.move(str(mediaitem.captured_original), str(recycle_dir / mediaitem.captured_original.name))
+                    except FileNotFoundError:
+                        logger.warning(f"captured_original disappeared before moving to recycle directory: {mediaitem.captured_original}")
+                else:
+                    logger.warning(f"captured_original not found on disk, skipping move to recycle directory: {mediaitem.captured_original}")
             else:
                 mediaitem.captured_original.unlink(missing_ok=True)
 
