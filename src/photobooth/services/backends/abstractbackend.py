@@ -190,7 +190,8 @@ class ModeController:
 
     @property
     def is_mode_change_pending(self):
-        return self.requested_mode != self.active_mode
+        with self._int_lock:
+            return self.requested_mode != self.active_mode
 
     def _idle_monitor(self):
         """Monitor thread function to request standby if no livestream is requested for idle_timeout seconds"""
@@ -232,27 +233,30 @@ class ModeController:
                 if req == act:
                     return
 
-                # if act is None, in every case run the init handle first
-                # this ensures on first call of process_switchmode the device
-                # is initialized with the desired params properly.
-                if act is None:
-                    logger.info(f"camera not yet configured after startup, apply device init config now on backend {self.backend}")
-                    self.backend._handle_switchmode_init()
+            # Release _int_lock before running potentially slow blocking camera I/O so other threads
+            # can still update requested_mode or reset the standby timer while the switch runs.
+            # if act is None, in every case run the init handle first
+            # this ensures on first call of process_switchmode the device
+            # is initialized with the desired params properly.
+            if act is None:
+                logger.info(f"camera not yet configured after startup, apply device init config now on backend {self.backend}")
+                self.backend._handle_switchmode_init()
 
-                logger.info(f"changing mode from {act} to {req} on backend {self.backend}")
+            logger.info(f"changing mode from {act} to {req} on backend {self.backend}")
 
-                # Modewechsel durchführen
-                if req == "video":
-                    self.backend._handle_switchmode_video_mode()
-                elif req == "still":
-                    self.backend._handle_switchmode_still_mode()
-                elif req == "standby":
-                    self.backend._handle_switchmode_standby()
+            # Modewechsel durchführen
+            if req == "video":
+                self.backend._handle_switchmode_video_mode()
+            elif req == "still":
+                self.backend._handle_switchmode_still_mode()
+            elif req == "standby":
+                self.backend._handle_switchmode_standby()
 
-                # Mode ist jetzt aktiv
+            # Mode ist jetzt aktiv
+            with self._int_lock:
                 self.active_mode = req
 
-                logger.info("changing mode completed")
+            logger.info("changing mode completed")
 
 
 class AbstractBackend(ResilientService, ABC):
@@ -339,7 +343,7 @@ class AbstractBackend(ResilientService, ABC):
             self._hires_queue.append(req)
 
         with req.condition:
-            ok = req.condition.wait(timeout=8)
+            ok = req.condition.wait_for(lambda: req.result_files is not None, timeout=8)
 
             if not ok:
                 raise TimeoutError("timeout waiting for hires frame")
@@ -368,7 +372,7 @@ class AbstractBackend(ResilientService, ABC):
             self._hires_queue.append(req)
 
         with req.condition:
-            ok = req.condition.wait(timeout=self._still_wait_timeout())
+            ok = req.condition.wait_for(lambda: req.result_file is not None, timeout=self._still_wait_timeout())
 
             if not ok:
                 raise TimeoutError("timeout waiting for hires frame")

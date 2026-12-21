@@ -45,11 +45,26 @@ class SimpleCalibrationUtil(CalibrationBase[CalDataAlign]):
         """
         caldataalign: list[CalDataAlign] = []
 
+        if not cameras or not cameras[0]:
+            raise ValueError("No calibration images provided.")
+
         calibration_datetime = datetime.now().astimezone().strftime("%x-%X")
-        w, h = Image.open(cameras[0][0]).size  # assume all images same size, this is only very basic sanity check
+        with Image.open(cameras[0][0]) as first_img:
+            w, h = first_img.size  # assume all images same size, this is only very basic sanity check
+
+        ref_detections = self.__detect_images(cameras[ref_idx], detector)
 
         for cam_idx, img_files in enumerate(cameras):
-            H = self.__calibrate_pair(cameras[ref_idx], img_files, ref_idx, cam_idx, detector)
+            if cam_idx == ref_idx:
+                H = np.eye(3)  # Identity homography for reference camera
+            else:
+                if len(img_files) != len(cameras[ref_idx]):
+                    raise ValueError(
+                        f"Camera {cam_idx} has {len(img_files)} calibration images, "
+                        f"expected {len(cameras[ref_idx])} to match reference camera {ref_idx}."
+                    )
+                cur_detections = self.__detect_images(img_files, detector)
+                H = self.__compute_homography_from_pairs(ref_detections, cur_detections)
 
             caldataalign.append(CalDataAlign(H=H, calibration_datetime=calibration_datetime, img_width=w, img_height=h))
 
@@ -124,12 +139,10 @@ class SimpleCalibrationUtil(CalibrationBase[CalDataAlign]):
         logger.info("Reset calibration data")
 
     @staticmethod
-    def __aggregate_detections(image_files: list[Path], detector: cv2.aruco.CharucoDetector) -> tuple[np.ndarray, np.ndarray]:
-        """
-        Aggregate detections from multiple images of the same camera.
-        Returns stacked corners and IDs.
-        """
-        all_corners, all_ids = [], []
+    def __detect_images(image_files: list[Path], detector: cv2.aruco.CharucoDetector) -> list[dict[int, np.ndarray]]:
+        """Detect ChArUco corners per image so correspondences are matched within each synchronized capture."""
+        detections: list[dict[int, np.ndarray]] = []
+        any_detected = False
         for i, fname in enumerate(image_files):
             img = cv2.imread(str(fname), cv2.IMREAD_GRAYSCALE)
 
@@ -146,9 +159,9 @@ class SimpleCalibrationUtil(CalibrationBase[CalDataAlign]):
 
             corners, ids, _, _ = detector.detectBoard(img)
 
-            if ids is not None and corners is not None:
-                all_corners.append(corners)
-                all_ids.append(ids)
+            if ids is not None and corners is not None and len(ids) > 0:
+                any_detected = True
+                detections.append({int(id_): corner for id_, corner in zip(ids.flatten(), corners, strict=True)})
 
                 # --- Debug visualization using OpenCV helper ---
                 if DEBUG_TMP:
@@ -156,47 +169,38 @@ class SimpleCalibrationUtil(CalibrationBase[CalDataAlign]):
                     cv2.aruco.drawDetectedCornersCharuco(debug_img, corners, ids)
                     out_path = f"tmp/{fname.stem}_{i}_detected.png"
                     cv2.imwrite(out_path, debug_img)
+            else:
+                detections.append({})
 
-        if not all_ids:
+        if not any_detected:
             raise ValueError("No ChArUco corners detected in any image.")
 
-        return np.vstack(all_corners), np.vstack(all_ids)
+        return detections
 
     @staticmethod
-    def __compute_homography(ref_corners: np.ndarray, ref_ids: np.ndarray, cur_corners: np.ndarray, cur_ids: np.ndarray) -> np.ndarray:
-        """Compute homography between reference and current camera using common ChArUco IDs."""
-        ref_map = {id_: corner for id_, corner in zip(ref_ids.flatten(), ref_corners, strict=False)}
-        cur_map = {id_: corner for id_, corner in zip(cur_ids.flatten(), cur_corners, strict=False)}
+    def __compute_homography_from_pairs(
+        ref_detections: list[dict[int, np.ndarray]],
+        cur_detections: list[dict[int, np.ndarray]],
+    ) -> np.ndarray:
+        """Compute homography between reference and current camera by matching ChArUco IDs per synchronized image pair."""
+        src_list: list[np.ndarray] = []
+        dst_list: list[np.ndarray] = []
 
-        common_ids = np.intersect1d(list(ref_map.keys()), list(cur_map.keys()))
-        if len(common_ids) < 4:
+        for ref_map, cur_map in zip(ref_detections, cur_detections, strict=True):
+            common_ids = sorted(ref_map.keys() & cur_map.keys())
+            for cid in common_ids:
+                src_list.append(cur_map[cid])
+                dst_list.append(ref_map[cid])
+
+        if len(src_list) < 4:
             raise ValueError("Not enough common ChArUco corners to compute homography.")
 
-        src_pts = np.array([cur_map[cid] for cid in common_ids]).reshape(-1, 1, 2)
-        dst_pts = np.array([ref_map[cid] for cid in common_ids]).reshape(-1, 1, 2)
+        src_pts = np.array(src_list, dtype=np.float32).reshape(-1, 1, 2)
+        dst_pts = np.array(dst_list, dtype=np.float32).reshape(-1, 1, 2)
         H, _ = cv2.findHomography(src_pts, dst_pts, cv2.RANSAC)  # could return None if fails
 
         if H is None:
             raise ValueError("Homography computation failed")
-
-        return H
-
-    def __calibrate_pair(
-        self,
-        ref_images: list[Path],
-        cur_images: list[Path],
-        ref_idx: int,
-        cur_idx: int,
-        detector: cv2.aruco.CharucoDetector,
-    ) -> np.ndarray:
-        """Calibrate one camera against the reference and save homography."""
-        if cur_idx == ref_idx:
-            return np.eye(3)  # Identity homography for reference camera
-
-        ref_corners, ref_ids = self.__aggregate_detections(ref_images, detector)
-        cur_corners, cur_ids = self.__aggregate_detections(cur_images, detector)
-
-        H = self.__compute_homography(ref_corners, ref_ids, cur_corners, cur_ids)
 
         return H
 
@@ -237,11 +241,11 @@ class SimpleCalibrationUtil(CalibrationBase[CalDataAlign]):
             min_rights = min(warped[1, 0], warped[2, 0])
             min_bottoms = min(warped[2, 1], warped[3, 1])
 
-            # Update intersection
-            x_min = max(x_min, int(np.floor(max_lefts)))
-            y_min = max(y_min, int(np.floor(max_tops)))
-            x_max = min(x_max, int(np.ceil(min_rights)))
-            y_max = min(y_max, int(np.ceil(min_bottoms)))
+            # Update intersection (round inward so warped edges do not introduce black borders)
+            x_min = max(x_min, int(np.ceil(max_lefts)))
+            y_min = max(y_min, int(np.ceil(max_tops)))
+            x_max = min(x_max, int(np.floor(min_rights)))
+            y_max = min(y_max, int(np.floor(min_bottoms)))
 
         if x_max <= x_min or y_max <= y_min:
             raise ValueError("No common overlap region found across all cameras.")

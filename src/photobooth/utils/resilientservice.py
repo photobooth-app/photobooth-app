@@ -35,16 +35,24 @@ class CrashReporter(ABC):
 class VerboseCrashReporter(CrashReporter):
     def report(self, exc: Exception):
         tb = traceback.extract_tb(exc.__traceback__)
-        origin = tb[1] if len(tb) > 1 else tb[0]
-        logger.error(f"service {self.service_name} interrupted at {origin.filename}:{origin.lineno}, error: {exc}", exc_info=exc)
+        if tb:
+            origin = tb[1] if len(tb) > 1 else tb[0]
+            location = f"{origin.filename}:{origin.lineno}"
+        else:
+            location = "<unknown>"
+        logger.error(f"service {self.service_name} interrupted at {location}, error: {exc}", exc_info=exc)
 
 
 class QuietCrashReporter(CrashReporter):
     def report(self, exc: Exception):
         tb = traceback.extract_tb(exc.__traceback__)
-        origin = tb[1] if len(tb) > 1 else tb[0]
+        if tb:
+            origin = tb[1] if len(tb) > 1 else tb[0]
+            location = f"{origin.filename}:{origin.lineno}"
+        else:
+            location = "<unknown>"
 
-        logger.info(f"service {self.service_name} interrupted at {origin.filename}:{origin.lineno}, error: {exc}")
+        logger.info(f"service {self.service_name} interrupted at {location}, error: {exc}")
 
 
 class ResilientService(ABC):
@@ -115,6 +123,12 @@ class ResilientService(ABC):
                 except Exception as e:
                     self._report_crash(e)
 
+                    # release resources acquired in setup_resource before attempting recovery
+                    try:
+                        self.teardown_resource()
+                    except Exception as e2:
+                        self._report_crash(e2)
+
                     raise ServiceCrashedTemporarily(e) from e
 
                 # if the run finished regular, in teardown
@@ -128,6 +142,7 @@ class ResilientService(ABC):
             except ServiceCrashedPermanently:
                 logger.critical("Permanent failure detected. Stopping service and not trying to recover automatically. Check the error and restart.")
                 self._running = False
+                self._started = False
                 self._stop_event.set()
                 break
 
@@ -160,6 +175,9 @@ class ResilientService(ABC):
             # returns the class info like <__main__.MyClass object at 0x...> or __str__ if defined in the class
             # the classes should therefore define a reasonable name and maybe additional information add there
             logger.debug(f"{self}-resilient service starting")
+
+            if self._thread and self._thread.is_alive():
+                self._thread.join(timeout=5)
 
             self._stop_event.clear()
             self._thread = threading.Thread(name=self.__class__.__name__, target=self._run, daemon=True)
