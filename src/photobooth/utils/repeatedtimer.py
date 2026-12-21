@@ -2,7 +2,10 @@
 Repeat Timer in separate thread for tasks to be executed in intervals
 """
 
-from threading import Event, Thread
+import logging
+from threading import Event, Lock, Thread, current_thread
+
+logger = logging.getLogger(__name__)
 
 # The timer class was contributed by Itamar Shtull-Trauring
 # 2023-10-30 change Thread.__init__(self) to THread.__init__(self, daemon=True)
@@ -37,32 +40,42 @@ class Timer(Thread):
 
 
 class RepeatedTimer:
-    """_summary_"""
+    """Run a function repeatedly at a fixed interval on a single daemon thread without overlapping ticks."""
 
     def __init__(self, interval: float, function, *args, **kwargs):
-        self._timer = None
+        self._lock = Lock()
+        self._stop_event = Event()
+        self._thread: Thread | None = None
         self.interval: float = interval
         self.function = function
         self.args = args
         self.kwargs = kwargs
         self.is_running = False
-        # self.start()
 
     def _run(self):
-        """_summary_"""
-        self.is_running = False
-        self.start()
-        self.function(*self.args, **self.kwargs)
+        while not self._stop_event.wait(self.interval):
+            try:
+                self.function(*self.args, **self.kwargs)
+            except Exception:
+                logger.exception("RepeatedTimer callback failed")
 
     def start(self):
-        """_summary_"""
-        if not self.is_running:
-            self._timer = Timer(self.interval, self._run)
-            self._timer.start()
+        with self._lock:
+            if self.is_running:
+                return
+            self._stop_event.clear()
+            self._thread = Thread(target=self._run, name="RepeatedTimer", daemon=True)
+            self._thread.start()
             self.is_running = True
 
     def stop(self):
-        """_summary_"""
-        if self._timer:  # if timer was never started, no cancel on nonetype
-            self._timer.cancel()
-        self.is_running = False
+        with self._lock:
+            if not self.is_running:
+                return
+            self._stop_event.set()
+            thread = self._thread
+            self._thread = None
+            self.is_running = False
+
+        if thread and thread is not current_thread():
+            thread.join()

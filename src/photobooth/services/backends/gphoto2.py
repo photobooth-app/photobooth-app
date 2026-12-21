@@ -252,27 +252,33 @@ class Gphoto2Backend(AbstractBackend):
                         continue
 
                     # read from camera
+                    filepath: Path | None = None
                     try:
                         # only capture one pic and return to lores streaming afterwards
-                        filepath = Path(
-                            NamedTemporaryFile(
-                                mode="wb",
-                                delete=False,
-                                dir="tmp",
-                                prefix=f"{filename_str_time()}_gphoto2_",
-                                suffix=".jpg",
-                            ).name
-                        )
+                        with NamedTemporaryFile(
+                            mode="wb",
+                            delete=False,
+                            dir="tmp",
+                            prefix=f"{filename_str_time()}_gphoto2_",
+                            suffix=".jpg",
+                        ) as f:
+                            filepath = Path(f.name)
 
                         camera_file = self._camera.file_get(file_to_download[0], file_to_download[1], gp.GP_FILE_TYPE_NORMAL)
                         camera_file.save(str(filepath))
 
                     except gp.GPhoto2Error as exc:
+                        if filepath is not None:
+                            filepath.unlink(missing_ok=True)
                         logger.critical(f"error reading camera file! check logs for errors. {exc}")
 
                         # try again in next loop
                         time.sleep(0.6)  # if it fails before next round, wait little because it might fail fast again
                         continue
+                    except Exception:
+                        if filepath is not None:
+                            filepath.unlink(missing_ok=True)
+                        raise
 
                     with req.condition:
                         req.result_file = filepath

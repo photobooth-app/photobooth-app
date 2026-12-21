@@ -2,7 +2,7 @@ import logging
 import shutil
 from pathlib import Path
 
-from ... import PATH_CAMERA_ORIGINAL, PATH_PROCESSED, PATH_UNPROCESSED, RECYCLE_PATH, TMP_PATH
+from ... import PATH_CAMERA_ORIGINAL, PATH_PROCESSED, PATH_UNPROCESSED, RECYCLE_PATH
 from ...database.models import Mediaitem
 
 logger = logging.getLogger(__name__)
@@ -46,11 +46,6 @@ class Files:
                 file.unlink()
             for file in Path(PATH_CAMERA_ORIGINAL).glob("*.*"):
                 file.unlink()
-            for item in Path(TMP_PATH).glob("*"):
-                if item.is_file() or item.is_symlink():
-                    item.unlink()
-                elif item.is_dir():
-                    shutil.rmtree(item)
 
         except Exception as exc:
             logger.exception(exc)

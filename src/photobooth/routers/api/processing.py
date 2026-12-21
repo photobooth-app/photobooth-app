@@ -21,24 +21,30 @@ def api_get_approval_image(capture_id: UUID, background_tasks: BackgroundTasks):
         capture = container.processing_service.get_capture(capture_id)
 
         filepath_in = capture.filepath
-        filepath_out = Path(NamedTemporaryFile(mode="wb", delete=False, dir="tmp", prefix="approval_img_", suffix=filepath_in.suffix).name)
+        with NamedTemporaryFile(mode="wb", delete=False, dir="tmp", prefix="approval_img_", suffix=filepath_in.suffix) as tmp:
+            filepath_out = Path(tmp.name)
 
-        config = appconfig.mediaprocessing
-        if capture.target_height and capture.target_width:
-            img = ImageOps.fit(
-                Image.open(filepath_in), (capture.target_width, capture.target_height), method=get_pil_resampling(config.display_resampling_method)
-            )
-            img.save(filepath_out, quality=config.display_image_quality)
-        else:
-            resize(
-                filepath_in,
-                filepath_out,
-                config.preview_still_length,
-                resampling=config.display_resampling_method,
-                quality=config.display_image_quality,
-            )
+        try:
+            config = appconfig.mediaprocessing
+            if capture.target_height and capture.target_width:
+                with Image.open(filepath_in) as src_img:
+                    img = ImageOps.fit(
+                        src_img, (capture.target_width, capture.target_height), method=get_pil_resampling(config.display_resampling_method)
+                    )
+                    img.save(filepath_out, quality=config.display_image_quality)
+            else:
+                resize(
+                    filepath_in,
+                    filepath_out,
+                    config.preview_still_length,
+                    resampling=config.display_resampling_method,
+                    quality=config.display_image_quality,
+                )
+        except Exception:
+            filepath_out.unlink(missing_ok=True)
+            raise
 
-        background_tasks.add_task(lambda path: path.unlink(), filepath_out)
+        background_tasks.add_task(lambda path: path.unlink(missing_ok=True), filepath_out)
 
         return FileResponse(filepath_out)
 

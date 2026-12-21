@@ -215,6 +215,23 @@ def test_video_stop_early(_container: Container):
     assert video_duration_seconds == pytest.approx(desired_video_duration, abs=0.5)
 
 
+def test_video_abort_deletes_temp_recording(_container: Container):
+    number_of_images_before = _container.mediacollection_service.count()
+    _container.processing_service.trigger_action(appconfig.actions.video[0].id)
+
+    wait_for_user_input_requested()
+    jobmodel = _container.processing_service._workflow_jobmodel
+    assert jobmodel is not None
+    recorded_path = jobmodel._capture_sets[0].captures[0].filepath
+
+    _container.processing_service.abort_process()
+    _container.processing_service.wait_until_job_finished()
+
+    assert _container.processing_service._workflow_jobmodel is None
+    assert _container.mediacollection_service.count() == number_of_images_before
+    assert not recorded_path.exists()
+
+
 def test_multicamera(_container: Container):
     fileformat_should = appconfig.mediaprocessing.fileformat_multicamera
     number_of_images_before = _container.mediacollection_service.count()

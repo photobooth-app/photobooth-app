@@ -303,17 +303,20 @@ class Picamera2Backend(AbstractBackend):
                         self._mode_machine.process_switchmode("still")
 
                         # capture hq picture
-                        filepath = Path(
-                            NamedTemporaryFile(
-                                mode="wb",
-                                delete=False,
-                                dir="tmp",
-                                prefix=f"{filename_str_time()}_picamera2_",
-                                suffix=".jpg",
-                            ).name
-                        )
-                        # https://github.com/raspberrypi/picamera2/issues/1125#issuecomment-2387829290 fixed now, so use simple capture_file again
-                        _ = self._picamera2.capture_file(filepath, wait=1.5)
+                        with NamedTemporaryFile(
+                            mode="wb",
+                            delete=False,
+                            dir="tmp",
+                            prefix=f"{filename_str_time()}_picamera2_",
+                            suffix=".jpg",
+                        ) as f:
+                            filepath = Path(f.name)
+                        try:
+                            # https://github.com/raspberrypi/picamera2/issues/1125#issuecomment-2387829290 fixed now, so use simple capture_file again
+                            _ = self._picamera2.capture_file(filepath, wait=1.5)
+                        except Exception:
+                            filepath.unlink(missing_ok=True)
+                            raise
 
                     with req.condition:
                         req.result_file = filepath

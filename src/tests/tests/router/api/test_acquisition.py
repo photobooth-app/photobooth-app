@@ -158,6 +158,33 @@ def test_websocket_rejects_legacy_index(client: TestClient):
     assert exc.value.code == 1008
 
 
+def test_websocket_rejects_disabled_livestream_and_unknown_backend(client: TestClient):
+    with pytest.raises(WebSocketDisconnect) as exc, client.websocket_connect("ws://test/api/aquisition/stream?backend_id=Unknown0"):
+        pytest.fail("Unknown backend was accepted")
+    assert exc.value.code == 1008
+
+    appconfig.cameras.enable_livestream = False
+    with pytest.raises(WebSocketDisconnect) as exc2, client.websocket_connect("ws://test/api/aquisition/stream"):
+        pytest.fail("Disabled livestream was accepted")
+    assert exc2.value.code == 1008
+
+
+@pytest.mark.asyncio
+async def test_websocket_exits_after_send_failure():
+    from photobooth.routers.api.acquisition import websocket_endpoint
+
+    ws = mock.AsyncMock()
+    ws.query_params = {}
+    ws.receive_text.return_value = "ready"
+    ws.send_bytes.side_effect = [None, RuntimeError("broken pipe")]
+
+    with patch("photobooth.services.acquisition.AcquisitionService.wait_for_lores_image", return_value=DUMMY_JPEG):
+        await websocket_endpoint(ws)
+
+    assert ws.receive_text.await_count == 1
+    ws.close.assert_awaited_once_with(code=1011, reason="send failed")
+
+
 def test_stream_exception_disabled(client: TestClient):
     # disable livestream
     appconfig.cameras.enable_livestream = False

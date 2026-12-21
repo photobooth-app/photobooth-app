@@ -52,8 +52,19 @@ class JobModelVideo(JobModelBase[VideoConfigurationSet]):
         # update model so it knows the latest number of captures and the machine can react accordingly if finished
         self._capture_sets.append(captureset)
 
-    def on_exit_capture(self):
+    def on_exit_capture(self, event: Event | None = None):
         self._acquisition_service.stop_recording()  # blocks until video is written...
+
+        if event == self._status_sm.abort:
+            logger.info("abort video job, remove recorded temp files")
+            for captureset in self._capture_sets:
+                for capture in captureset.captures:
+                    try:
+                        capture.filepath.unlink(missing_ok=True)
+                    except Exception as exc:
+                        logger.warning(f"error removing aborted video file {exc}")
+            self._capture_sets.clear()
+            return
 
         logger.info(f"captureset {self._capture_sets} successful")
 

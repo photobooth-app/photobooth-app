@@ -84,6 +84,7 @@ class MediacollectionService(BaseService):
 
     def delete_item(self, item: Mediaitem):
         self.db.delete_item(item)
+        self.cache.delete_item(item.id)
         self.fs.delete_item(item, appconfig.common.users_delete_to_recycle_dir)
 
         pluggy_pm.hook.collection_files_deleted(files=[item.processed])
@@ -93,6 +94,9 @@ class MediacollectionService(BaseService):
         sse_service.dispatch_event(SseEventDbRemove(mediaitem=MediaitemPublic.model_validate(item)))
 
     def clear_all(self):
+        with Session(engine) as session:
+            existing_items = list(session.scalars(select(Mediaitem)).all())
+
         deleted_count = self.db.clear_all()
         logger.info(f"deleted {deleted_count} items from the database")
 
@@ -101,6 +105,11 @@ class MediacollectionService(BaseService):
 
         self.cache.clear_all()
         logger.info("cache cleared")
+
+        if existing_items:
+            pluggy_pm.hook.collection_files_deleted(files=[item.processed for item in existing_items])
+            for item in existing_items:
+                sse_service.dispatch_event(SseEventDbRemove(mediaitem=MediaitemPublic.model_validate(item)))
 
     def count(self) -> int:
         return self.db.count()

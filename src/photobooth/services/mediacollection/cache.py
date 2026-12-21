@@ -45,9 +45,9 @@ class Cache:
                     file_in = item.processed if processed else item.captured_original
                     file_out_stem = f"{id.hex}_{'proc' if processed else 'unproc'}_{dimension}"
 
-                    # this should not happen, because there is no way to apply filters or similar to a mediaitem that has no original
                     # for example collages have no captured original but only processed full because it is generated from several originals.
-                    assert file_in is not None, "no captured_original but requested to resize"
+                    if file_in is None:
+                        raise ValueError(f"mediaitem {item.id} has no captured original available")
 
                     cacheditem_new = Cacheditem(
                         id=id,
@@ -55,21 +55,25 @@ class Cache:
                         dimension=dimension,
                         processed=processed,
                         revision=item.revision,
-                        filepath=Path(CACHE_PATH, file_out_stem).with_suffix(item.processed.suffix),
+                        filepath=Path(CACHE_PATH, file_out_stem).with_suffix(file_in.suffix),
                     )
 
-                    with MetricsTimer(f"generate resized '{dimension}' for {cacheditem_new.filepath}"):
-                        resize(
-                            filepath_in=file_in,
-                            filepath_out=cacheditem_new.filepath,
-                            scaled_min_length=dimension_pixel,
-                            quality=config.full_image_quality if dimension == "full" else config.display_image_quality,
-                            resampling=config.full_resampling_method if dimension == "full" else config.display_resampling_method,
-                        )
+                    try:
+                        with MetricsTimer(f"generate resized '{dimension}' for {cacheditem_new.filepath}"):
+                            resize(
+                                filepath_in=file_in,
+                                filepath_out=cacheditem_new.filepath,
+                                scaled_min_length=dimension_pixel,
+                                quality=config.full_image_quality if dimension == "full" else config.display_image_quality,
+                                resampling=config.full_resampling_method if dimension == "full" else config.display_resampling_method,
+                            )
 
-                    session.add(cacheditem_new)
-                    session.commit()
-                    session.refresh(cacheditem_new)  # refresh so consuming function can access the attributes in cacheditem_new without session
+                        session.add(cacheditem_new)
+                        session.commit()
+                        session.refresh(cacheditem_new)  # refresh so consuming function can access the attributes in cacheditem_new without session
+                    except Exception:
+                        cacheditem_new.filepath.unlink(missing_ok=True)
+                        raise
 
                     return cacheditem_new
 
@@ -101,17 +105,38 @@ class Cache:
 
             return cacheditem_exists
 
+    def delete_item(self, mediaitem_id: UUID):
+        filepaths_to_delete: list[Path] = []
+        with self._lock_cache_check:
+            with Session(engine) as session:
+                cached_items = session.scalars(select(Cacheditem).where(Cacheditem.mediaitem_id == mediaitem_id)).all()
+                for cached_item in cached_items:
+                    filepaths_to_delete.append(cached_item.filepath)
+                    session.delete(cached_item)
+                session.commit()
+
+        for filepath in filepaths_to_delete:
+            try:
+                filepath.unlink(missing_ok=True)
+            except Exception as exc:
+                logger.warning(f"could not delete file {filepath} from cache, error: {exc}")
+
     def on_start_maintain(self):
         outdated_filepaths: list[Path] = []
 
         with Session(engine) as session:
             statement = (
                 select(Cacheditem)
-                .join(Mediaitem)
+                .outerjoin(Mediaitem, Cacheditem.mediaitem_id == Mediaitem.id)
                 .where(
-                    and_(  # items can be outdated only if processed is true (unprocessed never change) and revision is different.
-                        Cacheditem.processed.is_(True),
-                        Mediaitem.revision != Cacheditem.revision,
+                    or_(
+                        # orphaned cache rows whose mediaitem was deleted or failed before DB insert
+                        Mediaitem.id.is_(None),
+                        # processed cache rows invalidated by a newer mediaitem revision
+                        and_(
+                            Cacheditem.processed.is_(True),
+                            Mediaitem.revision != Cacheditem.revision,
+                        ),
                     )
                 )
             )
@@ -124,11 +149,11 @@ class Cache:
 
             session.commit()
 
-            logger.debug(f"deleted {len(outdated_items)} outdated items from the cache")
+            logger.debug(f"deleted {len(outdated_items)} outdated or orphaned items from the cache")
 
             for outdated_filepath in outdated_filepaths:
                 try:
-                    outdated_filepath.unlink()
+                    outdated_filepath.unlink(missing_ok=True)
                 except Exception as exc:
                     logger.warning(f"could not delete file {outdated_filepath} from cache, error: {exc}")
 

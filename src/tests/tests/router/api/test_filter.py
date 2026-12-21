@@ -111,3 +111,31 @@ def test_apply_filter(client: TestClient):
 
     if is_same(image_before, Image.open(mediaitem.processed)):
         raise AssertionError("img data before and after same. filter was not applied!")
+
+
+def test_filter_rejects_item_without_captured_original(client: TestClient):
+    from pathlib import Path
+
+    from photobooth import PATH_PROCESSED
+    from photobooth.database.models import Mediaitem
+    from tests.tests.util import get_jpeg
+
+    collage_path = Path(PATH_PROCESSED, f"test_collage_{uuid4().hex}.jpg")
+    collage_path.write_bytes(get_jpeg((200, 150)).getvalue())
+    collage_item = Mediaitem(
+        job_identifier=uuid4(),
+        media_type="collage",
+        captured_original=None,
+        processed=collage_path,
+        pipeline_config={},
+        show_in_gallery=True,
+    )
+    container.mediacollection_service.add_item(collage_item)
+    try:
+        preview_resp = client.get(f"/filter/{collage_item.id}?filter=original")
+        assert preview_resp.status_code == 406
+
+        apply_resp = client.patch(f"/filter/{collage_item.id}?filter=original")
+        assert apply_resp.status_code == 406
+    finally:
+        container.mediacollection_service.delete_item(collage_item)

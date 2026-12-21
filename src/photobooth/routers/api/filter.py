@@ -58,6 +58,8 @@ def api_get_preview_image_filtered(mediaitem_id: UUID, filter: str):
     except FileNotFoundError as exc:
         # either db_get_image_by_id or open both raise FileNotFoundErrors if file/db entry not found
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=f"{mediaitem_id=} cannot be found. {exc}") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_406_NOT_ACCEPTABLE, detail=f"Filter cannot be previewed for {mediaitem_id=}: {exc}") from exc
     except PipelineError as exc:
         logger.error(f"apply pilgram_stage failed, reason: {exc}.")
         raise HTTPException(status_code=status.HTTP_406_NOT_ACCEPTABLE, detail=f"{filter=} cannot be found. {exc}") from exc

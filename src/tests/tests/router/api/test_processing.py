@@ -117,3 +117,23 @@ def test_approval_resampling(tmp_path, method, expected):
         response = api_get_approval_image(capture.uuid, BackgroundTasks())
         Path(response.path).unlink()
         assert fit.call_args.kwargs["method"] == expected
+
+
+def test_api_get_approval_image_cleans_temp_file_on_error(client: TestClient, tmp_path: Path):
+    from photobooth import TMP_PATH
+
+    capture_id = uuid4()
+    file_in = Path(tmp_path, "file_in.jpg")
+    file_in.write_bytes(get_jpeg((200, 150)).getbuffer())
+    fake_capture = Capture(filepath=file_in, uuid=capture_id)
+
+    before = set(Path(TMP_PATH).glob("approval_img_*"))
+    with (
+        patch("photobooth.services.processing.ProcessingService.get_capture", return_value=fake_capture),
+        patch("photobooth.routers.api.processing.resize", side_effect=RuntimeError("resize boom")),
+    ):
+        response = client.get(f"/processing/approval/{capture_id}")
+        assert response.status_code == 500
+
+    after = set(Path(TMP_PATH).glob("approval_img_*"))
+    assert after == before

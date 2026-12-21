@@ -30,13 +30,18 @@ async def websocket_endpoint(websocket: WebSocket, backend_id: ConfigId | None =
     retries = 3
 
     if not appconfig.cameras.enable_livestream:
-        raise HTTPException(status.HTTP_405_METHOD_NOT_ALLOWED, "preview not enabled")
+        await websocket.close(code=1008, reason="preview not enabled")
+        return
 
     if "index_device" in websocket.query_params:
         await websocket.close(code=1008, reason="Use backend_id instead of index_device")
         return
     if backend_id is not None:
-        _require_backend(backend_id)
+        try:
+            container.acquisition_service.get_backend(backend_id)
+        except KeyError:
+            await websocket.close(code=1008, reason="Unknown or inactive camera backend")
+            return
     await websocket.accept()
 
     last_frame: bytes | None = None
@@ -131,6 +136,7 @@ async def websocket_endpoint(websocket: WebSocket, backend_id: ConfigId | None =
         except Exception as exc:
             logger.info(f"error sending data: {exc}")
             await websocket.close(code=1011, reason="send failed")
+            return
 
 
 @router.get("/stream.mjpg")

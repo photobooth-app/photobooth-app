@@ -94,3 +94,78 @@ def test_delete_item(cs: MediacollectionService):
     cs.delete_item(dummy_item)
 
     assert count_before - 1 == cs.count()
+
+
+def test_delete_item_removes_cached_rows_and_files(cs: MediacollectionService):
+    from sqlalchemy import select
+    from sqlalchemy.orm import Session
+
+    from photobooth.database.database import engine
+    from photobooth.database.models import Cacheditem
+
+    item = dummy_mediaitem()
+    cs.add_item(item)
+    cached = cs.cache.get_cached_repr(item, "thumbnail", processed=True)
+    assert cached.filepath.is_file()
+
+    cs.delete_item(item)
+
+    assert not cached.filepath.exists()
+    with Session(engine) as session:
+        remaining = session.scalars(select(Cacheditem).where(Cacheditem.mediaitem_id == item.id)).all()
+        assert remaining == []
+
+
+def test_on_start_maintain_removes_orphaned_cached_items(cs: MediacollectionService):
+    from sqlalchemy.orm import Session
+
+    from photobooth import CACHE_PATH
+    from photobooth.database.database import engine
+    from photobooth.database.models import Cacheditem
+
+    orphan_id = uuid4()
+    orphan_path = Path(CACHE_PATH, f"{orphan_id.hex}_orphan_test.jpg")
+    orphan_path.write_bytes(b"orphan")
+
+    orphan = Cacheditem(
+        id=orphan_id,
+        mediaitem_id=uuid4(),
+        dimension="thumbnail",
+        processed=False,
+        revision=0,
+        filepath=orphan_path,
+    )
+    with Session(engine) as session:
+        session.add(orphan)
+        session.commit()
+
+    cs.on_start_maintain()
+
+    assert not orphan_path.exists()
+    with Session(engine) as session:
+        assert session.get(Cacheditem, orphan_id) is None
+
+
+def test_clear_all_notifies_plugins_and_sse_and_preserves_tmp(cs: MediacollectionService):
+    from photobooth import TMP_PATH
+    from photobooth.services.sse.sse_ import SseEventDbRemove
+
+    item = dummy_mediaitem()
+    cs.add_item(item)
+    tmp_sentinel = Path(TMP_PATH, f"keep_me_{uuid4().hex}.tmp")
+    tmp_sentinel.write_bytes(b"in-flight")
+
+    try:
+        with (
+            patch("photobooth.services.collection.pluggy_pm.hook.collection_files_deleted") as mock_hook,
+            patch("photobooth.services.collection.sse_service.dispatch_event") as mock_sse,
+        ):
+            cs.clear_all()
+
+        assert tmp_sentinel.is_file()
+        mock_hook.assert_called_once()
+        assert item.processed in mock_hook.call_args.kwargs["files"]
+        removed_ids = [call.args[0].mediaitem.id for call in mock_sse.call_args_list if isinstance(call.args[0], SseEventDbRemove)]
+        assert item.id in removed_ids
+    finally:
+        tmp_sentinel.unlink(missing_ok=True)
