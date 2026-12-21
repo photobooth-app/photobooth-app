@@ -38,7 +38,9 @@ def test_collage_reuses_sample(client_authenticated: TestClient):
     with Image.open(BytesIO(result.content)) as image:
         assert image.size == (200, 100)
         for x in (50, 150):
-            red, green, blue = image.getpixel((x, 50))
+            pixel = image.getpixel((x, 50))
+            assert isinstance(pixel, tuple)
+            red, green, blue = pixel
             assert red > 240 and green < 10 and blue < 10
 
 
@@ -53,6 +55,7 @@ def test_local_filter_changes_pixels(client_authenticated: TestClient):
     assert result.status_code == 200, result.text
     with Image.open(BytesIO(result.content)) as image:
         channels = image.getpixel((60, 40))
+        assert isinstance(channels, tuple)
         assert max(channels) - min(channels) < 10
 
 
