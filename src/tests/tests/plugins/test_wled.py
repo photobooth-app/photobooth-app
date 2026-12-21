@@ -1,16 +1,19 @@
 import logging
 import time
+from queue import Queue
+from unittest.mock import MagicMock
 
 import pytest
 
+from photobooth.plugins.wled import wled as wled_module
 from photobooth.plugins.wled.wled import Wled, WledConfig, WledPreset
 
 logger = logging.getLogger(name=None)
 
 
-## check skip if wrong platform
-if not WledConfig().common.serial_port:
-    pytest.skip("no serial port defined, skipping test", allow_module_level=True)
+def _require_wled_hardware():
+    if not WledConfig().common.serial_port:
+        pytest.skip("no serial port defined, skipping test")
 
 
 @pytest.fixture()
@@ -51,10 +54,48 @@ def test_enabled_emptyport(wled_plugin: Wled):
 
     # start service on nonexistant port shall not fail - it tries to reconnect and never shall fail
     wled_plugin.start()
-    wled_plugin.wait_until_ready()
+    wled_plugin.wait_until_ready(timeout=0.05)
+
+
+def test_device_init_closes_serial_on_timeout_and_non_wled(monkeypatch: pytest.MonkeyPatch):
+    fake_serial = MagicMock()
+    fake_serial.readline.return_value = b""
+    monkeypatch.setattr(wled_module.serial, "Serial", MagicMock(return_value=fake_serial))
+
+    ws = Wled()
+    ws._config.common.serial_port = "/dev/fake"
+    with pytest.raises(TimeoutError):
+        ws.device_init()
+
+    fake_serial.close.assert_called_once()
+    assert ws._serial is None
+
+    fake_serial2 = MagicMock()
+    fake_serial2.readline.return_value = b"OTHER_SERIAL_DEVICE\n"
+    monkeypatch.setattr(wled_module.serial, "Serial", MagicMock(return_value=fake_serial2))
+    assert ws.device_init() is False
+    fake_serial2.close.assert_called_once()
+    assert ws._serial is None
+
+
+def test_teardown_clears_queue_and_serial():
+    ws = Wled()
+    fake_serial = MagicMock()
+    ws._serial = fake_serial
+    ws._queue = Queue(maxsize=3)
+
+    ws.teardown_resource()
+
+    assert ws._queue is None
+    assert ws._serial is None
+    fake_serial.cancel_read.assert_called_once()
+    fake_serial.close.assert_called_once()
+    # subsequent presets after teardown should be ignored silently
+    ws.send_preset(WledPreset.STANDBY)
 
 
 def test_restart_class(wled_plugin: Wled):
+    _require_wled_hardware()
     wled_plugin.start()
     # no waiting, the service thread is probably still starting up but we ASK to stop it right away...
     wled_plugin.stop()
@@ -64,6 +105,7 @@ def test_restart_class(wled_plugin: Wled):
 
 
 def test_change_presets(wled_plugin: Wled):
+    _require_wled_hardware()
     wled_plugin.start()
     logger.debug("getting service, starting resource")
 

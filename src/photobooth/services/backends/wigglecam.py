@@ -1,4 +1,5 @@
 import logging
+import shutil
 import time
 import uuid
 from pathlib import Path
@@ -7,6 +8,7 @@ import pynng
 from wigglecam.dto import ImageMessage
 
 from ... import DATABASE_PATH, TMP_PATH
+from ...utils.helper import filename_str_time
 from ..config.groups.cameras import GroupCameraWigglecam
 from .abstractbackend import AbstractBackend, MulticamRequest, StillRequest
 
@@ -35,6 +37,12 @@ class WigglecamBackend(AbstractBackend):
 
     def expected_device_ids(self) -> tuple[int, ...]:  # The tuple[int, ...] syntax means a tuple containing any number of integers.
         return tuple(range(len(self._config.devices)))
+
+    def _default_still_subdevice(self) -> int:
+        return self._config.index_cam_stills
+
+    def _default_video_subdevice(self) -> int:
+        return self._config.index_cam_video
 
     def setup_resource(self):
         expected_device_ids = self.expected_device_ids()
@@ -78,25 +86,36 @@ class WigglecamBackend(AbstractBackend):
     def teardown_resource(self):
         if self._pub_trigger:
             self._pub_trigger.close()
+            self._pub_trigger = None
 
         if self._sub_lores:
             self._sub_lores.close()
+            self._sub_lores = None
 
         if self._sub_hires:
             self._sub_hires.close()
+            self._sub_hires = None
 
-    def _capture_lores(self, index_subdevice: int = 0) -> bytes:
+    def _capture_lores(self, index_subdevice: int | None = None) -> bytes:
         assert self._lores_data
+        subdevice = self._default_video_subdevice() if index_subdevice is None else index_subdevice
 
-        with self._lores_data[index_subdevice].condition:
-            if not self._lores_data[index_subdevice].condition.wait(timeout=0.5):
+        with self._lores_data[subdevice].condition:
+            if not self._lores_data[subdevice].condition.wait(timeout=0.5):
                 raise TimeoutError("timeout receiving frames")
-            return self._lores_data[index_subdevice].data
+            return self._lores_data[subdevice].data
 
     def _capture_still(self, subdevice_index: int) -> Path:
         # TODO: get highres from the one camera selected, for now get all and return the selected one
         captured_filepaths = self.__request_multicam_files()
-        return captured_filepaths[subdevice_index]
+        selected_file = captured_filepaths[subdevice_index]
+        job_folder = selected_file.parent
+        still_path = Path(TMP_PATH, f"{filename_str_time()}_wigglecam_subdevice{subdevice_index}_{selected_file.name}")
+        try:
+            shutil.move(str(selected_file), str(still_path))
+        finally:
+            shutil.rmtree(job_folder, ignore_errors=True)
+        return still_path
 
     def _capture_multicam(self) -> list[Path]:
         captured_filepaths = self.__request_multicam_files()
@@ -120,47 +139,57 @@ class WigglecamBackend(AbstractBackend):
         results: dict[int, Path] = {}
         timestamps: dict[int, int] = {}
 
-        while len(results) < len(expected_device_ids):
-            try:
-                data = self._sub_hires.recv()
-                msg = ImageMessage.from_bytes(data)
+        try:
+            while len(results) < len(expected_device_ids):
+                try:
+                    data = self._sub_hires.recv()
+                    msg = ImageMessage.from_bytes(data)
 
-                if msg.job_id != job_uuid:
-                    logger.warning(f"warning, old job result received, expected {job_uuid=}, decoded {msg.device_id=}, {msg.job_id=}")
-                    continue
+                    if msg.job_id != job_uuid:
+                        logger.warning(f"warning, old job result received, expected {job_uuid=}, decoded {msg.device_id=}, {msg.job_id=}")
+                        continue
 
-                if msg.device_id in results:
-                    logger.warning(f"warning, duplicate device_id {msg.device_id} result received, ignored! Maybe wrong configuration?")
-                    continue
+                    if msg.device_id not in expected_device_ids:
+                        logger.warning(
+                            f"warning, unexpected device_id {msg.device_id} result received, ignored! Expected one of {expected_device_ids}."
+                        )
+                        continue
 
-                # filename no guarantee for uniqueness, in subfolder it's unique though
-                fname = f"wigglenode_device_id-{msg.device_id}-{msg.timestamp}.jpg"
-                fpath = job_folder / fname
-                with open(fpath, "wb") as f:
-                    f.write(msg.jpg_bytes)
+                    if msg.device_id in results:
+                        logger.warning(f"warning, duplicate device_id {msg.device_id} result received, ignored! Maybe wrong configuration?")
+                        continue
 
-                results[msg.device_id] = fpath
-                timestamps[msg.device_id] = msg.timestamp
+                    # filename no guarantee for uniqueness, in subfolder it's unique though
+                    fname = f"wigglenode_device_id-{msg.device_id}-{msg.timestamp}.jpg"
+                    fpath = job_folder / fname
+                    with open(fpath, "wb") as f:
+                        f.write(msg.jpg_bytes)
 
-            except pynng.exceptions.Timeout:
-                if results:
-                    missing = set(expected_device_ids) - results.keys()
-                    logger.error(f"got partial results from device-ids {set(results)}, missing from device_ids {missing}!")
-                else:
-                    logger.error("timeout waiting for hires captures, no results received!")
+                    results[msg.device_id] = fpath
+                    timestamps[msg.device_id] = msg.timestamp
 
-                raise TimeoutError("timeout receiving captures from nodes") from None
+                except pynng.exceptions.Timeout:
+                    if results:
+                        missing = set(expected_device_ids) - results.keys()
+                        logger.error(f"got partial results from device-ids {set(results)}, missing from device_ids {missing}!")
+                    else:
+                        logger.error("timeout waiting for hires captures, no results received!")
 
-        logger.info(f"Finished receiving captures. Results from device-ids '{set(results)}' saved to {job_folder}")
-        logger.info(f"timestamps of received images: {timestamps}")
+                    raise TimeoutError("timeout receiving captures from nodes") from None
 
-        # Build ordered list according to config.devices
-        files_out = [results[i] for i in range(len(self._config.devices)) if i in results]
+            logger.info(f"Finished receiving captures. Results from device-ids '{set(results)}' saved to {job_folder}")
+            logger.info(f"timestamps of received images: {timestamps}")
 
-        if len(files_out) != len(expected_device_ids):
-            raise RuntimeError("error collecting all files, mismatch in number of devices vs collected files")
+            # Build ordered list according to config.devices
+            files_out = [results[i] for i in range(len(self._config.devices)) if i in results]
 
-        return files_out
+            if len(files_out) != len(expected_device_ids):
+                raise RuntimeError("error collecting all files, mismatch in number of devices vs collected files")
+
+            return files_out
+        except Exception:
+            shutil.rmtree(job_folder, ignore_errors=True)
+            raise
 
     def run_service(self):
         """Background loop to receive lores frames."""
@@ -214,6 +243,10 @@ class WigglecamBackend(AbstractBackend):
             try:
                 data = self._sub_lores.recv()  # timeout after set time during setup
                 msg = ImageMessage.from_bytes(data)
+
+                if not (0 <= msg.device_id < len(self._lores_data)):
+                    logger.warning(f"unexpected lores device_id {msg.device_id} (configured {len(self._lores_data)} devices), ignored")
+                    continue
 
                 # store raw JPEG of all devices. TODO: might need to limit to only one device if it gets overwhelming for low end SBC
                 with self._lores_data[msg.device_id].condition:

@@ -97,3 +97,45 @@ def test_emulated_get_images_disable_liveview_recovery_more_retries(backend_digi
             img.verify()
     except Exception as exc:
         raise AssertionError(f"backend did not return valid image bytes, {exc}") from exc
+
+
+def test_digicamcontrol_teardown_ignores_connection_error(monkeypatch: pytest.MonkeyPatch):
+    backend = DigicamcontrolBackend(GroupCameraDigicamcontrol(base_url="http://127.0.0.1:1"))
+    seen_timeouts: list[float | None] = []
+
+    class _FailingSession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url, timeout=None):
+            seen_timeouts.append(timeout)
+            raise requests.ConnectionError("unreachable")
+
+    monkeypatch.setattr(requests, "Session", _FailingSession)
+    backend.teardown_resource()
+    assert seen_timeouts and seen_timeouts[0] is not None
+
+
+def test_digicamcontrol_raises_after_repeated_preview_failures(monkeypatch: pytest.MonkeyPatch):
+    backend = DigicamcontrolBackend(GroupCameraDigicamcontrol(base_url="http://127.0.0.1:1", camera_standby_when_inactive=False))
+    monkeypatch.setattr("photobooth.services.backends.digicamcontrol.time.sleep", lambda _: None)
+    monkeypatch.setattr(backend, "_enable_liveview", lambda: None)
+
+    class _FailingSession:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def get(self, url, timeout=None):
+            assert timeout is not None
+            raise requests.ConnectionError("disconnected")
+
+    monkeypatch.setattr(requests, "Session", _FailingSession)
+
+    with pytest.raises(RuntimeError, match="Error communicating with digicamcontrol"):
+        backend.run_service()

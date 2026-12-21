@@ -152,6 +152,8 @@ class WebcamV4lBackend(AbstractBackend):
     def teardown_resource(self):
         if self._device:
             self._device.close()
+            self._device = None
+        self._capture = None
 
     def run_service(self):
         assert self._device
@@ -173,6 +175,9 @@ class WebcamV4lBackend(AbstractBackend):
                     if isinstance(req, StillRequest):
                         with self._capture:
                             for frame in self._capture:
+                                if self._stop_event.is_set():
+                                    break
+
                                 if frame.frame_nb == 0:
                                     # always flush the very first frame. some cameras might send garbage (here Insta360 Link 2C Pro)
                                     continue
@@ -180,12 +185,18 @@ class WebcamV4lBackend(AbstractBackend):
                                 if frame.frame_nb < self._skip_frames_after_switch:
                                     continue
 
+                                try:
+                                    jpeg_bytes = self._frame_to_jpeg(frame)
+                                except ValueError as exc:
+                                    logger.warning(f"skipping invalid still frame: {exc}")
+                                    continue
+
                                 logger.info(f"flushed {frame.frame_nb} frames before capture image in {self._mode_machine.active_mode} mode")
 
                                 with NamedTemporaryFile(
                                     mode="wb", delete=False, dir="tmp", prefix=f"{filename_str_time()}_v4l2_", suffix=".jpg"
                                 ) as f:
-                                    f.write(self._frame_to_jpeg(frame))
+                                    f.write(jpeg_bytes)
 
                                 logger.info(f"written image to {Path(f.name)}")
 

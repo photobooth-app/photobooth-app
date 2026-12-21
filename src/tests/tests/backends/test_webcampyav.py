@@ -1,12 +1,18 @@
+import io
 import logging
 import weakref
 from collections.abc import Generator, Iterator
 from contextlib import closing
-from typing import cast
+from types import SimpleNamespace
+from typing import Literal, cast
+from unittest.mock import MagicMock
 
 import av
+import numpy as np
 import pytest
 from av.container import InputContainer
+from av.video.reformatter import ColorRange, VideoReformatter
+from PIL import Image
 
 from photobooth.services.backends.webcampyav import WebcamPyavBackend
 from photobooth.services.config.groups.cameras import GroupCameraPyav
@@ -92,3 +98,67 @@ def test_optimize_mode(backend_pyav: WebcamPyavBackend):
 def test_get_images_webcampyav(backend_pyav: WebcamPyavBackend):
     """get lores and hires images from backend and assert"""
     get_images(backend_pyav)
+
+
+@pytest.mark.parametrize(("reduce_factor", "frame_size", "expected_size"), [(1, (320, 240), (320, 240)), (2, (642, 482), (320, 240))])
+def test_encode_lores_frame_uses_actual_even_dimensions(
+    reduce_factor: Literal[1, 2, 4, 8], frame_size: tuple[int, int], expected_size: tuple[int, int]
+):
+    # Configured resolution intentionally differs from actual negotiated frame_size
+    cfg = GroupCameraPyav(
+        cam_resolution_width=1920,
+        cam_resolution_height=1080,
+        preview_resolution_reduce_factor=reduce_factor,
+    )
+    backend = WebcamPyavBackend(cfg)
+    rgb = np.full((frame_size[1], frame_size[0], 3), 120, dtype=np.uint8)
+    frame = av.VideoFrame.from_ndarray(rgb, format="rgb24")
+
+    jpeg_bytes = backend._encode_lores_frame(VideoReformatter(), frame, ColorRange.JPEG)
+    with Image.open(io.BytesIO(jpeg_bytes)) as img:
+        assert img.size == expected_size
+
+
+def test_run_service_honors_frame_skip_count(monkeypatch: pytest.MonkeyPatch):
+    cfg = GroupCameraPyav(frame_skip_count=3, camera_standby_when_inactive=False)
+    backend = WebcamPyavBackend(cfg)
+    backend._mode_machine.request_video()
+
+    fake_stream = SimpleNamespace(
+        codec_context=SimpleNamespace(
+            thread_type=None,
+            thread_count=None,
+            codec=SimpleNamespace(name="mjpeg"),
+            color_range=ColorRange.JPEG,
+            width=320,
+            height=240,
+            flush_buffers=MagicMock(),
+        )
+    )
+
+    class _FakeDevice:
+        streams = SimpleNamespace(video=[fake_stream])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    packets = [object() for _ in range(7)]
+
+    def fake_generator(input_device, input_stream):
+        yield from packets
+        backend._stop_event.set()
+
+    emitted: list[bytes] = []
+
+    monkeypatch.setattr(av, "open", lambda *args, **kwargs: _FakeDevice())
+    monkeypatch.setattr(backend, "frame_generator", fake_generator)
+    monkeypatch.setattr(backend, "decode_frame", lambda pkt: pkt)
+    monkeypatch.setattr(backend, "_encode_lores_frame", lambda reformatter, frame, cr: emitted.append(b"jpg") or b"jpg")
+
+    backend.run_service()
+
+    # 7 packets with skip_count=3 -> emitted on indices 0, 3, 6 => 3 frames
+    assert len(emitted) == 3

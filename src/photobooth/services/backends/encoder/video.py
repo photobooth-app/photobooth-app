@@ -38,7 +38,7 @@ class SoftwareVideoRecorder:
         self._lock = Lock()
         self._capture_started = Event()
 
-    def start_recording(self, video_framerate: int, subdevice_index: int = 0) -> Path:
+    def start_recording(self, video_framerate: int, subdevice_index: int | None = None) -> Path:
         """
         Start recording. Returns the output filepath.
         """
@@ -68,7 +68,7 @@ class SoftwareVideoRecorder:
             self._capture_started.clear()
             self._thread = None
 
-    def _thread_fun(self, video_framerate: int, subdevice_index: int):
+    def _thread_fun(self, video_framerate: int, subdevice_index: int | None):
         assert self._thread
         assert self._output_filepath is not None
 

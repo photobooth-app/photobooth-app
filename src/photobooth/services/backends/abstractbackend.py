@@ -352,8 +352,15 @@ class AbstractBackend(ResilientService, ABC):
 
             return filepaths
 
-    def wait_for_still_file(self, index_subdevice: int = 0) -> Path:
-        req = StillRequest(uuid.uuid4(), subdevice_index=index_subdevice)
+    def _default_still_subdevice(self) -> int:
+        return 0
+
+    def _default_video_subdevice(self) -> int:
+        return 0
+
+    def wait_for_still_file(self, index_subdevice: int | None = None) -> Path:
+        subdevice = self._default_still_subdevice() if index_subdevice is None else index_subdevice
+        req = StillRequest(uuid.uuid4(), subdevice_index=subdevice)
 
         self._mode_machine.request_still()
 
@@ -376,18 +383,19 @@ class AbstractBackend(ResilientService, ABC):
     def _still_wait_timeout(self) -> float:
         return 8.0
 
-    def wait_for_lores_image(self, index_subdevice: int = 0) -> bytes:
+    def wait_for_lores_image(self, index_subdevice: int | None = None) -> bytes:
+        subdevice = self._default_video_subdevice() if index_subdevice is None else index_subdevice
 
-        if index_subdevice > len(self._lores_data):
-            raise RuntimeError(f"streaming from subdevice={index_subdevice} not possible because there are only {len(self._lores_data)} available.")
+        if not (0 <= subdevice < len(self._lores_data)):
+            raise RuntimeError(f"streaming from subdevice={subdevice} not possible because there are only {len(self._lores_data)} available.")
 
         self._mode_machine.request_video()
 
-        with self._lores_data[index_subdevice].condition:
-            if not self._lores_data[index_subdevice].condition.wait(timeout=2.0):
+        with self._lores_data[subdevice].condition:
+            if not self._lores_data[subdevice].condition.wait(timeout=2.0):
                 raise TimeoutError("timeout receiving frames")
 
-            img = self._lores_data[index_subdevice].data
+            img = self._lores_data[subdevice].data
 
             img = set_exif_orientation(img, self._orientation)
 

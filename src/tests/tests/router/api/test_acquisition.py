@@ -91,7 +91,7 @@ def test_mjpeg_stream_uses_configured_video_backend(mock_gen_stream, client: Tes
     # consume the generator so the mocked call actually happens
     _ = response.content
 
-    mock_gen_stream.assert_called_with(None, 0)
+    mock_gen_stream.assert_called_with(None, None)
 
 
 @patch(
@@ -149,7 +149,7 @@ def test_websocket_stream(mock_gen_stream, client: TestClient, explicit):
         assert frame.endswith(b"\xff\xd9")
         assert len(frame) > 100
 
-    mock_gen_stream.assert_called_with(backend_id, 1 if explicit else 0)
+    mock_gen_stream.assert_called_with(backend_id, 1 if explicit else None)
 
 
 def test_websocket_rejects_legacy_index(client: TestClient):

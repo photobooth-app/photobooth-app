@@ -90,11 +90,13 @@ class Wled(ResilientService, BasePlugin[WledConfig]):
             except Exception:
                 # failing to put None shall not raise an Expection during teardown
                 pass
+            self._queue = None
 
         if self._serial:
             logger.info("cancel read if any and close port to WLED module")
             self._serial.cancel_read()
             self._serial.close()
+            self._serial = None
 
     def wait_until_ready(self, timeout: float = 5) -> bool:
         return self._service_ready.wait(timeout=timeout)
@@ -154,7 +156,7 @@ class Wled(ResilientService, BasePlugin[WledConfig]):
 
     def device_init(self) -> bool:
         try:
-            self._serial = serial.Serial(
+            ser = serial.Serial(
                 port=self._config.common.serial_port,
                 baudrate=115200,
                 bytesize=8,
@@ -169,32 +171,40 @@ class Wled(ResilientService, BasePlugin[WledConfig]):
             logger.critical(f"failed to open WLED module, ESP flashed and correct serial port set in config? {exc}")
             raise RuntimeError(f"WLED module connection failed, error {exc}") from exc
 
-        # ask WLED module for version (format: WLED YYYYMMDD)
-        try:
-            self._serial.write(b"v")
-        except serial.SerialTimeoutException as exc:
-            logger.critical(f"error sending request to identify WLED module - wrong port? {exc}")
-            raise RuntimeError("fail to write identify request to WLED module") from exc
-
         wled_detected = False
-
-        # readline blocks for timeout seconds (set to 1sec on init), afterwards fails
-        wled_response = self._serial.readline(32)
-        if wled_response == b"":  # \n is missing, which indicates a timeout
-            # timeout is defined by response being empty
-            logger.critical("WLED device did not respond during setup. Check device and connections!")
-            raise TimeoutError("no answer from serial WLED device received within timeout")
-
         try:
-            # indicates WLED module found:
-            wled_detected = "WLED" in wled_response.decode("ascii").strip()
-        except UnicodeDecodeError as exc:
-            logger.critical(f"message from WLED module not understood {exc} {wled_response}")
-            raise RuntimeError("failed to identify WLED device, maybe wrong port chosen?") from exc
+            # ask WLED module for version (format: WLED YYYYMMDD)
+            try:
+                ser.write(b"v")
+            except serial.SerialTimeoutException as exc:
+                logger.critical(f"error sending request to identify WLED module - wrong port? {exc}")
+                raise RuntimeError("fail to write identify request to WLED module") from exc
 
-        logger.info(f"WLED detected: {'yes' if wled_detected else 'no'}, version response: {wled_response}")
+            # readline blocks for timeout seconds (set to 1sec on init), afterwards fails
+            wled_response = ser.readline(32)
+            if wled_response == b"":  # \n is missing, which indicates a timeout
+                # timeout is defined by response being empty
+                logger.critical("WLED device did not respond during setup. Check device and connections!")
+                raise TimeoutError("no answer from serial WLED device received within timeout")
 
-        return wled_detected
+            try:
+                # indicates WLED module found:
+                wled_detected = "WLED" in wled_response.decode("ascii").strip()
+            except UnicodeDecodeError as exc:
+                logger.critical(f"message from WLED module not understood {exc} {wled_response}")
+                raise RuntimeError("failed to identify WLED device, maybe wrong port chosen?") from exc
+
+            logger.info(f"WLED detected: {'yes' if wled_detected else 'no'}, version response: {wled_response}")
+        except Exception:
+            ser.close()
+            raise
+
+        if not wled_detected:
+            ser.close()
+            return False
+
+        self._serial = ser
+        return True
 
     def run_service(self):
         assert self._serial

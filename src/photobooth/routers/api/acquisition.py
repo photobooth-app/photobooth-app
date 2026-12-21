@@ -26,7 +26,7 @@ def _require_backend(backend_id: ConfigId):
 
 
 @router.websocket("/stream")
-async def websocket_endpoint(websocket: WebSocket, backend_id: ConfigId | None = None, index_subdevice: int = 0):
+async def websocket_endpoint(websocket: WebSocket, backend_id: ConfigId | None = None, index_subdevice: int | None = None):
     retries = 3
 
     if not appconfig.cameras.enable_livestream:
@@ -134,7 +134,7 @@ async def websocket_endpoint(websocket: WebSocket, backend_id: ConfigId | None =
 
 
 @router.get("/stream.mjpg")
-def video_stream(request: Request, backend_id: ConfigId | None = None, index_subdevice: int = 0):
+def video_stream(request: Request, backend_id: ConfigId | None = None, index_subdevice: int | None = None):
     if not appconfig.cameras.enable_livestream:
         raise HTTPException(status.HTTP_405_METHOD_NOT_ALLOWED, "preview not enabled")
 

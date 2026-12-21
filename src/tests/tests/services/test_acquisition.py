@@ -142,7 +142,7 @@ def test_running_backends_keep_their_assigned_roles(monkeypatch):
     try:
         cameras.backend_video_id = still.id  # Saved without applying.
         service.wait_for_lores_image()
-        second.wait_for_lores_image.assert_called_once_with(index_subdevice=0)
+        second.wait_for_lores_image.assert_called_once_with(index_subdevice=None)
         service.wait_for_lores_image(still.id, 1)
         first.wait_for_lores_image.assert_called_once_with(index_subdevice=1)
         with pytest.raises(KeyError):

@@ -91,7 +91,7 @@ class AcquisitionService(BaseService):
         pluggy_pm.hook.acq_thrill()
         pluggy_pm.hook.acq_thrill_multicam()
 
-    def wait_for_lores_image(self, backend_id: ConfigId | None = None, index_subdevice: int = 0):
+    def wait_for_lores_image(self, backend_id: ConfigId | None = None, index_subdevice: int | None = None):
 
         if not self.is_running():
             raise BackendNotRunning
@@ -100,7 +100,7 @@ class AcquisitionService(BaseService):
 
         return backend.wait_for_lores_image(index_subdevice=index_subdevice)
 
-    def wait_for_still_file(self, backend_id: ConfigId | None = None, index_subdevice: int = 0):
+    def wait_for_still_file(self, backend_id: ConfigId | None = None, index_subdevice: int | None = None):
         backend = self._stills_backend if backend_id is None else self.get_backend(backend_id)
 
         pluggy_pm.hook.acq_before_shot()

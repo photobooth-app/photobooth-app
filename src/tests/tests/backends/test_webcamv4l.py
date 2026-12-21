@@ -151,3 +151,55 @@ def test_still_mode_not_overwritten_by_livestream_request(monkeypatch: pytest.Mo
     assert req.result_file
     assert req.result_file.read_bytes() == expected
     req.result_file.unlink()
+
+
+def test_v4l_still_skips_corrupted_frame_without_leaking_tmp(monkeypatch: pytest.MonkeyPatch):
+    from pathlib import Path
+
+    from photobooth import TMP_PATH
+
+    config = GroupCameraV4l2(
+        switch_to_high_resolution_for_stills=False,
+        flush_number_frames_after_switch=0,
+        camera_standby_when_inactive=False,
+    )
+    backend = WebcamV4lBackend(config)
+    backend._device = MagicMock()
+    backend._capture = _FakeCapture()  # ty: ignore[invalid-assignment]
+    monkeypatch.setattr(backend, "_set_mode", lambda width, height: None)
+
+    calls = 0
+
+    def flaky_frame_to_jpeg(frame):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            raise ValueError("Camera delivered an invalid frame (ERROR flag set)")
+        return b"valid-jpeg"
+
+    monkeypatch.setattr(backend, "_frame_to_jpeg", flaky_frame_to_jpeg)
+
+    before_tmp = {p.resolve() for p in Path(TMP_PATH).glob("*_v4l2_*.jpg")}
+    req = StillRequest(uuid.uuid4(), subdevice_index=0)
+    backend._hires_queue.append(req)
+
+    thread = threading.Thread(target=backend.run_service, daemon=True)
+    thread.start()
+    try:
+        with req.condition:
+            assert req.condition.wait_for(lambda: req.result_file is not None, timeout=2.0)
+    finally:
+        backend._stop_event.set()
+        thread.join(timeout=2.0)
+
+    assert calls >= 2
+    assert req.result_file is not None
+    assert req.result_file.read_bytes() == b"valid-jpeg"
+    after_tmp = {p.resolve() for p in Path(TMP_PATH).glob("*_v4l2_*.jpg")}
+    # Only the single valid file should exist in tmp (no leaked empty file from the failed frame)
+    assert after_tmp - before_tmp == {req.result_file.resolve()}
+    req.result_file.unlink()
+
+    backend.teardown_resource()
+    assert backend._device is None
+    assert backend._capture is None

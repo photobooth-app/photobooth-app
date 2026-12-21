@@ -155,6 +155,51 @@ class WebcamPyavBackend(AbstractBackend):
             del packet
             raise PermanentFault("Error decoding camera frame! Ensure the settings are correct (device name, fps, resolution, ...)") from exc
 
+    @staticmethod
+    def _target_preview_dimensions(width: int, height: int, reduce_factor: int) -> tuple[int, int]:
+        # yuv420p requires even width and height
+        target_w = max(2, (width // reduce_factor) & ~1)
+        target_h = max(2, (height // reduce_factor) & ~1)
+        return target_w, target_h
+
+    def _encode_lores_frame(
+        self,
+        reformatter: VideoReformatter,
+        frame: av.VideoFrame,
+        src_color_range: int,
+    ) -> bytes:
+        target_w, target_h = self._target_preview_dimensions(frame.width, frame.height, self._config.preview_resolution_reduce_factor)
+
+        if (target_w, target_h) != (frame.width, frame.height):
+            reformatted = reformatter.reformat(
+                frame,
+                width=target_w,
+                height=target_h,
+                interpolation=Interpolation.BILINEAR,
+                format="yuv420p",
+                src_color_range=src_color_range,
+                dst_color_range=ColorRange.JPEG,  # simplejpeg is full range
+            )
+        else:
+            reformatted = reformatter.reformat(
+                frame,
+                format="yuv420p",
+                src_color_range=src_color_range,
+                dst_color_range=ColorRange.JPEG,  # simplejpeg is full range
+            )
+
+        out_w, out_h = reformatted.width, reformatted.height
+        out_frame = reformatted.to_ndarray()
+
+        # compress raw YUV420p to JPEG
+        return encode_jpeg_yuv_planes(
+            Y=out_frame[:out_h],
+            U=out_frame.reshape(out_h * 3, out_w // 2)[out_h * 2 : out_h * 2 + out_h // 2],
+            V=out_frame.reshape(out_h * 3, out_w // 2)[out_h * 2 + out_h // 2 :],
+            quality=85,
+            fastdct=True,
+        )
+
     def run_service(self):
         reformatter = VideoReformatter()
         options = {
@@ -177,9 +222,6 @@ class WebcamPyavBackend(AbstractBackend):
             # dshow/v4l usually dont need this configured because their default seems reasonable.
             options["framerate"] = str(self._config.cam_framerate)
 
-        rW = self._config.cam_resolution_width // self._config.preview_resolution_reduce_factor
-        rH = self._config.cam_resolution_height // self._config.preview_resolution_reduce_factor
-
         while not self._stop_event.is_set():
             self._mode_machine.process_switchmode()
 
@@ -200,12 +242,17 @@ class WebcamPyavBackend(AbstractBackend):
                 input_stream.codec_context.thread_count = 0  # speed up processing
                 codec_name = input_stream.codec_context.codec.name
 
+                stream_w = input_stream.codec_context.width or self._config.cam_resolution_width
+                stream_h = input_stream.codec_context.height or self._config.cam_resolution_height
+                preview_w, preview_h = self._target_preview_dimensions(stream_w, stream_h, self._config.preview_resolution_reduce_factor)
+
                 # 1 loop to spit out packet and frame information
                 logger.info(f"input_device: {input_device}")
                 logger.info(f"input_stream: {input_stream} (configured pixel_format: {self._config.pixel_format})")
                 logger.info(f"color_range: {ColorRange(input_stream.codec_context.color_range).name} (Range JPEG=full, MPEG=limited)")
-                logger.info(f"livestream resolution: {rW}x{rH}")
+                logger.info(f"livestream resolution: {preview_w}x{preview_h}")
 
+                frame_index = 0
                 try:
                     with closing(self.frame_generator(input_device, input_stream)) as packets:
                         for packet in packets:
@@ -258,38 +305,14 @@ class WebcamPyavBackend(AbstractBackend):
                                 del packet  # del packet to allow buffer release in c ffmpeg python
                                 break
 
-                            if not self._framerate.should_process_frame(15):
+                            skip_count = max(1, self._config.frame_skip_count)
+                            frame_index += 1
+                            if (frame_index - 1) % skip_count != 0:
                                 continue
 
                             frame = self.decode_frame(packet)
-
-                            if self._config.preview_resolution_reduce_factor > 1:
-                                out_frame = reformatter.reformat(
-                                    frame,
-                                    width=rW,
-                                    height=rH,
-                                    interpolation=Interpolation.BILINEAR,
-                                    format="yuv420p",
-                                    src_color_range=input_stream.codec_context.color_range,
-                                    dst_color_range=ColorRange.JPEG,  # simplejpeg is full range
-                                ).to_ndarray()
-                            else:
-                                out_frame = reformatter.reformat(
-                                    frame,
-                                    format="yuv420p",
-                                    src_color_range=input_stream.codec_context.color_range,
-                                    dst_color_range=ColorRange.JPEG,  # simplejpeg is full range
-                                ).to_ndarray()
-
-                            # compress raw YUV420p to JPEG
-                            jpeg_bytes = encode_jpeg_yuv_planes(
-                                Y=out_frame[:rH],
-                                U=out_frame.reshape(rH * 3, rW // 2)[rH * 2 : rH * 2 + rH // 2],
-                                V=out_frame.reshape(rH * 3, rW // 2)[rH * 2 + rH // 2 :],
-                                quality=85,
-                                fastdct=True,
-                            )
-                            del out_frame, frame
+                            jpeg_bytes = self._encode_lores_frame(reformatter, frame, input_stream.codec_context.color_range)
+                            del frame
 
                             with self._lores_data[0].condition:
                                 self._lores_data[0].data = jpeg_bytes
