@@ -1,6 +1,8 @@
 import asyncio
 import json
 import logging
+import subprocess
+import sys
 from functools import partial
 from uuid import UUID
 
@@ -75,11 +77,11 @@ def test_sse_stream1(client: TestClient, monkeypatch: pytest.MonkeyPatch):
 async def test_sse_disconnect_and_reconnect(monkeypatch: pytest.MonkeyPatch):
     # Exercise an actual ASGI disconnect while the streaming response is open.
     monkeypatch.setattr("fastapi.routing._PING_INTERVAL", 0.05)
-    monkeypatch.setattr(container.information_service, "initial_emit", lambda: None)
+    monkeypatch.setattr(container.information_service, "initial_emit", lambda client=None: None)
     monkeypatch.setattr(
         container.processing_service,
         "initial_emit",
-        lambda: sse_service.dispatch_event(SseEventProcessStateinfo(source=None, target=None, jobmodel=None)),
+        lambda client=None: sse_service.dispatch_event(SseEventProcessStateinfo(source=None, target=None, jobmodel=None), client=client),
     )
 
     async def connect_and_disconnect():
@@ -141,3 +143,59 @@ def test_sse_openapi_models():
     assert len(response["schema"]["anyOf"]) == 8
     for model in response["schema"]["anyOf"]:
         assert model["$ref"].split("/")[-1] in schema["components"]["schemas"]
+
+
+def test_sse_module_importable_standalone():
+    result = subprocess.run(
+        [sys.executable, "-c", "import photobooth.services.sse.sse_"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
+@pytest.mark.asyncio
+async def test_sse_dispatch_targets_single_client_and_is_threadsafe():
+    service = SseService()
+    loop = asyncio.get_running_loop()
+    existing = Client(Request({"type": "http"}), asyncio.Queue(), loop)
+    joining = Client(Request({"type": "http"}), asyncio.Queue(), loop)
+    service.setup_client(existing)
+    service.setup_client(joining)
+
+    event = SseEventProcessStateinfo(source=None, target=None, jobmodel=None)
+    await asyncio.to_thread(service.dispatch_event, event, joining)
+    await asyncio.sleep(0)
+
+    assert existing.queue.empty()
+    received = joining.queue.get_nowait()
+    assert received.event == "ProcessStateinfo"
+    assert received.raw_data == "{}"
+
+
+@pytest.mark.asyncio
+async def test_sse_initial_emit_does_not_broadcast_to_existing_clients():
+    loop = asyncio.get_running_loop()
+    existing = Client(Request({"type": "http"}), asyncio.Queue(), loop)
+    joining = Client(Request({"type": "http"}), asyncio.Queue(), loop)
+    sse_service.setup_client(existing)
+    sse_service.setup_client(joining)
+    try:
+        await asyncio.to_thread(container.information_service.initial_emit, joining)
+        await asyncio.sleep(0)
+
+        existing_events = []
+        while not existing.queue.empty():
+            existing_events.append(existing.queue.get_nowait().event)
+        joining_events = []
+        while not joining.queue.empty():
+            joining_events.append(joining.queue.get_nowait().event)
+
+        assert "OnetimeInformationRecord" not in existing_events
+        assert "IntervalInformationRecord" not in existing_events
+        assert "OnetimeInformationRecord" in joining_events
+        assert "IntervalInformationRecord" in joining_events
+    finally:
+        sse_service.remove_client(joining)
+        sse_service.remove_client(existing)

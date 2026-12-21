@@ -1,3 +1,4 @@
+import asyncio
 from asyncio import Queue
 from collections.abc import AsyncIterator
 from typing import Annotated
@@ -44,13 +45,13 @@ async def _subscribe_client(request: Request) -> AsyncIterator[Client]:
     # that would not be avail if outer function of queue is sync.
     # https://docs.python.org/3.11/library/asyncio-queue.html
     queue: Queue[ServerSentEvent] = Queue(100)
-    client: Client = Client(request, queue)
+    client: Client = Client(request, queue, asyncio.get_running_loop())
     sse_service.setup_client(client=client)
 
     # Keep registration scoped to the entire response, including disconnects.
     try:
-        container.information_service.initial_emit()
-        container.processing_service.initial_emit()
+        await asyncio.to_thread(container.information_service.initial_emit, client)
+        await asyncio.to_thread(container.processing_service.initial_emit, client)
         yield client
     finally:
         sse_service.remove_client(client)

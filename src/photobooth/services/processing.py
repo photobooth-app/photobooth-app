@@ -27,7 +27,7 @@ from .processor.models import Capture
 from .processor.multicamera import JobModelMulticamera
 from .processor.video import JobModelVideo
 from .sse import sse_service
-from .sse.sse_ import SseEventProcessStateinfo, SseEventTranslateableFrontendNotification
+from .sse.sse_ import Client, SseEventProcessStateinfo, SseEventTranslateableFrontendNotification
 
 logger = logging.getLogger(__name__)
 
@@ -204,13 +204,16 @@ class ProcessingService(BaseService):
             self._workflow_jobmodel = None
             # send empty response to ui so it knows it's in idle again.
 
-    def initial_emit(self):
+    def initial_emit(self, client: Client | None = None):
         # on init if never a job ran, model could not be avail.
-        # if a job is currently running and during that a client connects, if will receive the self.model
-        if self._workflow_jobmodel:
-            source = next(iter(self._workflow_jobmodel._status_sm.configuration))
-            target = next(iter(self._workflow_jobmodel._status_sm.configuration))
-            sse_service.dispatch_event(SseEventProcessStateinfo(source=source.id, target=target.id, jobmodel=self._workflow_jobmodel.export()))
+        # if a job is currently running and during that a client connects, it will receive the self.model
+        jobmodel = self._workflow_jobmodel
+        if jobmodel:
+            current_state = next(iter(jobmodel._status_sm.configuration))
+            sse_service.dispatch_event(
+                SseEventProcessStateinfo(source=current_state.id, target=current_state.id, jobmodel=jobmodel.export()),
+                client=client,
+            )
 
     def trigger_action(self, action_id: ConfigId):
         action_type, action = appconfig.resolve_action(action_id)

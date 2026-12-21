@@ -1,6 +1,7 @@
 import asyncio
 import json
 import logging
+import threading
 import time
 import uuid
 from abc import abstractmethod
@@ -13,10 +14,9 @@ from fastapi import Request
 from fastapi.sse import ServerSentEvent
 from pydantic import BaseModel
 
-from photobooth.services.processor.base import UiJobModel
-
 from ...database.schemas import MediaitemPublic, ShareLimitsPublic, UsageStatsPublic
 from ...models.genericstats import GenericStats
+from ..processor.models import UiJobModel
 
 logger = logging.getLogger(__name__)
 
@@ -183,12 +183,14 @@ class Client:
 
     request: Request
     queue: asyncio.Queue[ServerSentEvent]
+    loop: asyncio.AbstractEventLoop | None = None
 
 
 class SseService:
     def __init__(self):
         # keep track of client connections with each individual request and queue.
         self._clients: list[Client] = []
+        self._clients_lock = threading.Lock()
 
         # on app end a shutdown is requested to stop yielding and so disconnet live sse connections.
         # without stop yielding, uvcorn would wait infinite until all clients close the connection, which they do not do
@@ -199,38 +201,74 @@ class SseService:
         logger.debug("sse service shutdown requested to stop yielding messages")
         self._shutdown = True
 
+    def has_clients(self) -> bool:
+        with self._clients_lock:
+            return bool(self._clients)
+
     def setup_client(self, client: Client):
-        self._clients.append(client)
-        logger.debug(f"SSE clients connected: {[_client.request.client for _client in self._clients]}")
-        # print(f"client.queue {[client.queue for client in self._clients]}")
-        # print(f"qsize {[client.queue.qsize() for client in self._clients]}")
+        with self._clients_lock:
+            self._clients.append(client)
+            clients_snapshot = [_client.request.client for _client in self._clients]
+        logger.debug(f"SSE clients connected: {clients_snapshot}")
 
     def remove_client(self, client: Client):
+        removed_client = None
         # iterate over client list and remove.
-        for index, _client in enumerate(self._clients):
-            if _client.request is client.request:
-                removed_client = self._clients.pop(index)
-                logger.debug(f"SSE subscription removed for {removed_client.request.client}")
-                break
+        with self._clients_lock:
+            for index, _client in enumerate(self._clients):
+                if _client.request is client.request:
+                    removed_client = self._clients.pop(index)
+                    break
+            clients_snapshot = [_client.request.client for _client in self._clients]
 
-        logger.debug(f"SSE clients connected: {[_client.request.client for _client in self._clients]}")
+        if removed_client is not None:
+            logger.debug(f"SSE subscription removed for {removed_client.request.client}")
+        logger.debug(f"SSE clients connected: {clients_snapshot}")
 
-    def dispatch_event(self, sse_event_data: SseEventBase):
-        for client in self._clients:
-            try:
-                client.queue.put_nowait(
-                    ServerSentEvent(
-                        id=str(uuid.uuid4()),
-                        event=sse_event_data.event,
-                        raw_data=sse_event_data.data,
-                        retry=10000,
-                    )
-                )
+    @staticmethod
+    def _enqueue(client: Client, sse_event: ServerSentEvent):
+        try:
+            client.queue.put_nowait(sse_event)
+        except asyncio.QueueFull:
+            # fail in silence if queue is full - though is critical for init sse messages.
+            # on the other side, queue better not infinite if disconnect is not working proper and queue remains getting larger
+            pass
 
-            except asyncio.QueueFull:
-                # fail in silence if queue is full - though is critical for init sse messages.
-                # on the other side, queue better not infinite if disconnect is not working proper and queue remains getting larger
-                pass
+    def dispatch_event(self, sse_event_data: SseEventBase, client: Client | None = None):
+        if client is not None:
+            targets = [client]
+        else:
+            with self._clients_lock:
+                targets = list(self._clients)
+
+        if not targets:
+            return
+
+        event_name = sse_event_data.event
+        raw_data = sse_event_data.data
+
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+
+        for target in targets:
+            sse_event = ServerSentEvent(
+                id=str(uuid.uuid4()),
+                event=event_name,
+                raw_data=raw_data,
+                retry=10000,
+            )
+
+            if target.loop is not None and target.loop is not running_loop:
+                if not target.loop.is_closed():
+                    try:
+                        target.loop.call_soon_threadsafe(self._enqueue, target, sse_event)
+                    except RuntimeError:
+                        # event loop closed concurrently during shutdown
+                        pass
+            else:
+                self._enqueue(target, sse_event)
 
     async def event_iterator(self, client: Client, timeout: float = 0.0) -> AsyncIterator[ServerSentEvent]:
         # FastAPI handles transport disconnects. Poll the queue so app shutdown

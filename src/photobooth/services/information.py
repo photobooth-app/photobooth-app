@@ -2,6 +2,8 @@ import logging
 import platform
 import subprocess
 import sys
+import threading
+import time
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any, cast
@@ -23,10 +25,11 @@ from ..utils.stoppablethread import StoppableThread
 from .acquisition import AcquisitionService
 from .base import BaseService
 from .sse import sse_service
-from .sse.sse_ import SseEventIntervalInformationRecord, SseEventOnetimeInformationRecord
+from .sse.sse_ import Client, SseEventIntervalInformationRecord, SseEventOnetimeInformationRecord
 
 logger = logging.getLogger(__name__)
 STATS_INTERVAL_TIMER = 2  # every x seconds
+MEDIA_FILE_COUNT_INTERVAL = 30.0  # throttle recursive directory walks in seconds
 
 
 class InformationService(BaseService):
@@ -40,9 +43,18 @@ class InformationService(BaseService):
         self._cpu_percent_thread = StoppableThread(name="_on_cpu_percent_worker", target=self._on_cpu_percent_fun, daemon=True)
         self._cpu_percent: float = 0.0
         self._skip_gathering: set = set()
+        self._file_counts_lock = threading.Lock()
+        self._cached_file_counts: dict[str, int] | None = None
+        self._cached_file_counts_at: float = 0.0
+        self._cached_db_counts: tuple[int, int] | None = None
 
     def start(self):
         super().start()
+
+        with self._file_counts_lock:
+            self._cached_file_counts = None
+            self._cached_file_counts_at = 0.0
+            self._cached_db_counts = None
 
         # log some very basic common information
         logger.info(f"Platform: {platform.uname()}")
@@ -120,14 +132,17 @@ class InformationService(BaseService):
             pi_throttled_flags=self._gather_pi_throttled_flags(),
         )
 
-    def initial_emit(self):
+    def initial_emit(self, client: Client | None = None):
         # gather one time on connect information to be sent off:
-        sse_service.dispatch_event(self.get_initial_inforecord())
+        sse_service.dispatch_event(self.get_initial_inforecord(), client=client)
 
         # also send interval data initially once
-        self._on_stats_interval_timer()
+        sse_service.dispatch_event(self.get_interval_inforecord(), client=client)
 
     def _on_stats_interval_timer(self):
+        if not sse_service.has_clients():
+            return
+
         # gather information to be sent off on timer tick:
         sse_service.dispatch_event(self.get_interval_inforecord())
 
@@ -159,21 +174,42 @@ class InformationService(BaseService):
             ]
 
     def _gather_mediacollection(self) -> dict[str, Any]:
-        out = {}
         with Session(engine) as session:
-            statement = select(func.count(Mediaitem.id))
-            out["db_mediaitems"] = session.scalars(statement).one()
+            db_mediaitems = session.scalars(select(func.count(Mediaitem.id))).one()
+            db_cacheditems = session.scalars(select(func.count(Cacheditem.id))).one()
 
-            statement = select(func.count(Cacheditem.id))
-            out["db_cacheditems"] = session.scalars(statement).one()
+        db_counts = (db_mediaitems, db_cacheditems)
+        now = time.monotonic()
 
-            out["files_media"] = len(list(Path(f"{MEDIA_PATH}").glob("**/*.*")))  ## recursive match of all files with suffix
-            out["files_cache"] = len(list(Path(f"{CACHE_PATH}").glob("**/*.*")))
-            out["files_tmp"] = len(list(Path(f"{TMP_PATH}").glob("**/*.*")))
+        with self._file_counts_lock:
+            cache_valid = (
+                self._cached_file_counts is not None
+                and self._cached_db_counts == db_counts
+                and (now - self._cached_file_counts_at) < MEDIA_FILE_COUNT_INTERVAL
+            )
+            file_counts = dict(self._cached_file_counts) if cache_valid and self._cached_file_counts is not None else None
 
-            out["files_recycle"] = len(list(Path(f"{RECYCLE_PATH}").glob("**/*.*")))
+        if file_counts is None:
+            file_counts = self._count_media_files()
+            with self._file_counts_lock:
+                self._cached_file_counts = file_counts
+                self._cached_file_counts_at = now
+                self._cached_db_counts = db_counts
 
-        return out
+        return {
+            "db_mediaitems": db_mediaitems,
+            "db_cacheditems": db_cacheditems,
+            **file_counts,
+        }
+
+    @staticmethod
+    def _count_media_files() -> dict[str, int]:
+        return {
+            "files_media": sum(1 for _ in Path(f"{MEDIA_PATH}").glob("**/*.*")),  # recursive match of all files with suffix
+            "files_cache": sum(1 for _ in Path(f"{CACHE_PATH}").glob("**/*.*")),
+            "files_tmp": sum(1 for _ in Path(f"{TMP_PATH}").glob("**/*.*")),
+            "files_recycle": sum(1 for _ in Path(f"{RECYCLE_PATH}").glob("**/*.*")),
+        }
 
     def _on_cpu_percent_fun(self):
         while not self._cpu_percent_thread.stopped():
