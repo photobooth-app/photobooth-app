@@ -14,11 +14,11 @@ def test_still_wait_uses_capture_budget(monkeypatch):
     backend = OlympusBackend(GroupCameraOlympus(capture_timeout=50.0, download_timeout=40.0))
     timeouts = []
 
-    def wait(condition, timeout=None):
+    def wait_for(condition, predicate, timeout=None):
         timeouts.append(timeout)
         return False
 
-    monkeypatch.setattr(threading.Condition, "wait", wait)
+    monkeypatch.setattr(threading.Condition, "wait_for", wait_for)
 
     with pytest.raises(TimeoutError, match="timeout waiting for hires frame"):
         backend.wait_for_still_file()
