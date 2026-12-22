@@ -1,5 +1,6 @@
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
+from typing import cast
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
@@ -10,7 +11,7 @@ from photobooth.plugins.synchronizer.immediate_synchronizer import ThreadedImmed
 from photobooth.plugins.synchronizer.regular_synchronizer import ThreadedRegularSync
 from photobooth.plugins.synchronizer.shareondemand import ShareOnDemandService
 from photobooth.plugins.synchronizer.synchronizer import Synchronizer
-from photobooth.plugins.synchronizer.types import DeleteOperation, TaskDelete
+from photobooth.plugins.synchronizer.types import CopyOperation, DeleteOperation, TaskDelete
 
 
 @pytest.fixture(scope="function")
@@ -364,6 +365,22 @@ def test_get_stats_uses_1024_mib_divisor(sync: Synchronizer):
     assert isinstance(transfer_sublist, SubList)
     speed_avg_stat = next(s for s in transfer_sublist.val if s.name == "speedAvg")
     assert speed_avg_stat.val == pytest.approx(2.0)
+
+
+def test_immediate_sync_passes_forward_slashes_to_rclone_on_windows():
+    from photobooth.plugins.synchronizer.types import TaskCopy
+
+    remotes = [RemoteConfig(enabled=True, description="usb", name="usb:", subdir="photos", shareconfig=ShareConfig())]
+    pipeline = ThreadedImmediateSyncPipeline(rclone=MagicMock(), remotes=remotes, max_concurrency=0)
+
+    # the file is a windows path also when the test runs on linux, so the helper resolving it against the media folder is replaced
+    with patch("photobooth.plugins.synchronizer.immediate_synchronizer.get_corresponding_remote_file", return_value=Path("media/sub/test.jpg")):
+        pipeline.submit(TaskCopy(cast(Path, PureWindowsPath("media\\sub\\test.jpg"))))
+
+    op = pipeline.queue.get_nowait().operation
+    assert isinstance(op, CopyOperation)
+    assert op.src_remote == "media/sub/test.jpg"
+    assert op.dst_remote == "photos/media/sub/test.jpg"
 
 
 def test_immediate_sync_submit_nonblocking_and_worker_skips_unavailable():

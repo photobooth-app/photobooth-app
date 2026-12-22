@@ -83,15 +83,18 @@ def test_video_loop_stage():
 
 
 def test_boomerang_clone_frame_handles_smaller_src_stride():
-    class _TightPlane:
-        def __init__(self, width: int, height: int, data: bytes):
-            self.width = width
-            self.height = height
-            self.line_size = width
-            self._data = data
+    class _TightPlane(bytes):
+        """subclass of bytes to support the buffer protocol also before python 3.12, which introduced __buffer__"""
 
-        def __buffer__(self, flags: int):
-            return memoryview(self._data)
+        width: int
+        height: int
+        line_size: int
+
+        def __new__(cls, width: int, height: int, data: bytes):
+            plane = super().__new__(cls, data)
+            plane.width = plane.line_size = width
+            plane.height = height
+            return plane
 
     class _FakeFormat:
         name = "yuv420p"

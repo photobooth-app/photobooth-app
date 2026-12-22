@@ -181,8 +181,9 @@ class ResilientService(ABC):
 
             self._stop_event.clear()
             self._thread = threading.Thread(name=self.__class__.__name__, target=self._run, daemon=True)
-            self._thread.start()
+            # set before the thread starts: a permanent fault resets it, maybe even before start() returns
             self._started = True
+            self._thread.start()
 
     def stop(self):
         with self._lock:

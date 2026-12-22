@@ -76,6 +76,8 @@ def synchronizer(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Generator[S
     (tmp_path / "media/video.mp4").write_bytes(b"N" * FILE_SIZE)
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(regular_synchronizer, "MEDIA_PATH", "./media/")
+    # on macOS rclone clones local files instead of copying them, which ignores the bandwidth limit
+    monkeypatch.setenv("RCLONE_LOCAL_NO_CLONE", "true")
 
     s = Synchronizer()
     s._rclone_client = RcloneApi(bwlimit="2M", config_file=tmp_path / "rclone.conf")

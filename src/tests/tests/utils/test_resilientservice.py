@@ -76,6 +76,20 @@ def test_permanent_fault_clears_started_and_allows_restart():
         service.stop()
 
 
+def test_permanent_fault_before_start_returns_is_kept(monkeypatch):
+    start_thread = threading.Thread.start
+
+    def start_and_join(thread: threading.Thread):
+        start_thread(thread)
+        thread.join(timeout=3)  # the service fails before start() continues
+
+    monkeypatch.setattr(threading.Thread, "start", start_and_join)
+    service = _FlakyService(permanent=True)
+    service.start()
+
+    assert not service.is_started()
+
+
 def test_crash_reporters_handle_exception_without_traceback():
     exc = RuntimeError("synthetic without traceback")
     assert exc.__traceback__ is None

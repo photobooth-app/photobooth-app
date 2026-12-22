@@ -97,8 +97,9 @@ class ThreadedImmediateSyncPipeline:
         for r in self.remotes:
             # translate task to rclone operation for all remotes listed here
             if isinstance(task, TaskCopy):
+                # rclone separates paths by "/" only, on windows it takes a backslash as part of the filename.
                 op = CopyOperation(
-                    str(Path.cwd().absolute()), f"{task.file}", r.name, Path(r.subdir, get_corresponding_remote_file(task.file)).as_posix()
+                    str(Path.cwd().absolute()), task.file.as_posix(), r.name, Path(r.subdir, get_corresponding_remote_file(task.file)).as_posix()
                 )
             elif isinstance(task, TaskDelete) and not r.copy_only_mode:
                 op = DeleteOperation(r.name, Path(r.subdir, get_corresponding_remote_file(task.file)).as_posix())
@@ -186,6 +187,9 @@ class ThreadedImmediateSyncPipeline:
 
                 except Exception as exc:
                     last_error = str(exc)
+                    if not self._stop_event.is_set():
+                        logger.warning(f"immediate sync attempt {attempts}/{self.max_retries} failed: {job}: {exc}")
+
                     with self._lock:
                         self.results[job.job_id] = JobResult(JobStatus.TRANSFERRING, attempts, last_error)
 
