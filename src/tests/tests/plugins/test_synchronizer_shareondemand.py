@@ -41,11 +41,14 @@ def sod_srv():
     )
 
     s.start()
-    assert s.operational_flag.wait(timeout=5)
 
-    yield s
+    try:
+        assert s.operational_flag.wait(timeout=5)
 
-    s.stop()
+        yield s
+    finally:
+        s.stop()
+        rclone.stop()  # otherwise the next test cannot start rclone on the same address
 
 
 @pytest.fixture(params=["png", "jpg", "gif", "webp", "avif", "mp4"])
