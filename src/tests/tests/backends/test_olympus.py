@@ -1,10 +1,12 @@
 import threading
 import time
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
 
 import pytest
 from olympuswifi.lvreceiver import LiveViewReceiver
 
+from photobooth.services.backends import olympus
 from photobooth.services.backends.abstractbackend import StillRequest
 from photobooth.services.backends.olympus import OlympusBackend, SupersededError, _CameraCallPool
 from photobooth.services.config.groups.cameras import GroupCameraOlympus
@@ -212,3 +214,53 @@ def test_camera_call_queue_remains_bounded():
         pool.close()
 
     assert all(box["done"].is_set() and isinstance(box["error"], SupersededError) for box in pending)
+
+
+@pytest.mark.parametrize(
+    ("ready_after", "early_poll_duration", "busy", "expected_polls"),
+    [
+        (0.2, 0.0, False, [0.3]),  # found by the additional early poll
+        (0.5, 0.0, False, [0.3, 0.8]),  # the regular polls are not postponed by the early one...
+        (2.0, 0.2, False, [0.3, 0.8, 1.6, 2.4]),
+        (2.0, 1.0, False, [0.3, 1.3, 2.1]),  # ...unless it takes longer
+        (99.0, 0.0, True, [0.3, 0.8, 1.6, 2.4, 3.2, 4.0]),  # early poll is not counted: reset after 5 regular polls
+    ],
+)
+def test_capture_poll_schedule(monkeypatch, tmp_path, ready_after: float, early_poll_duration: float, busy: bool, expected_polls: list[float]):
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.chdir(tmp_path)
+    clock = 0.0
+    polls: list[float] = []
+
+    def advance(seconds: float):
+        nonlocal clock
+        clock += seconds
+
+    def run_bounded(fn, *args, desc: str = "", **kwargs):
+        if desc.startswith("download_image"):
+            return b"jpeg"
+        if desc != "list_images(poll)":
+            return []
+        polls.append(round(clock, 3))
+        ready = clock >= ready_after
+        if len(polls) == 1:
+            advance(early_poll_duration)
+        if busy:
+            raise RuntimeError("camera busy")
+        return [SimpleNamespace(file_name="/DCIM/new.jpg", date_time="2026-01-01T00:00:00")] if ready else []
+
+    backend = OlympusBackend(GroupCameraOlympus())
+    monkeypatch.setattr(olympus, "time", SimpleNamespace(monotonic=lambda: clock))
+    monkeypatch.setattr(backend, "_stop_event", SimpleNamespace(wait=advance, is_set=lambda: False))
+    monkeypatch.setattr(backend, "_mode_machine", MagicMock())
+    monkeypatch.setattr(backend, "_camera", MagicMock())
+    monkeypatch.setattr(backend, "_run_bounded", run_bounded)
+    monkeypatch.setattr(backend, "_stop_liveview", lambda: None)
+    monkeypatch.setattr(backend, "_connect", lambda: False)  # after the reset the camera remains unreachable
+
+    req = StillRequest(MagicMock(), subdevice_index=0)
+    backend._capture_worker(req, gen=backend._capture_generation)
+
+    assert polls == expected_polls
+    assert (req.result_file is None) is busy
+    assert (req.error is not None) is busy

@@ -218,6 +218,11 @@ class OlympusBackend(AbstractBackend):
     # brief hiccup (healthy stream is ~15fps, reads are 0.2s).
     LIVEVIEW_STALL_TIMEOUT: float = 5.0
 
+    # Looking for the new image after the shutter fired: one additional early
+    # poll to deliver fast images sooner, then in regular intervals.
+    CAPTURE_POLL_EARLY: float = 0.3
+    CAPTURE_POLL_INTERVAL: float = 0.8
+
     def __init__(self, config: GroupCameraOlympus):
         super().__init__(
             orientation=config.orientation,
@@ -703,12 +708,22 @@ class OlympusBackend(AbstractBackend):
             # served the placeholder for the rest of the capture + display.
             self._stop_liveview()
 
-            poll_deadline = time.monotonic() + poll_timeout
+            poll_start = time.monotonic()
+            poll_deadline = poll_start + poll_timeout
+            polls = 0
 
             new_image = None
             busy_streak = 0
             while time.monotonic() < poll_deadline:
-                time.sleep(0.8)
+                if polls == 0:
+                    delay = self.CAPTURE_POLL_EARLY
+                elif polls == 1:
+                    # the early poll shall not postpone the regular ones
+                    delay = max(0.0, poll_start + self.CAPTURE_POLL_INTERVAL - time.monotonic())
+                else:
+                    delay = self.CAPTURE_POLL_INTERVAL
+                polls += 1
+                self._stop_event.wait(delay)
                 if self._capture_stale(gen):
                     return
                 if self._camera is None:
@@ -727,7 +742,8 @@ class OlympusBackend(AbstractBackend):
                         or []
                     )
                 except Exception as exc:
-                    busy_streak += 1
+                    if polls > 1:  # it's fine if the camera is still busy during the early poll
+                        busy_streak += 1
                     logger.debug(f"Olympus: list_images during capture failed ({busy_streak}): {exc}")
                     # Repeated errors (esp. OSC errorcode=1001 = camera busy)
                     # mean the camera is still finishing the capture or stuck in
