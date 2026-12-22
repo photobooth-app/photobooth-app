@@ -1,7 +1,7 @@
 import logging
-from typing import cast
+from typing import Literal, cast
 
-from pluggy import PluginManager
+from pluggy import HookCaller, PluginManager
 
 from ..plugins import pm as pluggy_pm
 from ..plugins.base_plugin import BaseConfig, BasePlugin
@@ -25,7 +25,7 @@ class PluginManagerService(BaseService):
 
         logger.info(f"registered plugins: {self.list_plugins()}")
 
-        self.pm.hook.start()
+        self._call_each_plugin("start")
 
         super().started()
 
@@ -33,9 +33,19 @@ class PluginManagerService(BaseService):
         """When the pluginmanager is stoppped, it will stop all registered plugins that have the stop hook registered"""
         super().stop()
 
-        self.pm.hook.stop()
+        self._call_each_plugin("stop")
 
         super().stopped()
+
+    def _call_each_plugin(self, hook_name: Literal["start", "stop"]):
+        """Call the hook separately for each plugin, because pluggy skips all remaining plugins if one raises an exception."""
+        hook_caller: HookCaller = getattr(self.pm.hook, hook_name)
+
+        for hookimpl in reversed(hook_caller.get_hookimpls()):  # same order as pluggy
+            try:
+                hookimpl.function()
+            except Exception as exc:
+                logger.critical(f"could not {hook_name} plugin '{hookimpl.plugin_name}'", exc_info=exc)
 
     def get_plugin(self, plugin_name: str) -> BasePlugin[BaseConfig]:
         _plugin = self.pm.get_plugin(plugin_name)

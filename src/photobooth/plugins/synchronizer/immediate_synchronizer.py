@@ -2,6 +2,7 @@ import itertools
 import logging
 import random
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from queue import Empty, PriorityQueue
@@ -11,6 +12,7 @@ from rclone_api.api import RcloneApi, RcloneProcessException
 from photobooth.plugins.synchronizer.utils import get_corresponding_remote_file
 
 from .config import RemoteConfig
+from .transfers import remove_incomplete_file, stop_jobs
 from .types import CopyOperation, DeleteOperation, JobResult, JobStatus, TaskCopy, TaskDelete
 
 logger = logging.getLogger(__name__)
@@ -61,11 +63,16 @@ class ThreadedImmediateSyncPipeline:
     # --------------------------------------------------------
     # Lifecycle
     # --------------------------------------------------------
-    def stop(self):
+    def request_stop(self):
         self._stop_event.set()
 
+    def stop(self, timeout: float | None = None):
+        """Stop the workers. Running transfers are aborted by the workers."""
+        self.request_stop()
+
+        deadline = None if timeout is None else time.monotonic() + timeout
         for w in self._workers:
-            w.join()
+            w.join(None if deadline is None else max(0, deadline - time.monotonic()))
 
     def reset(self):
         with self._lock:
@@ -106,6 +113,30 @@ class ThreadedImmediateSyncPipeline:
 
             self.queue.put(job)
 
+    def _copyfile(self, op: CopyOperation):
+        """Copy the file, there is no time limit so also large files can be transferred. Aborted if stop is requested."""
+        size = Path(op.src_fs, op.src_remote).stat().st_size
+        job_id = self.rclone.copyfile_async(op.src_fs, op.src_remote, op.dst_fs, op.dst_remote).jobid
+        finished = False
+        poll_interval = 0.05
+
+        try:
+            while not self._stop_event.wait(poll_interval):
+                status = self.rclone.job_status(job_id)
+                if status.finished:
+                    finished = True
+                    if not status.success:
+                        raise RuntimeError(f"rclone copy failed: {status.error}")
+                    return
+
+                poll_interval = min(poll_interval * 2, 0.5)
+
+            raise InterruptedError("transfer aborted, stop requested")
+        finally:
+            if not finished:
+                stop_jobs(self.rclone, [job_id])
+                remove_incomplete_file(self.rclone, op.dst_fs, op.dst_remote, size)
+
     # --------------------------------------------------------
     # Worker Loop
     # --------------------------------------------------------
@@ -139,7 +170,7 @@ class ThreadedImmediateSyncPipeline:
                         break
 
                     if isinstance(op, CopyOperation):
-                        self.rclone.copyfile(op.src_fs, op.src_remote, op.dst_fs, op.dst_remote)
+                        self._copyfile(op)
                     elif isinstance(op, DeleteOperation):
                         self.rclone.deletefile(op.dst_fs, op.dst_remote)
                     else:

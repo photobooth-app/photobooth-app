@@ -94,6 +94,25 @@ def test_teardown_clears_queue_and_serial():
     ws.send_preset(WledPreset.STANDBY)
 
 
+def test_stop_does_not_wait_long_for_next_preset(monkeypatch: pytest.MonkeyPatch):
+    fake_serial = MagicMock()
+    fake_serial.readline.return_value = b"WLED 20250101\n"
+    monkeypatch.setattr(wled_module.serial, "Serial", MagicMock(return_value=fake_serial))
+
+    ws = Wled()
+    ws._config.common.enabled = True
+    ws._config.common.serial_port = "/dev/fake"
+    ws.start()
+    assert ws.wait_until_ready()
+    time.sleep(0.35)  # initial preset is sent, service waits for the next one now
+
+    started = time.monotonic()
+    ws.stop()
+
+    assert time.monotonic() - started < 0.3
+    fake_serial.close.assert_called_once()
+
+
 def test_restart_class(wled_plugin: Wled):
     _require_wled_hardware()
     wled_plugin.start()

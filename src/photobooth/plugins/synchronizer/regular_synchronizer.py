@@ -1,5 +1,6 @@
 import logging
 import time
+from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -12,6 +13,7 @@ from rclone_api.exceptions import RcloneProcessException
 from ... import MEDIA_PATH
 from ...utils.stoppablethread import StoppableThread
 from .config import RemoteConfig
+from .transfers import remove_incomplete_files_of_job, stop_jobs
 from .utils import get_corresponding_remote_file
 
 logger = logging.getLogger(__name__)
@@ -46,10 +48,13 @@ class ThreadedRegularSync:
         self._worker = StoppableThread(target=self._worker_loop, name="rclone-regular-worker", daemon=True)
         self._worker.start()
 
-    def stop(self):
-        if self._worker:
-            self._worker.stop()
-            self._worker.join()
+    def request_stop(self):
+        self._worker.stop()
+
+    def stop(self, timeout: float | None = None):
+        """Stop the worker. Running jobs are aborted by the worker."""
+        self.request_stop()
+        self._worker.join(timeout)
 
     def get_stats(self) -> Stats:
         return self._stats
@@ -65,7 +70,7 @@ class ThreadedRegularSync:
         else:
             return set()
 
-    def _wait_for_jobs(self, job_ids: list[int]) -> bool:
+    def _wait_for_jobs(self, job_ids: Iterable[int]) -> bool:
         """Wait until all jobs finished. Returns False if stop was requested meanwhile, so large transfers do not block the shutdown."""
         while not set(job_ids).isdisjoint(self.rclone.job_list().runningIds):
             if self._worker._stop_event.wait(0.1):
@@ -79,7 +84,7 @@ class ThreadedRegularSync:
 
         while not self._worker.stopped():
             # working phase
-            full_sync_jobids: list[int] = []
+            full_sync_jobids: dict[int, str] = {}  # jobid: destination
 
             self._stats.last_check_started = datetime.now()
 
@@ -105,12 +110,10 @@ class ThreadedRegularSync:
                     logger.info(f"sync files to '{r.name}{r.subdir}'")
                     fn_op = self.rclone.sync_async
 
+                dst_fs = f"{r.name}{Path(r.subdir, get_corresponding_remote_file(Path(MEDIA_PATH))).as_posix()}"
                 try:
-                    job = fn_op(
-                        str(Path(MEDIA_PATH).absolute()),
-                        f"{r.name}{Path(r.subdir, get_corresponding_remote_file(Path(MEDIA_PATH))).as_posix()}",
-                    )
-                    full_sync_jobids.append(job.jobid)
+                    job = fn_op(str(Path(MEDIA_PATH).absolute()), dst_fs)
+                    full_sync_jobids[job.jobid] = dst_fs
                 except Exception as exc:
                     logger.error(f"failed starting regular sync for '{r.name}{r.subdir}': {exc}")
                     continue
@@ -121,9 +124,12 @@ class ThreadedRegularSync:
                     if self._wait_for_jobs(full_sync_jobids):
                         logger.info("All enabled rclone jobs finished, waiting for next run...")
                     else:
-                        logger.info(f"stop requested, not waiting for running rclone jobs {full_sync_jobids}")
+                        logger.info(f"stop requested, aborting running rclone jobs {list(full_sync_jobids)}")
+                        stop_jobs(self.rclone, full_sync_jobids)
+                        for job_id, dst_fs in full_sync_jobids.items():
+                            remove_incomplete_files_of_job(self.rclone, job_id, dst_fs)
                 except Exception as exc:
-                    logger.error(f"error waiting for regular rclone sync jobs {full_sync_jobids}: {exc}")
+                    logger.error(f"error waiting for regular rclone sync jobs {list(full_sync_jobids)}: {exc}")
 
             ## Sleeping phase
             self._stats.next_check = datetime.now() + timedelta(seconds=self.sync_interval_s)

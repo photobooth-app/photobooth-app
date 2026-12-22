@@ -13,10 +13,13 @@ from .config import RemoteConfig, SynchronizerConfig
 from .immediate_synchronizer import ThreadedImmediateSyncPipeline
 from .regular_synchronizer import ThreadedRegularSync
 from .shareondemand import ShareOnDemandService
+from .transfers import stop_jobs
 from .types import TaskCopy, TaskDelete
 from .utils import get_corresponding_remote_file
 
 logger = logging.getLogger(__name__)
+
+STOP_TIMEOUT = 8  # seconds to wait for the sync workers to abort their transfers
 
 
 class Synchronizer(BasePlugin[SynchronizerConfig]):
@@ -88,9 +91,16 @@ class Synchronizer(BasePlugin[SynchronizerConfig]):
 
     @hookimpl
     def stop(self):
+        # signal all first, so they abort their transfers simultaneously
+        for service in (self._regular_sync, self._immediate_pipeline):
+            if service:
+                service.request_stop()
+
+        # The workers abort their running transfers and need rclone for this, so rclone has to be stopped last.
+        # Limit the time, because they could also wait for a remote that does not respond.
         try:
             if self._regular_sync:
-                self._regular_sync.stop()
+                self._regular_sync.stop(timeout=STOP_TIMEOUT)
         except Exception as exc:
             logger.warning(f"error stopping regular sync: {exc}")
         finally:
@@ -98,11 +108,18 @@ class Synchronizer(BasePlugin[SynchronizerConfig]):
 
         try:
             if self._immediate_pipeline:
-                self._immediate_pipeline.stop()
+                self._immediate_pipeline.stop(timeout=STOP_TIMEOUT)
         except Exception as exc:
             logger.warning(f"error stopping immediate sync pipeline: {exc}")
         finally:
             self._immediate_pipeline = None
+
+        try:
+            if self._rclone_client:
+                # everything else still running, for example the upload of the sharepage
+                stop_jobs(self._rclone_client, self._rclone_client.job_list().runningIds)
+        except Exception as exc:
+            logger.warning(f"error stopping running rclone jobs: {exc}")
 
         try:
             if self._shareondemand:

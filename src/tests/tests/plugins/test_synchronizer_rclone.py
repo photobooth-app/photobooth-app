@@ -288,7 +288,7 @@ def test_regularSync_uses_copy_for_upload_only_remotes():
     assert rclone.job_list.call_count == 1
 
 
-def test_regular_sync_stop_does_not_wait_for_running_jobs():
+def test_regular_sync_stop_aborts_running_jobs():
     remotes = [RemoteConfig(enabled=True, description="sync", name="sync:", subdir="archive", shareconfig=ShareConfig())]
 
     rclone = MagicMock()
@@ -302,9 +302,9 @@ def test_regular_sync_stop_does_not_wait_for_running_jobs():
         time.sleep(0.01)
     assert rclone.job_list.call_count >= 2, "worker is expected to wait while the job is running"
 
-    regular_sync._worker.stop()
-    regular_sync._worker.join(timeout=1)
+    regular_sync.stop(timeout=1)
     assert not regular_sync._worker.is_alive()
+    rclone._post.assert_any_call("job/stop", {"jobid": 42}, timeout=2)
 
 
 def test_stop_resets_state_and_disables_hooks(sync: Synchronizer):
@@ -394,7 +394,7 @@ def test_immediate_sync_submit_nonblocking_and_worker_skips_unavailable():
 
         assert pipeline.get_stats().failed == 1
         assert rclone.ls.call_count == 1
-        rclone.copyfile.assert_not_called()
+        rclone.copyfile_async.assert_not_called()
         assert pipeline.results[0].status == JobStatus.FAILED
         assert pipeline.results[0].attempts == 1
     finally:

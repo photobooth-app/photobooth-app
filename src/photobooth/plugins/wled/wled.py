@@ -38,9 +38,8 @@ class Wled(ResilientService, BasePlugin[WledConfig]):
         self._serial: serial.Serial | None = None
         self._service_ready: threading.Event = threading.Event()
 
-        # None in queue can be used on shutdown to reduce waiting for timeout
-        # None in variable means there is no wled service running that could process external triggers.
-        self._queue: Queue[WledPreset | None] | None = None
+        # None means there is no wled service running that could process external triggers.
+        self._queue: Queue[WledPreset] | None = None
 
     def __str__(self):
         return f"WLED ({self._config.common.serial_port})"
@@ -73,7 +72,7 @@ class Wled(ResilientService, BasePlugin[WledConfig]):
             raise OSError("the wled module could not initialize properly, checks logs and module.")
 
         # add very little time to give wled module and serial connection everything is settled
-        time.sleep(0.2)
+        self._stop_event.wait(0.2)
 
         # on run always reset to start with a clear queue
         self._queue = Queue(maxsize=3)
@@ -83,14 +82,7 @@ class Wled(ResilientService, BasePlugin[WledConfig]):
     def teardown_resource(self):
         self._service_ready.clear()
 
-        if self._queue:
-            try:
-                # send none to stop waiting for any further events and immediate shutdown
-                self._queue.put_nowait(None)
-            except Exception:
-                # failing to put None shall not raise an Expection during teardown
-                pass
-            self._queue = None
+        self._queue = None
 
         if self._serial:
             logger.info("cancel read if any and close port to WLED module")
@@ -214,13 +206,9 @@ class Wled(ResilientService, BasePlugin[WledConfig]):
 
         while not self._stop_event.is_set():
             try:
-                preset = self._queue.get(timeout=1)
+                preset = self._queue.get(timeout=0.2)
             except Empty:
                 continue
-
-            if preset is None:
-                # shutdown is requested
-                break
 
             self._serial.write(json.dumps({"ps": preset.value}).encode())
 

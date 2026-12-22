@@ -224,9 +224,6 @@ class ShareOnDemandService(ResilientService):
             else:
                 logger.error(f"invalid queue message, ignore: {decoded_queue}")
 
-            if self._stop_event.is_set():
-                break
-
-            time.sleep(self.poll_every)
+            self._stop_event.wait(self.poll_every)
 
         logger.info("leaving shareservice workerthread")
