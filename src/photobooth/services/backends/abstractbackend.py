@@ -10,6 +10,7 @@ from typing import Literal
 
 from photobooth.utils.stoppablethread import StoppableThread
 
+from ...utils.exceptions import BackendNotRunning
 from ...utils.resilientservice import ResilientService
 from ..config.groups.cameras import Orientation
 from .utils.rotate_exif import set_exif_orientation
@@ -40,20 +41,55 @@ class LoresBroadcastRes:
 
 
 @dataclass
-class StillRequest:
+class CaptureRequest(ABC):
     id: uuid.UUID
-    subdevice_index: int
-    result_file: Path | None = None
-    # error: Exception | None = None
-    condition: threading.Condition = field(default_factory=threading.Condition)
+    error: Exception | None = field(default=None, kw_only=True)
+    condition: threading.Condition = field(default_factory=threading.Condition, kw_only=True)
+
+    @property
+    @abstractmethod
+    def has_result(self) -> bool: ...
+
+    def fail(self, error: Exception):
+        """Inform the waiting caller about the failure immediately. Ignored if the request is completed already."""
+        with self.condition:
+            if self.has_result or self.error:
+                return
+            self.error = error
+            self.condition.notify_all()
+
+    def wait(self, timeout: float):
+        """Wait until the result is available, raises if the capture failed."""
+        with self.condition:
+            ok = self.condition.wait_for(lambda: self.has_result or self.error is not None, timeout=timeout)
+
+            if self.has_result:
+                return
+            if isinstance(self.error, BackendNotRunning):
+                raise BackendNotRunning(str(self.error))
+            if self.error:
+                raise RuntimeError(f"capture failed: {self.error!r}") from self.error
+            if not ok:
+                raise TimeoutError("timeout waiting for hires frame")
 
 
 @dataclass
-class MulticamRequest:
-    id: uuid.UUID
+class StillRequest(CaptureRequest):
+    subdevice_index: int
+    result_file: Path | None = None
+
+    @property
+    def has_result(self) -> bool:
+        return self.result_file is not None
+
+
+@dataclass
+class MulticamRequest(CaptureRequest):
     result_files: list[Path] | None = None
-    # error: Exception | None = None
-    condition: threading.Condition = field(default_factory=threading.Condition)
+
+    @property
+    def has_result(self) -> bool:
+        return self.result_files is not None
 
 
 @dataclass
@@ -293,6 +329,8 @@ class AbstractBackend(ResilientService, ABC):
         # ... hires queue
         self._hires_queue: deque[StillRequest | MulticamRequest] = deque(maxlen=1)
         self._hires_lock = threading.Lock()
+        self._active_request: StillRequest | MulticamRequest | None = None  # taken from the queue by the backend, not completed yet
+        self._unavailable: Exception | None = None  # set if there is no service running (anymore) that could process requests
 
         super().__init__()
 
@@ -321,14 +359,74 @@ class AbstractBackend(ResilientService, ABC):
     @abstractmethod
     def start(self):
         """To start the backend to serve"""
+        with self._hires_lock:
+            self._unavailable = None
+
         self._mode_machine.start()
         super().start()
 
     @abstractmethod
     def stop(self):
         """To stop the backend to serve"""
+        # first wake up everybody waiting for images, so they do not need to wait for their timeout
+        self._reject_requests(BackendNotRunning(f"{self} stopped"))
+        for lores_data in self._lores_data:
+            with lores_data.condition:
+                lores_data.condition.notify_all()
+
         self._mode_machine.stop()
         super().stop()
+
+    def _run(self):
+        super()._run()
+
+        if not self._started:
+            # neither stopped nor recovering, but failed permanently
+            self._reject_requests(RuntimeError(f"{self} failed permanently"))
+
+    def _report_crash(self, exc: Exception):
+        super()._report_crash(exc)
+
+        # The capture in progress is lost. Requests still in the queue are kept, they are processed if the backend recovers in time.
+        with self._hires_lock:
+            req, self._active_request = self._active_request, None
+        if req:
+            req.fail(exc)
+
+    def _reject_requests(self, reason: Exception):
+        """fail all open and future requests until started again"""
+        with self._hires_lock:
+            self._unavailable = reason
+            requests = [*self._hires_queue, *([self._active_request] if self._active_request else [])]
+            self._hires_queue.clear()
+            self._active_request = None
+
+        for req in requests:
+            req.fail(reason)
+
+    def _submit_request(self, req: StillRequest | MulticamRequest):
+        with self._hires_lock:
+            unavailable = self._unavailable
+            replaced_req = None
+            if not unavailable:
+                replaced_req = self._hires_queue.popleft() if self._hires_queue else None
+                self._hires_queue.append(req)
+
+        if unavailable:
+            req.fail(unavailable)
+        if replaced_req:
+            replaced_req.fail(RuntimeError("replaced by a newer capture request"))
+
+    def _next_request(self) -> StillRequest | MulticamRequest | None:
+        """Called by the backends to get the next request. The previous request needs to be completed, otherwise it is considered as failed."""
+        with self._hires_lock:
+            previous_req = self._active_request
+            req = self._active_request = self._hires_queue.popleft() if self._hires_queue else None
+
+        if previous_req:
+            previous_req.fail(RuntimeError("the camera did not deliver an image"))
+
+        return req
 
     def wait_for_multicam_files(self) -> list[Path]:
         if self._num_subdevices < 2:
@@ -338,22 +436,16 @@ class AbstractBackend(ResilientService, ABC):
 
         self._mode_machine.request_still()
 
-        with self._hires_lock:
-            self._hires_queue.append(req)
+        self._submit_request(req)
+        req.wait(timeout=8)
 
-        with req.condition:
-            ok = req.condition.wait_for(lambda: req.result_files is not None, timeout=8)
+        filepaths = req.result_files
+        assert filepaths
 
-            if not ok:
-                raise TimeoutError("timeout waiting for hires frame")
+        for filepath in filepaths:
+            set_exif_orientation(filepath, self._orientation)
 
-            filepaths = req.result_files
-            assert filepaths
-
-            for filepath in filepaths:
-                set_exif_orientation(filepath, self._orientation)
-
-            return filepaths
+        return filepaths
 
     def _default_still_subdevice(self) -> int:
         return 0
@@ -367,24 +459,22 @@ class AbstractBackend(ResilientService, ABC):
 
         self._mode_machine.request_still()
 
-        with self._hires_lock:
-            self._hires_queue.append(req)
+        self._submit_request(req)
+        req.wait(timeout=self._still_wait_timeout())
 
-        with req.condition:
-            ok = req.condition.wait_for(lambda: req.result_file is not None, timeout=self._still_wait_timeout())
+        filepath = req.result_file
+        assert filepath
 
-            if not ok:
-                raise TimeoutError("timeout waiting for hires frame")
+        set_exif_orientation(filepath, self._orientation)
 
-            filepath = req.result_file
-            assert filepath
-
-            set_exif_orientation(filepath, self._orientation)
-
-            return filepath
+        return filepath
 
     def _still_wait_timeout(self) -> float:
         return 8.0
+
+    def _raise_if_stopped(self):
+        if isinstance(self._unavailable, BackendNotRunning):
+            raise BackendNotRunning(str(self._unavailable))
 
     def wait_for_lores_image(self, index_subdevice: int | None = None) -> bytes:
         subdevice = self._default_video_subdevice() if index_subdevice is None else index_subdevice
@@ -395,7 +485,10 @@ class AbstractBackend(ResilientService, ABC):
         self._mode_machine.request_video()
 
         with self._lores_data[subdevice].condition:
-            if not self._lores_data[subdevice].condition.wait(timeout=2.0):
+            self._raise_if_stopped()
+            received = self._lores_data[subdevice].condition.wait(timeout=2.0)
+            self._raise_if_stopped()
+            if not received:
                 raise TimeoutError("timeout receiving frames")
 
             img = self._lores_data[subdevice].data

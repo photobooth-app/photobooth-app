@@ -521,8 +521,7 @@ class OlympusBackend(AbstractBackend):
                 continue
 
             # 2) pending hires capture request (from wait_for_still_file)
-            with self._hires_lock:
-                req = self._hires_queue.popleft() if self._hires_queue else None
+            req = self._next_request()
 
             if req:
                 if isinstance(req, StillRequest):
@@ -669,10 +668,11 @@ class OlympusBackend(AbstractBackend):
         """Shutter, download and deliver a still, off the worker thread.
 
         Runs in a background thread (see ``_begin_capture``). The result is
-        delivered via the request. Failures are only logged; the waiting caller
-        runs into its own TimeoutError.
+        delivered via the request, also failures, so the caller does not need to
+        wait for its own TimeoutError.
         """
         if self._capture_stale(gen):
+            req.fail(RuntimeError("capture aborted"))
             return
 
         poll_timeout = self._config.capture_timeout
@@ -754,8 +754,7 @@ class OlympusBackend(AbstractBackend):
                 return
 
             if new_image is None:
-                # leave the request unsatisfied; wait_for_still_file raises its
-                # own TimeoutError. The camera is fine, so don't reset it.
+                # The camera is fine, so don't reset it.
                 raise NoNewImageError(f"Olympus: no new image appeared within {poll_timeout:.1f}s.")
 
             if self._capture_stale(gen):
@@ -805,19 +804,24 @@ class OlympusBackend(AbstractBackend):
             logger.info("Olympus: still delivered.")
         except NoNewImageError as exc:
             logger.warning(f"Olympus: {exc}")
+            req.fail(exc)
         except TimeoutError as exc:
             logger.warning(f"Olympus: capture timed out: {exc}")
+            req.fail(exc)
             if not self._capture_stale(gen):
                 self._invalidate_camera_calls()
                 self._camera = None
                 self._liveview_active = False
         except Exception as exc:
             logger.error(f"Olympus: capture failed: {exc}")
+            req.fail(exc)
             if not self._capture_stale(gen):
                 self._invalidate_camera_calls()
                 self._camera = None
                 self._liveview_active = False
         finally:
+            req.fail(RuntimeError("capture aborted"))  # superseded, ignored if completed already
+
             # Only the still-live session may perform cleanup and the display
             # freeze; a superseded worker must not touch shared state owned by
             # teardown or a newer capture.

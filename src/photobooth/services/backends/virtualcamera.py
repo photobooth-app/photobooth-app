@@ -174,8 +174,7 @@ class VirtualCameraBackend(AbstractBackend):
     def run_service(self):
         assert self._images_iter
         while not self._stop_event.is_set():
-            with self._hires_lock:
-                req = self._hires_queue.popleft() if self._hires_queue else None
+            req = self._next_request()
 
             if req:
                 with self._mode_machine.ext_mode_switch_lock:

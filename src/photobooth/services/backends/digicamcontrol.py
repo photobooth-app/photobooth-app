@@ -116,8 +116,7 @@ class DigicamcontrolBackend(AbstractBackend):
 
         with requests.Session() as session:
             while not self._stop_event.is_set():  # repeat until stopped
-                with self._hires_lock:
-                    req = self._hires_queue.popleft() if self._hires_queue else None
+                req = self._next_request()
 
                 if req:
                     if isinstance(req, StillRequest):

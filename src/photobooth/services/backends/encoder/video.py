@@ -12,6 +12,7 @@ import av.logging
 from PIL import Image, ImageOps
 
 from ....appconfig import appconfig
+from ....utils.exceptions import BackendNotRunning
 from ....utils.helper import filename_str_time
 from ....utils.stoppablethread import StoppableThread
 from ..abstractbackend import AbstractBackend
@@ -149,6 +150,9 @@ class SoftwareVideoRecorder:
                     except TimeoutError:
                         logger.debug("SoftwareVideoRecorder: timeout waiting for lores frame, retrying")
                         continue
+                    except BackendNotRunning:
+                        logger.info("SoftwareVideoRecorder: backend stopped, finish recording")
+                        break
 
                     now = time.monotonic()
 

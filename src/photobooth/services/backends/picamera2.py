@@ -291,8 +291,7 @@ class Picamera2Backend(AbstractBackend):
         while not self._stop_event.is_set():  # repeat until stopped
             self._mode_machine.process_switchmode()
 
-            with self._hires_lock:
-                req = self._hires_queue.popleft() if self._hires_queue else None
+            req = self._next_request()
 
             if req:
                 if isinstance(req, StillRequest):

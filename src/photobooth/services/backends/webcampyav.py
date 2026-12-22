@@ -256,8 +256,7 @@ class WebcamPyavBackend(AbstractBackend):
                 try:
                     with closing(self.frame_generator(input_device, input_stream)) as packets:
                         for packet in packets:
-                            with self._hires_lock:
-                                req = self._hires_queue.popleft() if self._hires_queue else None
+                            req = self._next_request()
 
                             # hires
                             if req:

@@ -186,8 +186,7 @@ class Gphoto2Backend(AbstractBackend):
         preview_failcounter = 0
 
         while not self._stop_event.is_set():  # repeat until stopped
-            with self._hires_lock:
-                req = self._hires_queue.popleft() if self._hires_queue else None
+            req = self._next_request()
 
             if req:
                 if isinstance(req, StillRequest):
@@ -208,9 +207,9 @@ class Gphoto2Backend(AbstractBackend):
                             self._camera.trigger_capture()
                         except gp.GPhoto2Error as exc:
                             logger.critical(f"error capture! check logs for errors. {exc}")
+                            req.fail(exc)
 
-                            # try again in next loop
-                            time.sleep(0.6)  # if it fails before next round, wait little because it might fail fast again
+                            self._stop_event.wait(0.6)  # wait little before the next command because it might fail fast again
                             continue
 
                     # empty the event queue, needed in case of RAW+JPG shooting usually.
@@ -246,9 +245,9 @@ class Gphoto2Backend(AbstractBackend):
                     # check if a file was found. if no, maybe capture failed or
                     if file_to_download is None:
                         logger.critical("no capture or no jpeg captured! shooting in raw-only mode?")
+                        req.fail(RuntimeError("no jpeg captured, shooting in raw-only mode?"))
 
-                        # try again in next loop
-                        time.sleep(0.6)  # if it fails before next round, wait little because it might fail fast again
+                        self._stop_event.wait(0.6)  # wait little before the next command because it might fail fast again
                         continue
 
                     # read from camera
@@ -271,9 +270,9 @@ class Gphoto2Backend(AbstractBackend):
                         if filepath is not None:
                             filepath.unlink(missing_ok=True)
                         logger.critical(f"error reading camera file! check logs for errors. {exc}")
+                        req.fail(exc)
 
-                        # try again in next loop
-                        time.sleep(0.6)  # if it fails before next round, wait little because it might fail fast again
+                        self._stop_event.wait(0.6)  # wait little before the next command because it might fail fast again
                         continue
                     except Exception:
                         if filepath is not None:
