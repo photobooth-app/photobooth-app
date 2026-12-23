@@ -5,6 +5,7 @@ from typing import LiteralString
 from pydantic import BaseModel, ConfigDict, Field
 
 from .. import action_ids as ids
+from .. import messages
 from ..baseconfig import SaveIssue, new_item_default
 from ..enabled_if import enabled_if
 from ..models.trigger import BCM_PATTERN, GpioTrigger, KeyboardTrigger, UiTrigger
@@ -45,25 +46,21 @@ class GroupTriggers(BaseModel):
                 continue
             pin = binding.pin.strip()
             if not re.fullmatch(BCM_PATTERN, pin):
-                errors[i] = "Choose a BCM pin number from 0 to 27."
+                errors[i] = messages.GPIO_PIN_INVALID
                 continue
             if binding.action_id in ids.SYSTEM and binding.trigger_on != "longpress":
-                errors[i] = "System controls require longpress."
+                errors[i] = messages.GPIO_SYSTEM_LONGPRESS
             previous = pins.setdefault(pin, [])
             for j in previous:
                 other = self.gpio[j]
                 pair = {binding.action_id, other.action_id}
                 if pair.intersection(ids.SYSTEM):
-                    errors[i] = errors[j] = "System controls require a dedicated GPIO pin."
+                    errors[i] = errors[j] = messages.GPIO_SYSTEM_DEDICATED_PIN
                 elif binding.trigger_on == other.trigger_on or (pin in holds and "longpress" not in (binding.trigger_on, other.trigger_on)):
                     # Only capture and job control run in mutually exclusive states.
                     if (binding.action_id in ids.JOB) != (other.action_id in ids.JOB) and not pair.intersection(share_ids):
                         continue
-                    errors[i] = errors[j] = (
-                        "This GPIO input is already assigned."
-                        if binding.trigger_on == other.trigger_on
-                        else "With longpress, choose either pressed or released for the short press."
-                    )
+                    errors[i] = errors[j] = messages.GPIO_PIN_ASSIGNED if binding.trigger_on == other.trigger_on else messages.GPIO_LONGPRESS_PAIR
             previous.append(i)
         return errors
 
@@ -82,21 +79,21 @@ class GroupTriggers(BaseModel):
                 if binding.action_id not in targets and not (
                     isinstance(binding, GpioTrigger) and (binding.action_id in ids.SYSTEM or binding.action_id in ids.JOB)
                 ):
-                    yield SaveIssue((*path, "action_id"), "Choose an existing action.")
+                    yield SaveIssue((*path, "action_id"), messages.TRIGGER_ACTION_MISSING)
                 if not binding.enabled:
                     continue
                 if isinstance(binding, UiTrigger):
                     if not (binding.title.strip() or binding.icon.strip()):
-                        yield SaveIssue((*path, "title"), "Provide a button label or icon.", ((*path, "icon"), (*path, "enabled")))
+                        yield SaveIssue((*path, "title"), messages.TRIGGER_LABEL_MISSING, ((*path, "icon"), (*path, "enabled")))
                     continue
                 if isinstance(binding, GpioTrigger):
                     if index in errors:
                         yield SaveIssue((*path, "pin"), errors[index], ((group,),))
                     continue
                 if not binding.keycode:
-                    yield SaveIssue((*path, "keycode"), "Choose a key.", ((*path, "enabled"),))
+                    yield SaveIssue((*path, "keycode"), messages.TRIGGER_KEY_MISSING, ((*path, "enabled"),))
                 elif binding.keycode in seen:
-                    yield SaveIssue((*path, "keycode"), "This input is already assigned to an enabled trigger.", ((group,),))
+                    yield SaveIssue((*path, "keycode"), messages.TRIGGER_INPUT_ASSIGNED, ((group,),))
                 seen.add(binding.keycode)
 
 

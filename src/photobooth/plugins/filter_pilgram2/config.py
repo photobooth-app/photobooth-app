@@ -5,6 +5,7 @@ from pydantic_settings import SettingsConfigDict
 
 from ... import CONFIG_PATH
 from ...services.config.baseconfig import BaseConfig
+from ...services.config.ui_labels import ui_labels
 
 available_filter = Literal[
     "_1977",
@@ -55,6 +56,7 @@ class FilterPilgram2Config(BaseConfig):
         title="Filter Stage Pilgram2 Plugin Config",
         json_file=f"{CONFIG_PATH}plugin_filter_pilgram2.json",
         env_prefix="filter-pilgram2-",
+        json_schema_extra=ui_labels("Pilgram2 Filter", add_userselectable_filter="Offer to Users", userselectable_filter="Selectable Filters"),
     )
 
     add_userselectable_filter: bool = Field(

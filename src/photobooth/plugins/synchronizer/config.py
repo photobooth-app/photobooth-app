@@ -9,6 +9,7 @@ from pydantic_settings import SettingsConfigDict
 from ... import CONFIG_PATH
 from ...services.config.baseconfig import BaseConfig, new_item_default
 from ...services.config.enabled_if import enabled_if
+from ...services.config.ui_labels import ui_labels
 
 hostname = node() if node() != "" else "localhost"
 
@@ -185,6 +186,9 @@ class SynchronizerConfig(BaseConfig):
         title="Synchronizer and Share-Link Generation",
         json_file=f"{CONFIG_PATH}plugin_synchronizer.json",
         env_prefix="synchronizer-",
+        json_schema_extra=ui_labels(
+            "Synchronizer", common="Common", rclone_config="Rclone", remotes="Remotes", ondemandshareconfig="On-Demand Share"
+        ),
     )
 
     common: Common = Common()

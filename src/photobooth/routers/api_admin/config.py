@@ -7,6 +7,7 @@ from pydantic_core import ValidationError
 
 from ...container import container
 from ...services.config.action_ids import ACTION_SOURCES
+from ...services.config.translation import translate_message
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/config", tags=["admin", "config"])
@@ -17,14 +18,19 @@ def api_get_configurables():
     return container.config_service.list_configurables()
 
 
+@router.get("/labels")
+def api_get_config_labels(lang: str | None = None):
+    return container.config_service.get_labels(lang)
+
+
 @router.delete("/{configurable}")
 def api_reset_config(configurable: str):
     container.config_service.reset(configurable)
 
 
 @router.get("/{configurable}/schema")
-def api_get_config_schema(configurable: str):
-    return container.config_service.get_schema(configurable)
+def api_get_config_schema(configurable: str, lang: str | None = None):
+    return container.config_service.get_schema(configurable, lang)
 
 
 @router.get("/{configurable}")
@@ -33,7 +39,7 @@ def api_get_config_current_active(configurable: str):
 
 
 @router.patch("/{configurable}")
-def api_post_config_current(configurable: str, updated_config: dict[str, Any], reload: bool = False):
+def api_post_config_current(configurable: str, updated_config: dict[str, Any], reload: bool = False, lang: str | None = None):
     """Update the configuration for appconfig (configurable=app) or a plugin (example configurable="photobooth.plugins.gpio_lights")
     The configuration is persisted also after update.
     updated_config is a generic type valid to receive json objects instead of a pydantic model because depending on the configurable
@@ -41,6 +47,7 @@ def api_post_config_current(configurable: str, updated_config: dict[str, Any], r
 
     Args:
         configurable (str): app for appconfig, otherwise str with plugin name to update the config for. Defaults to None.
+        lang (str): language of the messages if the config is rejected, for example de-DE.
         updated_config (dict[str, Any]): valid json that is validated against appconfig or plugin config pydantic models
     """
 
@@ -76,7 +83,10 @@ def api_post_config_current(configurable: str, updated_config: dict[str, Any], r
     try:
         container.config_service.validate_and_set_current_and_persist(configurable, updated_config)
     except ValidationError as exc:
-        raise RequestValidationError(exc.errors()) from exc
+        errors = exc.errors()
+        for error in errors:
+            error["msg"] = translate_message(error["msg"], lang)
+        raise RequestValidationError(errors) from exc
 
     if reload:
         logger.info("reload parameter is set, so all registered services are reloaded now. This may take some time...")

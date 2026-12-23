@@ -18,10 +18,12 @@ from pydantic import (
 from pydantic_settings import SettingsConfigDict
 
 from ... import CONFIG_PATH
+from ...services.config import messages
 from ...services.config.baseconfig import BaseConfig, SaveIssue
 from ...services.config.enabled_if import enabled_if
 from ...services.config.file_suggestions import ImageFile, OptionalImageFile
 from ...services.config.serializer import contextual_serializer_password
+from ...services.config.ui_labels import ui_labels
 from .models import ModelId
 
 MAX_REFERENCE_IMAGES = 3
@@ -393,6 +395,7 @@ class FilterAiRestylerConfig(BaseConfig):
         title="Filter Stage AI Restyler Plugin Config",
         json_file=f"{CONFIG_PATH}plugin_filter_ai_restyler.json",
         env_prefix="filter-ai-restyler-",
+        json_schema_extra=ui_labels("AI Style Filter", common="Common", provider="Provider", styles="Styles"),
     )
 
     common: Common = Common()
@@ -418,9 +421,7 @@ class FilterAiRestylerConfig(BaseConfig):
 
     def save_issues(self) -> Iterator[SaveIssue]:
         if self.common.enabled and isinstance(self.provider, ComfyUIProviderConfig) and not self.provider.workflow_file:
-            yield SaveIssue(
-                ("provider", "workflow_file"), "Choose a workflow file to use ComfyUI.", (("common", "enabled"), ("provider", "provider_type"))
-            )
+            yield SaveIssue(("provider", "workflow_file"), messages.WORKFLOW_FILE_MISSING, (("common", "enabled"), ("provider", "provider_type")))
 
     def get_style(self, style_id: str) -> AiStyle:
         for style in self.styles:

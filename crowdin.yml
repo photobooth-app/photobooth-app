@@ -1,0 +1,17 @@
+# Translation of the configuration titles, descriptions and messages. Same Crowdin project as the frontend.
+"project_id": "647442"
+"api_token_env": CROWDIN_PERSONAL_TOKEN
+"base_path": "."
+"base_url": "https://api.crowdin.com"
+
+"preserve_hierarchy": true
+
+files: [
+    {
+      # written by: uv run python -m photobooth.services.config.translation_export
+      "source": "/src/photobooth/services/config/locales/en-US.json",
+      "translation": "/src/photobooth/services/config/locales/%locale%.json",
+      # keys name the field, so a reworded text keeps its translation until it is reviewed
+      "update_option": "update_as_unapproved",
+    },
+  ]

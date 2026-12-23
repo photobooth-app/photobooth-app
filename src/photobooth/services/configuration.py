@@ -38,9 +38,14 @@ class ConfigurationService(BaseService):
         configurable_elements = ["app"] + self._pms.list_configurable_plugins()
         return configurable_elements
 
-    def get_schema(self, configurable: str):
+    def get_schema(self, configurable: str, language: str | None = None):
         appconfig_or_plugin_config = self._get_appconfig_or_pluginconfig(configurable)
-        return appconfig_or_plugin_config.get_schema()
+        return appconfig_or_plugin_config.get_schema(language)
+
+    def get_labels(self, language: str | None = None) -> dict[str, str]:
+        """Names of the configurables for the navigation, those without a label are left out."""
+        schemas = {name: self.get_schema(name, language) for name in self.list_configurables()}
+        return {name: label for name, schema in schemas.items() if (label := schema.get("ui_schema_extra", {}).get("label"))}
 
     def get_current(self, configurable: str, secrets_is_allowed: bool = False) -> dict[str, Any]:
         appconfig_or_plugin_config = self._get_appconfig_or_pluginconfig(configurable)

@@ -4,6 +4,7 @@ from pydantic_settings import SettingsConfigDict
 from photobooth import CONFIG_PATH
 
 from ...services.config.baseconfig import BaseConfig
+from ...services.config.ui_labels import ui_labels
 from .models import HttpRequestParameters, TaskCommand, TaskHttpRequest
 
 
@@ -12,6 +13,9 @@ class CommanderConfig(BaseConfig):
         title="Commander Plugin Config",
         json_file=f"{CONFIG_PATH}plugin_commander.json",
         env_prefix="commander-",
+        json_schema_extra=ui_labels(
+            "Commander", enable_tasks_processing="Task Processing", tasks_httprequests="HTTP Tasks", tasks_commands="Command Tasks"
+        ),
     )
 
     enable_tasks_processing: bool = Field(

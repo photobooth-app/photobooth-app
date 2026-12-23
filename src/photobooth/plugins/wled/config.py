@@ -4,6 +4,7 @@ from pydantic_settings import SettingsConfigDict
 from ... import CONFIG_PATH
 from ...services.config.baseconfig import BaseConfig
 from ...services.config.enabled_if import enabled_if
+from ...services.config.ui_labels import ui_labels
 
 
 class Common(BaseModel):
@@ -30,6 +31,7 @@ class WledConfig(BaseConfig):
         title="WLED Plugin Config",
         json_file=f"{CONFIG_PATH}plugin_wled.json",
         env_prefix="wled-",
+        json_schema_extra=ui_labels("WLED", common="Common"),
     )
 
     common: Common = Common()

@@ -6,6 +6,7 @@ from pydantic_settings import SettingsConfigDict
 from ... import CONFIG_PATH
 from ...services.config.baseconfig import BaseConfig
 from ...services.config.enabled_if import enabled_if
+from ...services.config.ui_labels import ui_labels
 
 Events = Literal["on@countdown_start", "on@start", "off@after_capture", "off@after_finished"]
 
@@ -39,6 +40,7 @@ class GpioLightsConfig(BaseConfig):
         title="GPIO Lights Plugin Config",
         json_file=f"{CONFIG_PATH}plugin_gpiolights.json",
         env_prefix="gpiolights-",
+        json_schema_extra=ui_labels("GPIO Lights", enabled="Enabled", gpio_lights="Lights"),
     )
 
     enabled: bool = Field(

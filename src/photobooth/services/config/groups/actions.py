@@ -5,7 +5,7 @@ from typing import Generic, TypeVar
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeFloat, PositiveInt
 from pydantic_extra_types.color import Color
 
-from .. import action_ids
+from .. import action_ids, messages
 from ..baseconfig import SaveIssue, new_item_default
 from ..enabled_if import enabled_if
 from ..file_suggestions import OptionalImageFile
@@ -103,14 +103,14 @@ def _element_issues(field: str, elements: list[CanvasElement]) -> Iterator[SaveI
     for index, element in enumerate(elements):
         if isinstance(element, ImageElementConfig):
             if not element.image:
-                yield SaveIssue((field, index, "image"), "Choose an image for this element.", ((field + "_enable",),))
+                yield SaveIssue((field, index, "image"), messages.ELEMENT_IMAGE_MISSING, ((field + "_enable",),))
         elif element.text and not element.font:
-            yield SaveIssue((field, index, "font"), "Choose a font for this text.", ((field + "_enable",), (field, index, "text")))
+            yield SaveIssue((field, index, "font"), messages.ELEMENT_FONT_MISSING, ((field + "_enable",), (field, index, "text")))
 
 
 def _watermark_issues(watermark: Watermark) -> Iterator[SaveIssue]:
     if watermark.enable and not watermark.image:
-        yield SaveIssue(("watermark", "image"), "Choose a watermark image or disable the watermark.", (("watermark", "enable"),))
+        yield SaveIssue(("watermark", "image"), messages.WATERMARK_IMAGE_MISSING, (("watermark", "enable"),))
 
 
 class SingleImageProcessing(BaseModel):
@@ -168,9 +168,9 @@ class SingleImageProcessing(BaseModel):
 
     def save_issues(self) -> Iterator[SaveIssue]:
         if self.img_background_enable and not self.img_background_file:
-            yield SaveIssue(("img_background_file",), "Choose a background image or disable the background.", (("img_background_enable",),))
+            yield SaveIssue(("img_background_file",), messages.BACKGROUND_IMAGE_MISSING, (("img_background_enable",),))
         if self.img_frame.enable and not self.img_frame.image:
-            yield SaveIssue(("img_frame", "image"), "Choose a frame image or disable the frame.", (("img_frame", "enable"),))
+            yield SaveIssue(("img_frame", "image"), messages.FRAME_IMAGE_MISSING, (("img_frame", "enable"),))
         if self.elements_enable:
             yield from _element_issues("elements", self.elements)
         yield from _watermark_issues(self.watermark)
@@ -178,7 +178,7 @@ class SingleImageProcessing(BaseModel):
 
 def _capture_issues(processing: "CollageProcessing | AnimationProcessing") -> Iterator[SaveIssue]:
     if not any(slot.predefined_image is None for slot in processing.merge_definition):
-        yield SaveIssue(("merge_definition",), "Add at least one camera capture without a predefined image.")
+        yield SaveIssue(("merge_definition",), messages.CAPTURE_MISSING)
 
 
 class CollageProcessing(BaseModel):
@@ -292,15 +292,13 @@ class CollageProcessing(BaseModel):
         if self.capture_img_background_enable and not self.capture_img_background_file:
             yield SaveIssue(
                 ("capture_img_background_file",),
-                "Choose a capture background image or disable the background.",
+                messages.CAPTURE_BACKGROUND_IMAGE_MISSING,
                 (("capture_img_background_enable",),),
             )
         if self.canvas_img_background_enable and not self.canvas_img_background_file:
-            yield SaveIssue(
-                ("canvas_img_background_file",), "Choose a canvas background image or disable the background.", (("canvas_img_background_enable",),)
-            )
+            yield SaveIssue(("canvas_img_background_file",), messages.CANVAS_BACKGROUND_IMAGE_MISSING, (("canvas_img_background_enable",),))
         if self.canvas_img_front_enable and not self.canvas_img_front_file:
-            yield SaveIssue(("canvas_img_front_file",), "Choose a foreground image or disable the foreground.", (("canvas_img_front_enable",),))
+            yield SaveIssue(("canvas_img_front_file",), messages.CANVAS_FOREGROUND_IMAGE_MISSING, (("canvas_img_front_enable",),))
         if self.canvas_elements_enable:
             yield from _element_issues("canvas_elements", self.canvas_elements)
         yield from _watermark_issues(self.watermark)

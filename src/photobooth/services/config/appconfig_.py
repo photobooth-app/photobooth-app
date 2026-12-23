@@ -11,6 +11,7 @@ from pydantic import Field, PrivateAttr
 from pydantic_settings import SettingsConfigDict
 
 from ... import CONFIG_PATH
+from . import messages
 from .action_ids import CAPTURE_TYPES, UnknownActionError
 from .baseconfig import BaseConfig, SaveIssue
 from .config_id import ConfigId
@@ -23,6 +24,7 @@ from .groups.share import GroupShare
 from .groups.triggers import GroupTriggers, default_triggers
 from .groups.uisettings import GroupUiSettings
 from .migrations import AppJsonSource
+from .ui_labels import ui_labels
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +43,20 @@ class AppConfig(BaseConfig):
     5 The default field values for the Settings model.
     """
 
-    model_config = SettingsConfigDict(json_file=f"{CONFIG_PATH}config.json")
+    model_config = SettingsConfigDict(
+        json_file=f"{CONFIG_PATH}config.json",
+        json_schema_extra=ui_labels(
+            "App",
+            common="Common",
+            actions="Actions",
+            share="Share",
+            triggers="Triggers",
+            mediaprocessing="Media Processing",
+            uisettings="User Interface",
+            cameras="Cameras",
+            misc="Miscellaneous",
+        ),
+    )
 
     _processed_at: datetime = PrivateAttr(default_factory=datetime.now)  # private attributes
 
@@ -80,7 +95,7 @@ class AppConfig(BaseConfig):
         for kind, actions in self.action_lists():
             if any(registry[action.id] is None for action in actions):
                 path = ("share", "actions") if kind == "share" else ("actions", kind)
-                yield SaveIssue(path, "Action IDs must be unique across capture and share actions.")
+                yield SaveIssue(path, messages.ACTION_IDS_UNIQUE)
         targets = {key: entry[0] for key, entry in registry.items() if entry}
         for issue in self.triggers.save_issues(targets):
             yield issue.prefixed("triggers")
@@ -88,7 +103,7 @@ class AppConfig(BaseConfig):
         if overlay.enable and not overlay.image:
             yield SaveIssue(
                 ("uisettings", "livestream_frameoverlay", "image"),
-                "Choose a frame image or disable the overlay.",
+                messages.FRAME_OVERLAY_IMAGE_MISSING,
                 (("uisettings", "livestream_frameoverlay", "enable"),),
             )
 

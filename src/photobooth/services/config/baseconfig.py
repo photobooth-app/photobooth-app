@@ -8,6 +8,7 @@ import os
 import shutil
 import tempfile
 from collections.abc import Callable, Iterable
+from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
 from typing import Any, ClassVar, LiteralString, NamedTuple
@@ -16,6 +17,8 @@ import jsonref
 from pydantic import BaseModel
 from pydantic_core import InitErrorDetails, PydanticCustomError, ValidationError
 from pydantic_settings import BaseSettings, JsonConfigSettingsSource, PydanticBaseSettingsSource, SettingsConfigDict
+
+from .translation import config_prefix, translate_schema, translator
 
 logger = logging.getLogger(__name__)
 
@@ -97,9 +100,13 @@ class BaseConfig(BaseSettings):
     ) -> tuple[PydanticBaseSettingsSource, ...]:
         return (init_settings, cls.json_source(settings_cls), dotenv_settings, env_settings, file_secret_settings)
 
-    def get_schema(self):
+    def get_schema(self, language: str | None = None):
         """Inline references for JSON Forms, retaining field metadata beside $ref."""
-        schema = jsonref.replace_refs(self.model_json_schema(), merge_props=True, proxies=False)
+        schema = self.model_json_schema()
+        if language:
+            schema = deepcopy(schema)
+            translate_schema(schema, config_prefix(type(self)), translator(language))
+        schema = jsonref.replace_refs(schema, merge_props=True, proxies=False)
         _clean_defaults(schema)
         return schema
 

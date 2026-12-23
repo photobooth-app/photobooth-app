@@ -9,6 +9,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt
 
+from .. import messages
 from ..baseconfig import SaveIssue, new_item_default
 from ..config_id import ConfigId
 from ..enabled_if import enabled_if
@@ -487,12 +488,12 @@ class GroupCameras(BaseModel):
     def save_issues(self) -> Iterator[SaveIssue]:
         ids = {backend.id for backend in self.group_backends}
         if len(ids) != len(self.group_backends):
-            yield SaveIssue(("group_backends",), "Camera backend IDs must be unique.")
+            yield SaveIssue(("group_backends",), messages.CAMERA_BACKEND_IDS_UNIQUE)
         enabled = {backend.id for backend in self.group_backends if backend.enabled}
         if not enabled:
-            yield SaveIssue(("group_backends",), "Enable at least one camera backend.")
+            yield SaveIssue(("group_backends",), messages.CAMERA_BACKEND_NONE_ENABLED)
             return
         for role in _ROLES:
             field = f"backend_{role}_id"
             if getattr(self, field) not in enabled:
-                yield SaveIssue((field,), "Choose an enabled camera backend.", (("group_backends",),))
+                yield SaveIssue((field,), messages.CAMERA_BACKEND_NOT_ENABLED, (("group_backends",),))
