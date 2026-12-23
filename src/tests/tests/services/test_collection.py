@@ -63,6 +63,16 @@ def test_add_item_filedoesntexist(cs: MediacollectionService):
     assert count_before == cs.count()
 
 
+def test_get_item_latest_skips_hidden_items(cs: MediacollectionService):
+    visible = dummy_mediaitem()
+    hidden = dummy_mediaitem()
+    hidden.show_in_gallery = False
+    cs.add_item(visible)
+    cs.add_item(hidden)
+
+    assert cs.get_item_latest().id == visible.id
+
+
 def test_update_item_increments_revision(cs: MediacollectionService):
     dummy_item = dummy_mediaitem()
     cs.add_item(dummy_item)

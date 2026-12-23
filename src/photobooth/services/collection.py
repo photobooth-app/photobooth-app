@@ -134,9 +134,10 @@ class MediacollectionService(BaseService):
         return item
 
     def get_item_latest(self) -> Mediaitem:
+        """latest item visible in the gallery, so sharing/printing the latest never picks a hidden capture."""
         try:
             with Session(engine) as session:
-                return session.scalars(select(Mediaitem).order_by(Mediaitem.rowid.desc()).limit(1)).one()
+                return session.scalars(select(Mediaitem).where(Mediaitem.show_in_gallery).order_by(Mediaitem.rowid.desc()).limit(1)).one()
         except NoResultFound as exc:
             raise FileNotFoundError("could not find an item") from exc
 
