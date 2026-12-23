@@ -3,6 +3,7 @@ Handle all media collection related functions
 """
 
 import logging
+from pathlib import Path
 from uuid import UUID
 
 from sqlalchemy import select
@@ -22,6 +23,10 @@ from .sse import sse_service
 from .sse.sse_ import SseEventDbInsert, SseEventDbRemove, SseEventDbUpdate
 
 logger = logging.getLogger(__name__)
+
+
+def _media_files(item: Mediaitem) -> list[Path]:
+    return [item.processed, item.captured_original] if item.captured_original else [item.processed]
 
 
 class MediacollectionService(BaseService):
@@ -87,7 +92,7 @@ class MediacollectionService(BaseService):
         self.cache.delete_item(item.id)
         self.fs.delete_item(item, appconfig.common.users_delete_to_recycle_dir)
 
-        pluggy_pm.hook.collection_files_deleted(files=[item.processed])
+        pluggy_pm.hook.collection_files_deleted(files=_media_files(item))
 
         # # and remove from client db collection so gallery is up to date.
         # event is even sent if not show_in_gallery, client needs to sort things out
@@ -107,7 +112,7 @@ class MediacollectionService(BaseService):
         logger.info("cache cleared")
 
         if existing_items:
-            pluggy_pm.hook.collection_files_deleted(files=[item.processed for item in existing_items])
+            pluggy_pm.hook.collection_files_deleted(files=[file for item in existing_items for file in _media_files(item)])
             for item in existing_items:
                 sse_service.dispatch_event(SseEventDbRemove(mediaitem=MediaitemPublic.model_validate(item)))
 

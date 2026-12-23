@@ -86,13 +86,23 @@ def test_update_item_nochange_not_increment_revision(cs: MediacollectionService)
     assert dummy_item.revision == revision_before_update
 
 
-def test_delete_item(cs: MediacollectionService):
+@pytest.mark.parametrize("with_original", [True, False])
+def test_delete_item(cs: MediacollectionService, with_original: bool):
     dummy_item = dummy_mediaitem()
+    if not with_original:
+        assert dummy_item.captured_original
+        dummy_item.captured_original.unlink()
+        dummy_item.captured_original = None
     cs.add_item(dummy_item)
     count_before = cs.count()
 
-    cs.delete_item(dummy_item)
+    with patch("photobooth.services.collection.pluggy_pm.hook.collection_files_deleted") as deleted:
+        cs.delete_item(dummy_item)
 
+    expected = [dummy_item.processed]
+    if with_original:
+        expected.append(dummy_item.captured_original)
+    deleted.assert_called_once_with(files=expected)
     assert count_before - 1 == cs.count()
 
 
@@ -164,7 +174,10 @@ def test_clear_all_notifies_plugins_and_sse_and_preserves_tmp(cs: Mediacollectio
 
         assert tmp_sentinel.is_file()
         mock_hook.assert_called_once()
-        assert item.processed in mock_hook.call_args.kwargs["files"]
+        files = mock_hook.call_args.kwargs["files"]
+        assert item.processed in files
+        assert item.captured_original in files
+        assert None not in files
         removed_ids = [call.args[0].mediaitem.id for call in mock_sse.call_args_list if isinstance(call.args[0], SseEventDbRemove)]
         assert item.id in removed_ids
     finally:

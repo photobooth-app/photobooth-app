@@ -1,5 +1,6 @@
 import time
 from pathlib import Path, PureWindowsPath
+from threading import Event
 from typing import cast
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
@@ -264,6 +265,46 @@ def test_immediateSnycPipeline_skip_delete_op_when_upload_only_is_enabled():
     assert isinstance(queued_job.operation, DeleteOperation)
     assert queued_job.operation.dst_fs == "sync:"
     assert queued_job.operation.dst_remote == "archive/media/test.jpg"
+
+
+def test_immediate_delete_waits_for_upload_to_same_destination():
+    from photobooth.plugins.synchronizer.types import TaskCopy
+
+    remote = RemoteConfig(enabled=True, name="sync:", subdir="", shareconfig=ShareConfig())
+    rclone = MagicMock()
+    pipeline = ThreadedImmediateSyncPipeline(rclone, [remote], max_concurrency=2)
+    original = Path("media/camera_original/test.jpg")
+    other = Path("media/processed_full/test.jpg")
+    uploading, resume, other_deleted, original_deleted = Event(), Event(), Event(), Event()
+    operations = []
+
+    def upload(op):
+        uploading.set()
+        assert resume.wait(5)
+        operations.append("uploaded")
+
+    def delete(fs, path):
+        if path == original.as_posix():
+            operations.append("deleted")
+            original_deleted.set()
+        elif path == other.as_posix():
+            other_deleted.set()
+
+    rclone.deletefile.side_effect = delete
+    with patch.object(pipeline, "_copyfile", side_effect=upload):
+        try:
+            pipeline.submit(TaskCopy(original))
+            assert uploading.wait(5)
+            pipeline.submit(TaskDelete(original), priority=19)
+            pipeline.submit(TaskDelete(other), priority=20)
+            assert other_deleted.wait(5)
+            assert not original_deleted.is_set()
+            resume.set()
+            assert original_deleted.wait(5)
+            assert operations == ["uploaded", "deleted"]
+        finally:
+            resume.set()
+            pipeline.stop()
 
 
 def test_regularSync_uses_copy_for_upload_only_remotes():

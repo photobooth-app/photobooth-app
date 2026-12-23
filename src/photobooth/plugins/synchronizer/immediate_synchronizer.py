@@ -3,6 +3,7 @@ import logging
 import random
 import threading
 import time
+from collections import deque
 from dataclasses import dataclass, field
 from pathlib import Path
 from queue import Empty, PriorityQueue
@@ -52,6 +53,7 @@ class ThreadedImmediateSyncPipeline:
 
         self.results: dict[int, JobResult] = {}
         self._job_counter = itertools.count()
+        self._by_destination: dict[tuple[str, str], deque[PrioritizedJob]] = {}
 
         self._lock = threading.Lock()
         self._stop_event = threading.Event()
@@ -106,13 +108,16 @@ class ThreadedImmediateSyncPipeline:
             else:
                 continue
 
-            job_id = next(self._job_counter)
-            job = PrioritizedJob(priority=priority, job_id=job_id, operation=op, remote_subdir=r.subdir)
-
             with self._lock:
+                job_id = next(self._job_counter)
+                job = PrioritizedJob(priority=priority, job_id=job_id, operation=op, remote_subdir=r.subdir)
                 self.results[job_id] = JobResult(JobStatus.PENDING, 0, None)
 
-            self.queue.put(job)
+                # Only the first job per destination is runnable. A delete must not overtake an upload.
+                jobs = self._by_destination.setdefault((op.dst_fs, op.dst_remote), deque())
+                jobs.append(job)
+                if len(jobs) == 1:
+                    self.queue.put(job)
 
     def _copyfile(self, op: CopyOperation):
         """Copy the file, there is no time limit so also large files can be transferred. Aborted if stop is requested."""
@@ -195,7 +200,14 @@ class ThreadedImmediateSyncPipeline:
 
                     self._stop_event.wait(self.retry_delay + random.uniform(0, 0.5))
 
-            # at this point all failed...
-            if not success:
-                with self._lock:
+            with self._lock:
+                if not success:
                     self.results[job.job_id] = JobResult(JobStatus.FAILED, attempts, last_error or "max retries exceeded")
+
+                destination = (job.operation.dst_fs, job.operation.dst_remote)
+                jobs = self._by_destination[destination]
+                jobs.popleft()
+                if jobs:
+                    self.queue.put(jobs[0])
+                else:
+                    del self._by_destination[destination]

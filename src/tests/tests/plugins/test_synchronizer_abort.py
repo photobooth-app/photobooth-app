@@ -108,6 +108,35 @@ def test_stop_leaves_no_incomplete_file(synchronizer: Synchronizer, remote: tupl
     assert _files(target) == {}
 
 
+def test_immediate_delete_preserves_copy_only_backup(tmp_path: Path, synchronizer: Synchronizer):
+    assert synchronizer._rclone_client
+    mirror, backup = tmp_path / "mirror", tmp_path / "backup"
+    remotes = []
+    for target in (mirror, backup):
+        target.mkdir()
+        remotes.append(
+            RemoteConfig(enabled=True, name=f"{target.as_posix()}/", subdir="", copy_only_mode=target == backup, shareconfig=ShareConfig())
+        )
+
+    pipeline = ThreadedImmediateSyncPipeline(synchronizer._rclone_client, remotes)
+    synchronizer._immediate_pipeline = pipeline
+    files = [Path("media/camera_original/photo.jpg"), Path("media/processed_full/photo.jpg")]
+    for file in files:
+        file.parent.mkdir()
+        file.write_bytes(b"image")
+    synchronizer.collection_files_added(files, priority_modifier=0)
+    _wait_until(lambda: pipeline.get_stats().finished == 4)
+    expected = {file.as_posix(): 5 for file in files}
+    assert _files(mirror) == _files(backup) == expected
+
+    for file in files:
+        file.unlink()
+    synchronizer.collection_files_deleted(files)
+    _wait_until(lambda: pipeline.get_stats().finished == 6)
+    assert _files(mirror) == {}
+    assert _files(backup) == expected
+
+
 def test_immediate_copies_completely_and_reports_failure(tmp_path: Path, synchronizer: Synchronizer):
     assert synchronizer._rclone_client
     target = tmp_path / "remote"
