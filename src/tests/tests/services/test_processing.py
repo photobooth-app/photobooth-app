@@ -1,12 +1,17 @@
 import logging
 import time
 from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
+from unittest.mock import Mock, patch
 
 import pytest
 from PIL import Image
 
 from photobooth.appconfig import appconfig
 from photobooth.container import Container, container
+from photobooth.services.processing import ACTION_TO_MODEL, ProcessingMachine, ProcessingService
+from photobooth.utils.exceptions import ProcessMachineOccupiedError
 
 from ..util import block_until_device_is_running, video_duration
 
@@ -28,6 +33,62 @@ def _container() -> Generator[Container, None, None]:
 def wait_for_user_input_requested():
     if not container.processing_service._external_cmd_required.wait(timeout=5):
         raise RuntimeError("waiting for user input not within timeout")
+
+
+def test_parallel_triggers_only_start_one_job():
+    service = ProcessingService(Mock(), Mock(), Mock())
+    action_id = appconfig.actions.image[0].id
+    constructing = Event()
+    resume = Event()
+    processing = Event()
+    finish = Event()
+    model = Mock()
+    machine = model._status_sm
+    machine.configuration = [ProcessingMachine.start]
+
+    def build_model(**kwargs):
+        constructing.set()
+        assert resume.wait(timeout=5)
+        return model
+
+    def advance(event):
+        processing.set()
+        assert finish.wait(timeout=5)
+        machine.configuration = [ProcessingMachine.finished]
+
+    machine.send.side_effect = advance
+    factory = Mock(side_effect=build_model)
+    with patch.dict(ACTION_TO_MODEL, image=factory), ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(service.trigger_action, action_id)
+        try:
+            assert constructing.wait(timeout=5)
+            assert service.is_occupied()
+            with pytest.raises(ProcessMachineOccupiedError):
+                service.trigger_action(action_id)
+            resume.set()
+            first.result(timeout=5)
+            assert processing.wait(timeout=5)
+            with pytest.raises(ProcessMachineOccupiedError):
+                service.trigger_action(action_id)
+        finally:
+            resume.set()
+            finish.set()
+
+        service.wait_until_job_finished()
+        factory.assert_called_once()
+        machine.send.assert_called_once_with("next")
+        assert not service.is_occupied()
+
+
+def test_failed_worker_start_releases_capture():
+    service = ProcessingService(Mock(), Mock(), Mock())
+    with patch("photobooth.services.processing.Thread.start", side_effect=RuntimeError("cannot start thread")):
+        with pytest.raises(RuntimeError, match="cannot start thread"):
+            service.trigger_action(appconfig.actions.image[0].id)
+
+    assert not service.is_occupied()
+    assert service._workflow_jobmodel is None
+    assert service._process_thread is None
 
 
 def test_capture(_container: Container):

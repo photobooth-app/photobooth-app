@@ -2,7 +2,7 @@ import logging
 from collections.abc import Mapping
 from queue import Empty, Full, Queue
 from threading import Event as threadingEvent
-from threading import Thread
+from threading import Lock, Thread
 from uuid import UUID
 
 from statemachine import Event, State
@@ -120,7 +120,7 @@ class ProcessingService(BaseService):
         self._mediacollection_service: MediacollectionService = mediacollection_service
         self._information_service: InformationService = information_service
 
-        # objects
+        self._job_lock = Lock()
         self._workflow_jobmodel: JobModelType | None = None
         self._process_thread: Thread | None = None
 
@@ -138,13 +138,7 @@ class ProcessingService(BaseService):
         super().stopped()
 
     def is_occupied(self) -> bool:
-        return self._workflow_jobmodel is not None
-
-    def _check_occupied(self):
-        if self.is_occupied():
-            # Job ongoing ⌛There is already a job running. Please wait until it finished.
-            sse_service.dispatch_event(SseEventTranslateableFrontendNotification(color="negative", message_key="processing.machine_occupied"))
-            raise ProcessMachineOccupiedError("bad request, only one request at a time!")
+        return self._job_lock.locked()
 
     def is_user_input_requested(self) -> bool:
         """if queue is initialized on _external_cmd_queue, a user request is waited for."""
@@ -170,10 +164,9 @@ class ProcessingService(BaseService):
         return event
 
     def _process_fun(self):
-        assert self._workflow_jobmodel
-        assert ProcessingMachine.start in self._workflow_jobmodel._status_sm.configuration
-
         try:
+            assert self._workflow_jobmodel
+            assert ProcessingMachine.start in self._workflow_jobmodel._status_sm.configuration
             while True:
                 current_state = next(iter(self._workflow_jobmodel._status_sm.configuration))
 
@@ -202,6 +195,7 @@ class ProcessingService(BaseService):
 
         finally:
             self._workflow_jobmodel = None
+            self._job_lock.release()
 
     def initial_emit(self, client: Client | None = None):
         # A reconnecting client may have missed the end of a job.
@@ -219,25 +213,30 @@ class ProcessingService(BaseService):
         action_type, action = appconfig.resolve_action(action_id)
         if action_type == "share":
             raise UnknownActionError(action_id)
-        ## preflight checks
-        self._check_occupied()
 
-        jobmodel = ACTION_TO_MODEL[action_type](
-            configuration_set=action,
-            acquisition_service=self._acquisition_service,
-        )
+        # Reserve the capture before building the model. Once started, the worker releases the lock.
+        if not self._job_lock.acquire(blocking=False):
+            sse_service.dispatch_event(SseEventTranslateableFrontendNotification(color="negative", message_key="processing.machine_occupied"))
+            raise ProcessMachineOccupiedError("bad request, only one request at a time!")
 
-        logger.info(f"trigger {action_type=}, {action_id=}, starting job model: {jobmodel=}")
-        self._workflow_jobmodel = jobmodel
+        try:
+            jobmodel = ACTION_TO_MODEL[action_type](
+                configuration_set=action,
+                acquisition_service=self._acquisition_service,
+            )
+            jobmodel._status_sm.add_listener(FrontendNotifierEventHooks())
+            jobmodel._status_sm.add_listener(PluginEventHooks())
+            jobmodel._status_sm.add_listener(DbListenter(self._mediacollection_service))
 
-        # add listener to the job
-        self._workflow_jobmodel._status_sm.add_listener(FrontendNotifierEventHooks())  # 1st listener executed,
-        self._workflow_jobmodel._status_sm.add_listener(PluginEventHooks())  # 2nd
-        self._workflow_jobmodel._status_sm.add_listener(DbListenter(self._mediacollection_service))  # 4rd, then machine, then model.
-
-        ## run in separate thread
-        self._process_thread = Thread(name="_processingservice_thread", target=self._process_fun, args=(), daemon=True)
-        self._process_thread.start()
+            logger.info(f"trigger {action_type=}, {action_id=}, starting job model: {jobmodel=}")
+            self._workflow_jobmodel = jobmodel
+            self._process_thread = Thread(name="_processingservice_thread", target=self._process_fun, daemon=True)
+            self._process_thread.start()
+        except Exception:
+            self._workflow_jobmodel = None
+            self._process_thread = None
+            self._job_lock.release()
+            raise
 
         self._information_service.stats_counter_increment(action_id, action_type)
 
