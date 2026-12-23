@@ -23,7 +23,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        python-version: ["3.11", "3.14"] # first and last supported
     
     steps:
       - uses: actions/checkout@v7
@@ -67,7 +67,7 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        python-version: ["3.13", "3.14"]
+        python-version: ["3.11", "3.14"] # first and last supported on win only
     steps:
       - uses: actions/checkout@v7
       - name: Set up Python and uv ${{ matrix.python-version }}
