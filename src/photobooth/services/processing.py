@@ -202,13 +202,13 @@ class ProcessingService(BaseService):
 
         finally:
             self._workflow_jobmodel = None
-            # send empty response to ui so it knows it's in idle again.
 
     def initial_emit(self, client: Client | None = None):
-        # on init if never a job ran, model could not be avail.
-        # if a job is currently running and during that a client connects, it will receive the self.model
+        # A reconnecting client may have missed the end of a job.
         jobmodel = self._workflow_jobmodel
-        if jobmodel:
+        if jobmodel is None:
+            sse_service.dispatch_event(SseEventProcessStateinfo(source=None, target=None, jobmodel=None), client=client)
+        else:
             current_state = next(iter(jobmodel._status_sm.configuration))
             sse_service.dispatch_event(
                 SseEventProcessStateinfo(source=current_state.id, target=current_state.id, jobmodel=jobmodel.export()),

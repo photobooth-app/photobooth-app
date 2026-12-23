@@ -78,11 +78,7 @@ async def test_sse_disconnect_and_reconnect(monkeypatch: pytest.MonkeyPatch):
     # Exercise an actual ASGI disconnect while the streaming response is open.
     monkeypatch.setattr("fastapi.routing._PING_INTERVAL", 0.05)
     monkeypatch.setattr(container.information_service, "initial_emit", lambda client=None: None)
-    monkeypatch.setattr(
-        container.processing_service,
-        "initial_emit",
-        lambda client=None: sse_service.dispatch_event(SseEventProcessStateinfo(source=None, target=None, jobmodel=None), client=client),
-    )
+    monkeypatch.setattr(container.processing_service, "_workflow_jobmodel", None)
 
     async def connect_and_disconnect():
         disconnect = asyncio.Event()
