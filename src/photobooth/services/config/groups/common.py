@@ -27,10 +27,11 @@ class GroupCommon(BaseModel):
 
     logging_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = Field(
         default="DEBUG",
-        description="Log verbosity. File is written to disk, and latest log is displayed also in UI.",
+        description="Log verbosity. Logs are written to disk, and the latest log is also shown in the UI.",
     )
 
     users_delete_to_recycle_dir: bool = Field(
+        title="Keep Deleted Files in Recycle Folder",
         default=True,
-        description="If enabled, the captured files are moved to the recycle directory instead permanently deleted. Accidentally deleted images can be restored by the admin manually. Please inform users about the fact that no capture is deleted, if you enable the function!",
+        description="If enabled, captured files are moved to the recycle directory instead of being permanently deleted. An admin can restore accidentally deleted images manually. If you enable this, please tell your users that deleted captures are still stored.",
     )

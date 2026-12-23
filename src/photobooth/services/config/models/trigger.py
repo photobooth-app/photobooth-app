@@ -69,5 +69,5 @@ class GpioTrigger(BaseTrigger):
     trigger_on: TriggerType = Field(
         default="pressed",
         json_schema_extra={"requiresLongpress": list(SYSTEM)},
-        description="With longpress on the same pin, a short press fires on release and a hold fires only longpress.",
+        description="If a long press is also assigned to this pin, the short press fires on release, and holding the button fires only the long press.",
     )

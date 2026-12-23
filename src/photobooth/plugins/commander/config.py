@@ -20,10 +20,11 @@ class CommanderConfig(BaseConfig):
 
     enable_tasks_processing: bool = Field(
         default=False,
-        description="Enable to process any of the defined tasks at all.",
+        description="Master switch for all tasks below.",
     )
 
     tasks_httprequests: list[TaskHttpRequest] = Field(
+        title="HTTP Tasks",
         description="Send HTTP requests.",
         default=[
             TaskHttpRequest(
@@ -38,6 +39,7 @@ class CommanderConfig(BaseConfig):
         ],
     )
     tasks_commands: list[TaskCommand] = Field(
+        title="Command Tasks",
         description="Run commands on the system the app is running on.",
         default=[
             TaskCommand(

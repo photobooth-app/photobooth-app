@@ -60,10 +60,12 @@ class FilterPilgram2Config(BaseConfig):
     )
 
     add_userselectable_filter: bool = Field(
+        title="Offer to Users",
         default=True,
-        description="Add userselectable filter to the list the user can choose from.",
+        description="Let users choose these filters.",
     )
     userselectable_filter: list[available_filter] = Field(
+        title="Selectable Filters",
         default=[f for f in get_args(available_filter)],
-        description="Select filter, the user can choose from. Even if unselected here, the filter is still available in the admin configuration.",
+        description="Select the filters users can choose from. Filters not selected here are still available in the admin configuration.",
     )

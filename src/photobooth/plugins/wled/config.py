@@ -12,7 +12,7 @@ class Common(BaseModel):
 
     enabled: bool = Field(
         default=False,
-        description="Enable WLED integration for user feedback during countdown and capture by LEDs.",
+        description="Use WLED LEDs to give feedback during countdown and capture.",
     )
     serial_port: str = Field(
         default="",
@@ -22,7 +22,7 @@ class Common(BaseModel):
 
     use_separate_thrill_presets: bool = Field(
         default=False,
-        description="Enable to distinguish the countdown preset for stills/video/multicamera jobs. This is useful if you have multiple cameras and show an animation directed to the lens of the camera. You need to add the presets 20, 21 and 22 to the WLED module. See documentation for more details and reference presets for download.",
+        description="Use separate countdown presets for photo, video and multicamera captures. This is useful if you have several cameras and the animation should point to the active lens. You need to add the presets 20, 21 and 22 to the WLED module. See the documentation for details and reference presets to download.",
     )
 
 

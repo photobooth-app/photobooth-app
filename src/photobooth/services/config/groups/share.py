@@ -23,22 +23,23 @@ class ShareProcessingParameters(BaseModel):
         default="copies",
         min_length=4,
         pattern=r"^[a-zA-Z0-9]+$",
-        description="Define the parameter key that is replaced in the command. Example: Set to 'copies' to replace {copies} in the command by the value.",
+        description="Name of the placeholder in the command. Example: set to 'copies' to replace {copies} in the command with the value.",
     )
     label: str = Field(
         default="Copies",
-        description="Label the field, displayed to the user.",
+        description="Field label shown to the user.",
     )
     ui_type: ParameterUiType = Field(
+        title="Input Type",
         default="int",
-        description="Display type of the parameter in the UI. 'int' displays ➕➖ buttons in the UI. 'input' displays an input box. This affects only the UI, all parameter are interpreted as strings.",
+        description="Display type of the parameter in the UI. 'int' shows ➕➖ buttons, 'input' shows an input box. This only affects the UI, all parameters are treated as strings.",
     )
     default: str = Field(
         default="1",
         description="Default value if the user does not change it.",
     )
-    valid_min: str = Field(default="1")
-    valid_max: str = Field(default="3")
+    valid_min: str = Field(title="Minimum", default="1")
+    valid_max: str = Field(title="Maximum", default="3")
 
 
 class ShareProcessing(BaseModel):
@@ -53,37 +54,42 @@ class ShareProcessing(BaseModel):
 
     share_command: str = Field(
         default="echo {filename}",
-        description="Executable and arguments issued to share/print; shell syntax is not supported. Use {filename} as a placeholder for the mediaitem. Also available: {printer_name}, {media_type} and {action_config_name}. Put shell logic in a separate script and invoke that script here.",
+        description="Executable and arguments issued to share/print; shell syntax is not supported. Use {filename} as a placeholder for the media item. Also available: {printer_name}, {media_type} and {action_config_name}. Put shell logic in a separate script and invoke that script here.",
     )
     printer_name: str = Field(
         default="PDF",
-        description="When the command is to print to a real printer, you can set it's name here and it will be available as {printer_name} in the share command. Doing so allows to check if the printer is idle before a print.",
+        description="If the command prints to a real printer, you can set its name here and it is available as {printer_name} in the share command. This also lets the app check whether the printer is idle before printing.",
     )
     check_if_printer_is_idle: bool = Field(
+        title="Check Printer Status",
         default=False,
-        description="Check if the printer is idle, which is an indicator for availability. Otherwise the OS may state the printer is busy (actually printing or missing paper, ...). This way, prints can be stopped in the app to avoid flooding the print spooler.",
+        description="Check the printer status before printing. If the printer is not ready (still printing, out of paper, ...), the print is rejected so jobs don't pile up in the print queue.",
     )
 
     ask_user_for_parameter_input: bool = Field(
+        title="Ask for Parameters",
         default=False,
-        description="If enabled, when the share button is activated, a dialog pops up to input below configured parameters.",
+        description="If enabled, the share button opens a dialog asking for the parameters configured below.",
     )
     parameters_dialog_caption: str = Field(
+        title="Dialog Title",
         default="Make your choice!",
         description="Caption of the dialog popup displaying the parameters.",
     )
     parameters_dialog_action_icon: str = Field(
+        title="Dialog Button Icon",
         default="print",
         description="Icon used for the action button (any icon from material icons, see documentation).",
     )
     parameters_dialog_action_label: str = Field(
+        title="Dialog Button Label",
         default="GO",
         description="Text used for the action button as label.",
     )
 
     parameters: list[ShareProcessingParameters] = Field(
         default=[],
-        description="Define input fields the user needs to enter on share.",
+        description="Define the input fields the user needs to fill in when sharing.",
     )
 
     share_blocked_time: NonNegativeInt = Field(
@@ -93,14 +99,14 @@ class ShareProcessing(BaseModel):
     max_shares: int = Field(
         default=0,
         ge=0,
-        description="Limit max shares (0 = no limit).",
+        description="Maximum number of shares (0 = unlimited).",
     )
 
 
 class ShareConfigurationSet(BaseModel):
     """Configure stages how to process mediaitem before printing on paper."""
 
-    model_config = ConfigDict(title="Process mediaitem before printing on paper")
+    model_config = ConfigDict(title="Process media item before sharing or printing")
 
     name: str = Field(
         default="default print settings",
@@ -113,7 +119,7 @@ class ShareConfigurationSet(BaseModel):
     )
 
     processing: ShareProcessing
-    id: action_ids.ActionId
+    id: action_ids.ActionId = Field(title="ID")
 
 
 class GroupShare(BaseModel):
@@ -193,5 +199,5 @@ class GroupShare(BaseModel):
                 id=action_ids.MAIL,
             ),
         ],
-        description="Share or print mediaitems.",
+        description="Share or print media items.",
     )

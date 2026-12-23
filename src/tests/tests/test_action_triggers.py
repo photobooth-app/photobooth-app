@@ -171,7 +171,7 @@ def test_legacy_hardware_pins_and_system_protection():
     assert not AppConfig.model_validate(migrate_config({"hardwareinputoutput": hardware, "triggers": {"gpio": []}})).triggers.gpio
     shutdown = controls["system.shutdown"]
     shutdown.trigger_on = "pressed"
-    with pytest.raises(ValidationError, match="longpress"):
+    with pytest.raises(ValidationError, match="long press"):
         cfg.validate_for_save()
     assert shutdown not in cfg.triggers.active_gpio(set())
     shutdown.trigger_on = "longpress"

@@ -34,6 +34,7 @@ class AiStyle(BaseModel):
     model_config = ConfigDict(title="AI Style")
 
     id: str = Field(
+        title="ID",
         pattern=r"^[a-z0-9_-]+$",
         description="Unique identifier of the style (lowercase letters, numbers, '-' and '_' only). Used to reference the filter in actions.",
     )
@@ -49,7 +50,7 @@ class AiStyle(BaseModel):
     negative_prompt: str = Field(
         default="", description="Optional negative prompt. Only used by ComfyUI workflows with a {{negative_prompt}} placeholder."
     )
-    userselectable: bool = Field(default=True, description="Users can choose this style in the gallery.")
+    userselectable: bool = Field(title="Offer to Users", default=True, description="Users can choose this style in the gallery.")
     preview_image: OptionalImageFile = Field(
         default=None,
         description="Optional sample image shown as the preview in the filter selection. The image is center-cropped to the photo's aspect ratio without resizing. If empty, the preview shipped with the plugin for this style id is used. No AI request is made for previews.",
@@ -65,7 +66,7 @@ class AiStyle(BaseModel):
 
 
 class _ApiKeyProviderConfig(BaseModel):
-    api_key: SecretStr = Field(default=SecretStr(""), description="API key of the provider.")
+    api_key: SecretStr = Field(title="API Key", default=SecretStr(""), description="API key of the provider.")
     timeout: PositiveFloat = Field(default=30.0, description="Maximum time in seconds to wait for a result.")
 
     @field_serializer("api_key")
@@ -77,34 +78,34 @@ class ReplicateProviderConfig(_ApiKeyProviderConfig):
     model_config = ConfigDict(title="Replicate")
     provider_type: Literal["replicate"] = "replicate"
 
-    base_url: HttpUrl = Field(default=HttpUrl("https://api.replicate.com/v1"), description="Replicate API endpoint.")
+    base_url: HttpUrl = Field(title="Base URL", default=HttpUrl("https://api.replicate.com/v1"), description="Replicate API endpoint.")
 
 
 class FalProviderConfig(_ApiKeyProviderConfig):
     model_config = ConfigDict(title="fal.ai")
     provider_type: Literal["fal"] = "fal"
 
-    base_url: HttpUrl = Field(default=HttpUrl("https://fal.run"), description="fal.ai synchronous API endpoint.")
+    base_url: HttpUrl = Field(title="Base URL", default=HttpUrl("https://fal.run"), description="fal.ai synchronous API endpoint.")
 
 
 class RunwareProviderConfig(_ApiKeyProviderConfig):
     model_config = ConfigDict(title="Runware")
     provider_type: Literal["runware"] = "runware"
 
-    base_url: HttpUrl = Field(default=HttpUrl("https://api.runware.ai/v1"), description="Runware API endpoint.")
+    base_url: HttpUrl = Field(title="Base URL", default=HttpUrl("https://api.runware.ai/v1"), description="Runware API endpoint.")
 
 
 class ComfyUIProviderConfig(BaseModel):
     model_config = ConfigDict(title="ComfyUI (local)")
     provider_type: Literal["comfyui"] = "comfyui"
 
-    base_url: HttpUrl = Field(default=HttpUrl("http://127.0.0.1:8188"), description="URL of the ComfyUI server.")
-    api_key: SecretStr = Field(default=SecretStr(""), description="Optional bearer token if ComfyUI is behind an authenticating proxy.")
+    base_url: HttpUrl = Field(title="Base URL", default=HttpUrl("http://127.0.0.1:8188"), description="URL of the ComfyUI server.")
+    api_key: SecretStr = Field(
+        title="API Key", default=SecretStr(""), description="Optional bearer token if ComfyUI is behind an authenticating proxy."
+    )
     workflow_file: FilePath | None = Field(
         default=None,
-        description="Workflow exported from ComfyUI in API format. The workflow defines the model that runs, the selected model only sets the "
-        "prompt additions. Use the placeholders {{image}}, {{prompt}}, {{negative_prompt}} and {{seed}}. "
-        "Style reference images are available at {{reference_1}} to {{reference_3}}.",
+        description="Workflow exported from ComfyUI in API format. The workflow defines which model runs; the model selected here only changes the prompt additions. Use the placeholders {{image}}, {{prompt}}, {{negative_prompt}} and {{seed}}. Style reference images are available at {{reference_1}} to {{reference_3}}.",
         json_schema_extra={"list_api": "/api/admin/enumerate/userfiles"},
     )
     timeout: PositiveFloat = Field(default=60.0, description="Maximum time in seconds to wait for a result.")
@@ -370,10 +371,7 @@ class Common(BaseModel):
     )
     model: ModelId = Field(
         default="nano-banana",
-        description="Model used to restyle images. FLUX.1 Kontext Pro is fast and keeps people well, "
-        "Nano Banana also supports style reference images (on Runware, Nano Banana 2.1 is used). "
-        "FLUX.2 [klein] 9B KV is only available on Runware, very fast and low-cost, and supports style reference images. "
-        "On ComfyUI the workflow defines the model, the selection only sets the prompt additions.",
+        description="Model used to restyle images. FLUX.1 Kontext Pro is fast and preserves people well, Nano Banana also supports style reference images (on Runware, Nano Banana 2.1 is used). FLUX.2 [klein] 9B KV is only available on Runware, is very fast and low-cost, and supports style reference images. On ComfyUI the workflow defines the model, the selection only changes the prompt additions.",
     )
     max_input_size: PositiveInt = Field(
         default=1024,
@@ -386,7 +384,9 @@ class Common(BaseModel):
     )
 
     add_userselectable_filter: bool = Field(
-        default=True, description="Add the styles to the filters the user can choose from. Otherwise you can only set them in the actions."
+        title="Offer to Users",
+        default=True,
+        description="Add the styles to the filters the user can choose from. Otherwise you can only set them in the actions.",
     )
 
 

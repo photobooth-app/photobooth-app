@@ -11,11 +11,11 @@ class Watermark(BaseModel):
 
     enable: bool = Field(
         default=False,
-        description="Enable watermark to be applied to the final processed image.",
+        description="Apply a watermark to the final image.",
     )
     image: OptionalImageFile = Field(
         default=None,
-        description="Image to overlay on the final result. Use a PNG with transparency; files need to be located in working directory/userdata/*.",
+        description="Image to overlay on the final result. Use a PNG with transparency. The file must be in the userdata folder of the working directory.",
     )
     fill_method: Literal["cover", "contain"] = Field(
         default="cover",

@@ -21,7 +21,7 @@ class Common(BaseModel):
 
     enabled: bool = Field(
         default=False,
-        description="Enable plugin to sync media files globally.",
+        description="Enable media file synchronization (global switch).",
     )
 
     full_sync_interval: int = Field(
@@ -30,22 +30,26 @@ class Common(BaseModel):
     )
 
     usb_drive_change_monitor: bool = Field(
+        title="USB Drive Detection",
         default=True,
-        description="Check if a usb drive was attached to the computer and trigger a full sync run immediately. The drive has to be configured in the remotes section, also.",
+        description="Check whether a USB drive was attached to the computer and immediately trigger a full sync. The drive must also be configured in the Remotes section.",
     )
 
     enabled_share_links: bool = Field(
+        title="Enable Share Links",
         default=True,
         description="Global switch to enable the share link generation for QR codes in this plugin.",
     )
 
     enabled_custom_qr_url: bool = Field(
+        title="Use Custom QR URL",
         default=False,
-        description="If you have your own solution/custom setup (local hotspot, ...), enable this option and the custom qr url is displayed as QR code in the frontend.",
+        description="If you have your own solution/custom setup (local hotspot, ...), enable this option and the custom QR URL is displayed as QR code in the frontend.",
     )
     custom_qr_url: str = Field(
+        title="Custom QR URL",
         default=f"http://{hostname}:8000/sharepage/#?url=http://{hostname}:8000/media/full/{{identifier}}?rev={{revision}}",
-        description="URL displayed as QR code to image for download. Need you to sync the files on your own or allow the user to access via hotspot. {identifier} is replaced by the actual item's id, {filename} is replaced by the actual filename on the photobooth-data, {revision} is replaced by the item's revision for cache busting.",
+        description="URL shown as a QR code for downloading the image. You have to sync the files yourself or give users access, e.g. via a hotspot. {identifier} is replaced by the item's ID, {filename} by the file name in the photobooth data and {revision} by the item's revision (for cache busting).",
     )
 
 
@@ -65,19 +69,20 @@ class RcloneConfig(BaseModel):
         default=4,
         ge=1,
         le=8,
-        description="Maximum number of concurrent transfers. Ensure your servers handles the amount of simultaneous connections including the connections for the checkers.",
+        description="Maximum number of concurrent transfers. Ensure your server can handle this many simultaneous connections, including those for the checkers.",
     )
 
     rclone_checkers: int = Field(
         default=4,
         ge=1,
         le=8,
-        description="Maximum number of concurrent checkers. Ensure your servers handles the amount of simultaneous connections including the connections for the transfers.",
+        description="Maximum number of concurrent checkers. Ensure your server can handle this many simultaneous connections, including those for the transfers.",
     )
 
     enable_webui: bool = Field(
+        title="Enable Web UI",
         default=True,
-        description="Enable the web interface of Rclone. By default it will be accessible from the device running the app only for security reasons. Access usually via http://localhost:5573/login?url=http://localhost:5572",
+        description="Enable the web interface of Rclone. For security, it is only accessible from the device running the app by default, usually via http://localhost:5573/login?url=http://localhost:5572",
     )
 
     # webui_allow_remote_access: bool = Field(
@@ -87,7 +92,7 @@ class RcloneConfig(BaseModel):
 
 
 class ShareConfig(BaseModel):
-    model_config = ConfigDict(json_schema_extra=enabled_if("enabled", use_sharepage=("sharepage_url",)))
+    model_config = ConfigDict(title="Share Link", json_schema_extra=enabled_if("enabled", use_sharepage=("sharepage_url",)))
 
     enabled: bool = Field(
         default=False,
@@ -96,21 +101,22 @@ class ShareConfig(BaseModel):
 
     manual_public_link: str | None = Field(  # str instead HttpUrl because otherwise {}-placeholder would be encoded by pydantic
         default=None,
-        description="If given, mediafiles copied to the remote must be accessible using this URL. Use {filename} to replace for the actual filename. If empty, Rclone tries to generate a public link (limited to S3 and maybe others).",
+        description="Public URL under which the files on the remote are reachable; {filename} is replaced by the file name. If empty, Rclone tries to create a public link (only some storage types support this, e.g. S3).",
     )
 
     use_sharepage: bool = Field(
         default=True,
-        description="Using the sharepage improves the endusers' experience when viewing mediaitems after scanning the QR code. When enabled, the sharepage URL needs to point to a public webspace, https is preferred for full functionality.",
+        description="Using the sharepage improves the guests' experience when viewing media items after scanning the QR code. When enabled, the sharepage URL needs to point to a public webspace; HTTPS is preferred for full functionality.",
     )
     sharepage_url: str | None = Field(
+        title="Sharepage URL",
         default=None,
         description="URL used to build the links for QR codes pointing to the sharepage (if enabled above).",
     )
 
 
 class OndemandShareConfig(BaseModel):
-    model_config = ConfigDict(json_schema_extra=enabled_if("enabled", keep=("description",)))
+    model_config = ConfigDict(title="On-Demand Share", json_schema_extra=enabled_if("enabled", keep=("description",)))
 
     enabled: bool = Field(
         default=False,
@@ -122,26 +128,29 @@ class OndemandShareConfig(BaseModel):
     )
     name: str = Field(
         default="",
-        description="Name of the remote given during configuration including the ':' at the end. You need to setup the remote separately using the rclone web-ui at http://localhost:5573/. To sync to local folders set '/' (Linux) or 'C:\\' (Windows) and use subdir as target.",
+        description="Name of the remote given during configuration, including the ':' at the end. You need to set up the remote separately using the Rclone web UI at http://localhost:5573/. To sync to local folders set '/' (Linux) or 'C:\\' (Windows) and use the subfolder as target.",
         json_schema_extra={"list_api": "/api/admin/enumerate/rclone_remotes"},
     )
     subdir: str = Field(
+        title="Subfolder",
         default="tmp/subdir",
-        description="Subdir that is used as base to sync to. In this directory the sharepage (subdir/index.html) and mediafiles (subdir/media/) will be placed. WARNING: This directory is owned by the app - it will delete unknown files!",
+        description="Folder on the remote to sync to. The sharepage (subdir/index.html) and media files (subdir/media/) are placed in it. WARNING: This directory is owned by the app - it will delete unknown files!",
     )
     apikey: str = Field(
+        title="API Key",
         json_schema_extra={"writeOnly": True},
         default_factory=lambda: secrets.token_hex(16),
         description="Random key that is used to protect the api.php endpoint against unauthorized use.",
     )
     baseurl: str = Field(
+        title="Base URL",
         default="http://localhost/",
         description="URL used to build the links for QR codes pointing to the sharepage (if enabled above).",
     )
 
 
 class RemoteConfig(BaseModel):
-    model_config = ConfigDict(json_schema_extra=enabled_if("enabled", keep=("description",)))
+    model_config = ConfigDict(title="Remote", json_schema_extra=enabled_if("enabled", keep=("description",)))
 
     enabled: bool = Field(
         default=False,
@@ -153,12 +162,13 @@ class RemoteConfig(BaseModel):
     )
     name: str = Field(
         default="",
-        description="Name of the remote given during configuration including the ':' at the end. You need to setup the remote separately using the rclone web-ui at http://localhost:5573/. To sync to local folders set '/' (Linux) or 'C:\\' (Windows) and use subdir as target.",
+        description="Name of the remote given during configuration, including the ':' at the end. You need to set up the remote separately using the Rclone web UI at http://localhost:5573/. To sync to local folders set '/' (Linux) or 'C:\\' (Windows) and use the subfolder as target.",
         json_schema_extra={"list_api": "/api/admin/enumerate/rclone_remotes"},
     )
     subdir: str = Field(
+        title="Subfolder",
         default="",
-        description="Subdir that is used as base to sync to. In this directory the sharepage (subdir/index.html) and mediafiles (subdir/media/) will be placed. WARNING: This directory is owned by the app - it will delete unknown files!",
+        description="Folder on the remote to sync to. The sharepage (subdir/index.html) and media files (subdir/media/) are placed in it. WARNING: This directory is owned by the app - it will delete unknown files!",
     )
     copy_only_mode: bool = Field(
         default=False,
@@ -167,7 +177,7 @@ class RemoteConfig(BaseModel):
 
     enable_immediate_sync: bool = Field(
         default=True,
-        description="Sync immediate when media is added/modified/deleted in the gallery. Enable this for QR code sharing.",
+        description="Sync immediately when media is added, modified or deleted in the gallery. Enable this for QR code sharing.",
     )
     enable_regular_sync: bool = Field(
         default=True,

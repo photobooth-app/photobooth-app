@@ -21,7 +21,7 @@ class GroupMisc(BaseModel):
         default_factory=lambda: SecretStr(secrets.token_hex(16)),
         min_length=8,
         max_length=64,
-        description="Secret used to sign authentication tokens. If changed, login authorization is invalidated.",
+        description="Secret used to sign login tokens. If you change it, everyone has to sign in again.",
     )
 
     @field_serializer("secret")
@@ -29,11 +29,13 @@ class GroupMisc(BaseModel):
         return contextual_serializer_password(value, info)
 
     cmd_shutdown: str = Field(
+        title="Shutdown Command",
         default="shutdown now",
-        description="Command to shutdown when requested by the app. Change it if you have custom UPS solutions that need to poweroff properly.",
+        description="Command to shut down when requested by the app. Change it if you have a custom UPS solution that needs to power off properly.",
     )
 
     cmd_reboot: str = Field(
+        title="Reboot Command",
         default="reboot",
-        description="Command to reboot when requested by the app. Change it if you have custom UPS solutions that need to poweroff properly.",
+        description="Command to reboot when requested by the app. Change it if you have a custom UPS solution that needs to power off properly.",
     )

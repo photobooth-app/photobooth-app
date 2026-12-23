@@ -40,7 +40,7 @@ class ImageElementConfig(BaseModel):
     type: Literal["image"] = "image"
     image: OptionalImageFile = Field(
         default=None,
-        description="Image to place, for example a logo or watermark. Transparent PNGs are supported. File needs to be located in working directory/userdata/*",
+        description="Image to place, for example a logo or watermark. Transparent PNGs are supported. The file must be in the userdata folder of the working directory.",
     )
     pos_x: NonNegativeInt = Field(
         default=50,
@@ -84,6 +84,8 @@ CanvasElement = Annotated[
 
 
 class CollageMergeDefinition(BaseModel):
+    model_config = ConfigDict(title="Collage Image")
+
     description: str = Field(
         default="",
         description="A description just for you.",
@@ -98,15 +100,15 @@ class CollageMergeDefinition(BaseModel):
     )
     pos_z: NonNegativeInt = Field(
         default=0,
-        description="Layer the image is mounted to. Higher numbered layers are stacked in front of lower layers. If a number is used multiple times, the sequence of capture is used.",
+        description="Layer of the image. Higher layers are drawn on top of lower ones. For equal numbers, the capture order decides.",
     )
     width: PositiveInt = Field(
         default=600,
-        description="Width the image is fit to on the canvas. If the aspect ratio mismatches, the algorithm chooses to cover the width/height avoiding blank areas in favor to cut off some parts of the image.",
+        description="Width of the area the image fills on the canvas. If the aspect ratios differ, the image is scaled to cover the whole area and the excess is cropped.",
     )
     height: PositiveInt = Field(
         default=600,
-        description="Height the image is fit to on the canvas. If the aspect ratio mismatches, the algorithm chooses to cover the width/height avoiding blank areas in favor to cut off some parts of the image.",
+        description="Height of the area the image fills on the canvas. If the aspect ratios differ, the image is scaled to cover the whole area and the excess is cropped.",
     )
     rotate: int = Field(
         default=0,
@@ -122,6 +124,8 @@ class CollageMergeDefinition(BaseModel):
 
 
 class AnimationMergeDefinition(BaseModel):
+    model_config = ConfigDict(title="Animation Frame")
+
     duration: PositiveInt = 2000
     predefined_image: OptionalImageFile = Field(
         default=None,

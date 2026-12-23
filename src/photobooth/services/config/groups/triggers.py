@@ -33,7 +33,7 @@ class GroupTriggers(BaseModel):
     gpio: list[GpioTrigger] = Field(
         default=[],
         title="GPIO bindings",
-        description="Share uses the latest item with defaults. Job controls may share capture inputs. System controls require a dedicated pin and a two-second longpress.",
+        description="Share actions use the latest media item with default settings. Job control actions can use the same pin as a capture action. Reboot and shutdown need their own pin and a two-second long press.",
         json_schema_extra=new_item_default(GpioTrigger(action_id=ids.IMAGE), exclude={"action_id"}),
     )
 

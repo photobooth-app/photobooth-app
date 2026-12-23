@@ -22,42 +22,45 @@ class BaseModelCamera(BaseModel):
 
     orientation: Orientation = Field(
         default="1: 0°",
-        description="Choose the orientation of the camera. 0° is default orientation and applies no adjustment. The orientation will be set in the EXIF data so transformations are applied lossless.",
+        description="Choose the orientation of the camera. 0° is the default and changes nothing. The orientation is set in the EXIF data, so transformations are applied losslessly.",
     )
 
     camera_standby_when_inactive: bool = Field(
+        title="Standby When Inactive",
         default=True,
-        description="When enabled, the app tries to disable the cameras livestream when no livestream is requested. It helps to avoid sensor overheating for older cameras by setting viewfinder=0.",
+        description="When enabled, the app tries to disable the camera's live preview when none is requested. It helps to avoid sensor overheating on older cameras by setting viewfinder=0.",
     )
     camera_standby_when_inactive_time: int = Field(
+        title="Standby Delay (s)",
         default=30,
         ge=10,
         le=300,
-        description="Delay after which the livestream is considered as inactive and camera should idle.",
+        description="Seconds without a live preview request after which the camera goes into standby.",
         json_schema_extra={"ui_schema_extra": {"slider": True}},
     )
 
 
 class GroupCameraVirtual(BaseModelCamera):
-    model_config = ConfigDict(title="VirtualCamera")
+    model_config = ConfigDict(title="Virtual Camera")
     backend_type: Literal["VirtualCamera"] = "VirtualCamera"
 
     framerate: int = Field(
+        title="Frame Rate",
         default=15,
         ge=5,
         le=30,
-        description="Reduce the framerate to save cpu/gpu on device displaying the live preview",
+        description="Reduce the frame rate to save CPU/GPU on the device displaying the live preview.",
         json_schema_extra={"ui_schema_extra": {"slider": True}, "computeIntense": True},
     )
     emulate_hires_static_still: bool = Field(
         default=False,
-        description="Deliver high-resolution still image instead the demovideo. Useful to test the processing times by emulating hires cameras.",
+        description="Deliver a high-resolution still image instead of the demo video. Useful to test processing times by emulating high-resolution cameras.",
     )
     emulate_multicam_capture_devices: int = Field(
         default=4,
         ge=2,
         le=20,
-        description="Number of emulated cameras when asking for synchronized capture for wigglegrams.",
+        description="Number of emulated cameras for synchronized wigglegram captures.",
     )
 
 
@@ -66,69 +69,79 @@ class GroupCameraPicamera2(BaseModelCamera):
     backend_type: Literal["Picamera2"] = "Picamera2"
 
     camera_num: NonNegativeInt = Field(
+        title="Camera Number",
         default=0,
         description="Camera number. Usually 0 or 1.",
     )
     CAPTURE_CAM_RESOLUTION_WIDTH: PositiveInt = Field(
+        title="Photo Resolution Width",
         default=4608,
-        description="camera resolution width to capture high resolution photo",
+        description="Width of the high-resolution photo.",
     )
     CAPTURE_CAM_RESOLUTION_HEIGHT: PositiveInt = Field(
+        title="Photo Resolution Height",
         default=2592,
-        description="camera resolution height to capture high resolution photo",
+        description="Height of the high-resolution photo.",
     )
     PREVIEW_CAM_RESOLUTION_WIDTH: int = Field(
+        title="Video Resolution Width",
         default=2304,
         ge=500,
         le=3500,  # hardware encoder in pi only supports max 4000 width/height
-        description="camera resolution width to capture live video",
+        description="Camera resolution (width) for live video.",
     )
     PREVIEW_CAM_RESOLUTION_HEIGHT: int = Field(
+        title="Video Resolution Height",
         default=1296,
         ge=500,
         le=2500,  # hardware encoder in pi only supports max 4000 width/height
-        description="camera resolution height to capture live video",
+        description="Camera resolution (height) for live video.",
     )
     LIVEVIEW_RESOLUTION_WIDTH: int = Field(
+        title="Live Preview Resolution Width",
         default=1152,
         ge=500,
         le=3500,  # hardware encoder in pi only supports max 4000 width/height
-        description="actual resolution width for liveview stream",
+        description="Width of the live preview stream.",
         json_schema_extra={"computeIntense": True},
     )
     LIVEVIEW_RESOLUTION_HEIGHT: int = Field(
+        title="Live Preview Resolution Height",
         default=648,
         ge=500,
         le=2500,  # hardware encoder in pi only supports max 4000 width/height
-        description="actual resolution height for liveview stream",
+        description="Height of the live preview stream.",
         json_schema_extra={"computeIntense": True},
     )
     framerate_still_mode: int = Field(
+        title="Frame Rate (Photo Mode)",
         default=10,
         ge=5,
         le=30,
-        description="Framerate of the camera when in still capture mode.",
+        description="Frame rate of the camera when in still capture mode.",
         json_schema_extra={"ui_schema_extra": {"slider": True}},
     )
     framerate_video_mode: int = Field(
+        title="Frame Rate (Video Mode)",
         default=25,
         ge=5,
         le=30,
-        description="Framerate of the camera when in video mode or idle.",
+        description="Frame rate of the camera when in video mode or idle.",
         json_schema_extra={"ui_schema_extra": {"slider": True}},
     )
     frame_skip_count: int = Field(
         default=2,
         ge=1,
         le=4,
-        description="Reduce the framerate_video_mode by frame_skip_count to save cpu/gpu on producing device as well as client devices. Choose 1 to emit every produced frame.",
+        description="Only every n-th frame is sent to the live preview: 1 = every frame, 2 = every second frame. Higher values save CPU/GPU on the photobooth and on client devices.",
         json_schema_extra={"computeIntense": True, "ui_schema_extra": {"slider": True}},
     )
     optimized_lowlight_short_exposure: bool = Field(
         default=False,
-        description="Raise AnalogueGain(=ISO) preferred before longer shutter times to avoid unsharp capture of moving people.",
+        description="In low light, raise the gain (ISO) before lengthening the exposure time, so moving people don't blur.",
     )
     videostream_quality: Literal["VERY_LOW", "LOW", "MEDIUM", "HIGH", "VERY_HIGH"] = Field(
+        title="Live Preview Quality",
         default="MEDIUM",
         description="Lower quality results in less data to be transferred and may reduce load on devices.",
     )
@@ -136,7 +149,7 @@ class GroupCameraPicamera2(BaseModelCamera):
         default=90,
         ge=10,
         le=100,
-        description="Picamera produces original files, this is the quality for the JPG.",
+        description="JPEG quality of the original photos saved by Picamera2.",
         json_schema_extra={"ui_schema_extra": {"slider": True}},
     )
 
@@ -169,6 +182,7 @@ class GroupCameraGphoto2(BaseModelCamera):
     backend_type: Literal["Gphoto2"] = "Gphoto2"
 
     parameterset_device_init: list[Gphoto2Parameters] = Field(
+        title="Parameters on Startup",
         default=[
             Gphoto2Parameters(name="capturetarget", value="", enabled=False),
             Gphoto2Parameters(name="shutterspeed", value="1/50", enabled=False),
@@ -176,18 +190,21 @@ class GroupCameraGphoto2(BaseModelCamera):
         ],
     )
     parameterset_standby: list[Gphoto2Parameters] = Field(
+        title="Parameters on Standby",
         default=[
             Gphoto2Parameters(name="viewfinder", value="0"),
         ],
     )
 
     parameterset_video: list[Gphoto2Parameters] = Field(
+        title="Parameters for Video",
         default=[
             Gphoto2Parameters(name="viewfinder", value="1"),
         ],
     )
 
     parameterset_still: list[Gphoto2Parameters] = Field(
+        title="Parameters for Photos",
         default=[
             Gphoto2Parameters(name="viewfinder", value="0", note="allows camera to autofocus fast in native mode not contrast mode"),
         ],
@@ -212,33 +229,36 @@ class GroupCameraPyav(BaseModelCamera):
 
     pixel_format: BackendPyavInputFormat = Field(
         default="auto",
-        description="mjpeg is preferred usually. Some cameras (especially virtual cameras) or systems (Mac) do not support MJPG, so you can fall back to uncompressed rawvideo types here.",
+        description="MJPEG is usually preferred. Some cameras (especially virtual cameras) or systems (Mac) do not support it, so you can fall back to uncompressed rawvideo types here.",
         json_schema_extra={"computeIntense": True},
     )
 
     cam_resolution_width: PositiveInt = Field(
+        title="Camera Resolution Width",
         default=1920,
-        description="camera resolution width to capture high resolution photo",
+        description="Width of the high-resolution photo.",
     )
     cam_resolution_height: PositiveInt = Field(
+        title="Camera Resolution Height",
         default=1080,
-        description="camera resolution height to capture high resolution photo",
+        description="Height of the high-resolution photo.",
     )
     cam_framerate: NonNegativeInt = Field(
+        title="Frame Rate",
         default=0,
-        description="Camera capture framerate. If 0, the cameras default is used. 25 or 30 are framerates likely to work.",
+        description="Camera capture frame rate. If 0, the camera's default is used. 25 or 30 are frame rates likely to work.",
     )
 
     preview_resolution_reduce_factor: Literal[1, 2, 4, 8] = Field(
         default=2,
-        description="Reduce the video and permanent livestream by this factor. Raise the factor to save CPU.",
+        description="Scale down the video and live preview resolution by this factor. Higher values save CPU.",
         json_schema_extra={"computeIntense": True},
     )
     frame_skip_count: int = Field(
         default=3,
         ge=1,
         le=8,
-        description="Reduce the framerate_video_mode by frame_skip_count to save cpu/gpu on producing device as well as client devices. Choose 1 to emit every produced frame.",
+        description="Only every n-th frame is sent to the live preview: 1 = every frame, 2 = every second frame. Higher values save CPU/GPU on the photobooth and on client devices.",
         json_schema_extra={"computeIntense": True, "ui_schema_extra": {"slider": True}},
     )
 
@@ -259,17 +279,20 @@ class GroupCameraV4l2(BaseModelCamera):
         json_schema_extra={"list_api": "/api/admin/enumerate/usbcameras"},
     )
     pixel_format_fourcc: Literal["MJPG", "YUYV", "YU12"] = Field(
+        title="Pixel Format (FourCC)",
         default="MJPG",
-        description="MJPG is preferred usually. Some cameras (especially virtual cameras) do not support MJPG, so you can fall back to uncompressed YUYV here.",
+        description="MJPEG is usually preferred. Some cameras (especially virtual cameras) do not support it, so you can fall back to uncompressed YUYV here.",
         json_schema_extra={"computeIntense": True},
     )
 
     CAM_RESOLUTION_WIDTH: PositiveInt = Field(
+        title="Camera Resolution Width",
         default=640,
         description="Camera resolution width in normal mode for preview and videos. Low resolution recommended to save resources.",
         json_schema_extra={"computeIntense": True},
     )
     CAM_RESOLUTION_HEIGHT: PositiveInt = Field(
+        title="Camera Resolution Height",
         default=480,
         description="Camera resolution height in normal mode for preview and videos. Low resolution recommended to save resources.",
         json_schema_extra={"computeIntense": True},
@@ -277,21 +300,23 @@ class GroupCameraV4l2(BaseModelCamera):
 
     switch_to_high_resolution_for_stills: bool = Field(
         default=True,
-        description="Enable to close camera, switch to higher resolution and grab one frame with below configuration. Resolution used for stills.",
+        description="For photos, reopen the camera at the higher resolution below and grab a single frame.",
     )
     HIRES_CAM_RESOLUTION_WIDTH: PositiveInt = Field(
+        title="High-Res Resolution Width",
         default=1920,
-        description="camera resolution width to capture high resolution photo",
+        description="Width of the high-resolution photo.",
     )
     HIRES_CAM_RESOLUTION_HEIGHT: PositiveInt = Field(
+        title="High-Res Resolution Height",
         default=1080,
-        description="camera resolution height to capture high resolution photo",
+        description="Height of the high-resolution photo.",
     )
     flush_number_frames_after_switch: int = Field(
         default=2,
         ge=0,
         le=20,
-        description="After switching the format, to high resolution, the camera might need some frames to accommodate to the light again. Use the lowest number of frames that gives the same image as before in preview mode. If too low, images might appear darker or lighter than expected.",
+        description="After switching the format to high resolution, the camera might need some frames to adjust to the light again. Use the lowest number of frames that gives the same image as before in preview mode. If too low, images might appear darker or lighter than expected.",
         json_schema_extra={"ui_schema_extra": {"slider": True}},
     )
 
@@ -302,13 +327,14 @@ class GroupCameraDigicamcontrol(BaseModelCamera):
     backend_type: Literal["Digicamcontrol"] = "Digicamcontrol"
 
     base_url: str = Field(
+        title="Base URL",
         default="http://127.0.0.1:5513",
-        description="Base URL used to connect to the host running the digicamcontrol software. Usually photobooth-app and digicamcontrol are on the same computer and no adjustment needed.",
+        description="Base URL used to connect to the host running the digiCamControl software. Usually photobooth-app and digiCamControl run on the same computer and no change is needed.",
     )
 
 
 class WigglecamNodes(BaseModel):
-    model_config = ConfigDict(title="Each camera is hooked to a node.")
+    model_config = ConfigDict(title="Wigglecam Node")
 
     # enable: bool = Field(
     #     default=True,
@@ -334,16 +360,18 @@ class GroupCameraWigglecam(BaseModelCamera):
     backend_type: Literal["Wigglecam"] = "Wigglecam"
 
     index_cam_stills: int = Field(
+        title="Photo Camera Node",
         default=0,
-        description="Index of one node below to capture stills.",
+        description="Index of the node below that captures photos.",
     )
     index_cam_video: int = Field(
+        title="Video Camera Node",
         default=0,
-        description="Index of one backend below to capture live preview and video.",
+        description="Index of the node below that provides live preview and video.",
     )
 
     devices: list[WigglecamNodes] = Field(
-        description="List all nodes to connect to the app. The list is considered as indexed list starting at 0. So the first node should have device_id=0. For 4 cameras you end up with 4 entries in the list and need to assign them device_id's 0,1,2,3.",
+        description="List all nodes to connect to the app. The list is indexed starting at 0, so the first node should have device ID 0. For 4 cameras you need 4 entries with the device IDs 0, 1, 2 and 3.",
         default=[
             WigglecamNodes(description="wiggle0_device-id=0", address="wiggle0"),
             WigglecamNodes(description="wiggle1_device-id=1", address="wiggle1"),
@@ -358,12 +386,14 @@ class GroupCameraOlympus(BaseModelCamera):
     backend_type: Literal["Olympus"] = "Olympus"
 
     device_ip: str = Field(
+        title="Device IP",
         default="192.168.0.10",
         description="Wi-Fi IP address of the Olympus camera.",
     )
     liveview_port: int = Field(
+        title="Live Preview Port",
         default=40000,
-        description="Local UDP port used for the RTP LiveView stream.",
+        description="Local UDP port used for the RTP live preview stream.",
     )
     capture_timeout: float = Field(
         default=15.0,
@@ -372,12 +402,12 @@ class GroupCameraOlympus(BaseModelCamera):
     download_timeout: float = Field(
         default=20.0,
         ge=1.0,
-        description="Maximum time to download the image from the camera (seconds). Increase this for slow Wi-Fi transfers; the total capture time remains bounded by the backend wait timeout.",
+        description="Maximum time to download the image from the camera (seconds). Increase this for slow Wi-Fi transfers. The overall capture time is still limited.",
     )
     camera_settle_after_capture: float = Field(
         default=1.0,
         ge=0.0,
-        description="Stabilization time after a photo before resuming the live stream (seconds). Keep it short (0.5-1s) to resume the actual stream and frame the next shot; the download already waits for a frame.",
+        description="Pause after a photo before the live preview resumes (seconds). Keep it short (0.5-1s) so the next shot can be framed quickly.",
     )
 
 
@@ -412,8 +442,8 @@ class GroupBackend(BaseModel):
 
     description: str = Field(default="backend default name")
 
-    backend_config: BackendsPlatform = Field(discriminator="backend_type")
-    id: ConfigId = Field(json_schema_extra={"ui_schema_extra": {"config_id": True}})
+    backend_config: BackendsPlatform = Field(title="Backend Settings", discriminator="backend_type")
+    id: ConfigId = Field(title="ID", json_schema_extra={"ui_schema_extra": {"config_id": True}})
 
 
 _DEFAULT_ID = "Virtual0"
@@ -441,14 +471,16 @@ class GroupCameras(BaseModel):
     model_config = ConfigDict(title="Camera Configurations")
 
     enable_livestream: bool = Field(
+        title="Enable Live Preview",
         default=True,
-        description="Enable livestream (if possible)",
+        description="Enable live preview (if possible)",
     )
     retry_capture: int = Field(
+        title="Capture Attempts",
         default=3,
         ge=1,
         le=5,
-        description="Number of attempts to gather a picture from backend.",
+        description="Number of attempts to get a picture from the camera.",
         json_schema_extra={"ui_schema_extra": {"slider": True}},
     )
     countdown_camera_capture_offset: float = Field(
@@ -456,12 +488,12 @@ class GroupCameras(BaseModel):
         multiple_of=0.05,
         ge=0,
         le=20,
-        description="Trigger camera capture by offset earlier (in seconds). 0 trigger exactly when countdown is 0. Use to compensate for delay in camera processing for better UX.",
+        description="Trigger the camera this many seconds before the countdown reaches 0, to compensate for camera delay. 0 triggers exactly at 0.",
     )
 
     backend_stills_id: ConfigId = Field(
         default=_DEFAULT_ID,
-        title="Still images",
+        title="Photos",
         description="Choose the camera that captures photos, including individual shots for collages and animations.",
         json_schema_extra=_REFERENCE,
     )

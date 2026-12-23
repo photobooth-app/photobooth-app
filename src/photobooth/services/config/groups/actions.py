@@ -21,11 +21,12 @@ class SingleImageJobControl(BaseModel):
     model_config = ConfigDict(title="Job control for single captures")
 
     countdown_capture: float = Field(
+        title="Countdown",
         default=2.0,
         multiple_of=0.1,
         ge=0,
         le=20,
-        description="Countdown in seconds, when user starts a capture process.",
+        description="Countdown in seconds when the user starts a capture.",
     )
 
 
@@ -37,32 +38,34 @@ class MultiImageJobControl(BaseModel):
     )
 
     countdown_capture: float = Field(
+        title="Countdown",
         default=2.0,
         multiple_of=0.1,
         ge=0,
         le=20,
-        description="Countdown in seconds, when user starts a capture process",
+        description="Countdown in seconds when the user starts a capture.",
     )
     countdown_capture_second_following: float = Field(
+        title="Countdown (Following Captures)",
         default=1.0,
         multiple_of=0.1,
         ge=0,
         le=20,
-        description="Countdown in seconds, used for second and following captures for collages",
+        description="Countdown in seconds for the second and following captures of a collage.",
     )
 
     ask_approval_each_capture: bool = Field(
         default=False,
-        description="Stop after every capture to ask user if he would like to continue or redo the capture. If disabled captures are granted as approved always.",
+        description="Stop after each capture and ask whether to continue or retake it. If disabled, every capture is approved automatically.",
     )
     approve_autoconfirm_timeout: NonNegativeFloat = Field(
         default=15.0,
-        description="If user is required to approve collage captures, after this timeout, the job continues and user confirmation is assumed.",
+        description="If users have to approve captures, the job continues after this time without a response and the capture counts as approved.",
     )
 
     show_individual_captures_in_gallery: bool = Field(
         default=False,
-        description="Show individual captures in the gallery. Hidden captures are still stored in the data folder. (Note: changing this setting will not change visibility of already captured images).",
+        description="Show individual captures in the gallery. Hidden captures are still stored in the data folder. (Note: changing this setting does not change the visibility of already captured images.)",
     )
 
 
@@ -72,11 +75,12 @@ class VideoJobControl(BaseModel):
     model_config = ConfigDict(title="Job control for video captures")
 
     countdown_capture: float = Field(
+        title="Countdown",
         default=2.0,
         multiple_of=0.1,
         ge=0,
         le=20,
-        description="Countdown in seconds, when user starts a capture process.",
+        description="Countdown in seconds when the user starts a capture.",
     )
 
 
@@ -86,16 +90,17 @@ class MulticameraJobControl(BaseModel):
     model_config = ConfigDict(title="Job control for wigglegram-multicamera captures")
 
     countdown_capture: float = Field(
+        title="Countdown",
         default=2.0,
         multiple_of=0.1,
         ge=0,
         le=20,
-        description="Countdown in seconds, when user starts a capture process.",
+        description="Countdown in seconds when the user starts a capture.",
     )
 
     show_individual_captures_in_gallery: bool = Field(
         default=False,
-        description="Show individual captures in the gallery. Hidden captures are still stored in the data folder. (Note: changing this setting will not change visibility of already captured images).",
+        description="Show individual captures in the gallery. Hidden captures are still stored in the data folder. (Note: changing this setting does not change the visibility of already captured images.)",
     )
 
 
@@ -130,20 +135,24 @@ class SingleImageProcessing(BaseModel):
     )
 
     fill_background_enable: bool = Field(
+        title="Use Background Color",
         default=False,
-        description="Apply solid color background to captured image (useful only if image is extended or background removed)",
+        description="Apply a solid color background to the captured photo (only useful if the image is extended or its background removed).",
     )
     fill_background_color: HexColor = Field(
+        title="Background Color",
         default=Color("#2D68C4"),
         description="Solid color used to fill background.",
     )
     img_background_enable: bool = Field(
+        title="Use Background Image",
         default=False,
-        description="Add image from file to background (useful only if image is extended or background removed)",
+        description="Add an image from a file to the background (only useful if the image is extended or its background removed).",
     )
     img_background_file: OptionalImageFile = Field(
+        title="Background Image",
         default=None,
-        description="Image file to use as background filling transparent area. File needs to be located in working directory/userdata/*",
+        description="Image file to use as background filling transparent area. The file must be in the userdata folder of the working directory.",
     )
 
     image_filter: PluginFilters = Field(default=PluginFilters("original"))
@@ -157,12 +166,13 @@ class SingleImageProcessing(BaseModel):
     )
 
     elements_enable: bool = Field(
+        title="Enable Texts and Images",
         default=False,
-        description="General enable apply texts and images below.",
+        description="Apply the texts and images below.",
     )
     elements: list[CanvasElement] = Field(
         default=[],
-        description="Texts and images (like logos or watermarks) to overlay on images after capture. Elements are drawn in list order, later elements on top. Pos_x/Pos_y is the element's top-left corner in pixel starting 0/0 at top-left in image. Rotation is around the element's center. Files need to be located in working directory/userdata/*",
+        description="Texts and images (like logos or watermarks) to overlay on images after capture. Elements are drawn in list order, later elements on top. Pos X/Pos Y is the element's top-left corner in pixels, measured from the top-left corner (0/0) of the image. Rotation is around the element's center. Files must be in the userdata folder of the working directory.",
     )
     watermark: Watermark = Field(default=Watermark())
 
@@ -199,72 +209,84 @@ class CollageProcessing(BaseModel):
     ## phase 1 per capture application on collage also. settings taken from PipelineImage if needed
 
     capture_remove_background: bool = Field(
+        title="Remove Background",
         json_schema_extra={"computeIntense": True},
         default=False,
         description="Use AI to remove the background from the captured image. Results may vary. There are different models available in the mediaprocessing section.",
     )
 
     capture_fill_background_enable: bool = Field(
+        title="Use Photo Background Color",
         default=False,
-        description="Apply solid color background to captured image (useful only if image is extended or background removed)",
+        description="Apply a solid color background to the captured photo (only useful if the image is extended or its background removed).",
     )
     capture_fill_background_color: HexColor = Field(
+        title="Photo Background Color",
         default=Color("#2D68C4"),
         description="Solid color used to fill background.",
     )
     capture_img_background_enable: bool = Field(
+        title="Use Photo Background Image",
         default=False,
-        description="Add image from file to background (useful only if image is extended or background removed)",
+        description="Add an image from a file to the background (only useful if the image is extended or its background removed).",
     )
     capture_img_background_file: OptionalImageFile = Field(
+        title="Photo Background Image",
         default=None,
-        description="Image file to use as background filling transparent area. File needs to be located in working directory/userdata/*",
+        description="Image file to use as background filling transparent area. The file must be in the userdata folder of the working directory.",
     )
 
     ## phase 2 per collage settings.
 
     canvas_width: PositiveInt = Field(
         default=1920,
-        description="Width (X) in pixel of collage image. The higher the better the quality but also longer time to process. All processes keep aspect ratio.",
+        description="Width (X) of the resulting collage in pixels. Higher values give better quality but take longer to process. The aspect ratio is always kept.",
     )
     canvas_height: PositiveInt = Field(
         default=1280,
-        description="Height (Y) in pixel of collage image. The higher the better the quality but also longer time to process. All processes keep aspect ratio.",
+        description="Height (Y) of the resulting collage in pixels. Higher values give better quality but take longer to process. The aspect ratio is always kept.",
     )
     merge_definition: list[CollageMergeDefinition] = Field(
-        description="How to arrange single images in the collage. Pos_x/Pos_y measure in pixel starting 0/0 at top-left in image. Width/Height in pixels. Aspect ratio is kept always. Predefined image files are used instead a camera capture. File needs to be located in working directory/userdata/*",
+        description="How to arrange the single images in the collage. Pos X/Pos Y are measured in pixels from the top-left corner (0/0) of the image, Width/Height are in pixels. The aspect ratio is always kept. Predefined image files are used instead of a camera capture. The file must be in the userdata folder of the working directory.",
     )
     canvas_fill_background_enable: bool = Field(
+        title="Use Background Color",
         default=False,
-        description="Apply solid color background to collage",
+        description="Apply a solid color background to the collage.",
     )
     canvas_fill_background_color: HexColor = Field(
+        title="Background Color",
         default=Color("#2e6f40"),
         description="Solid color used to fill background.",
     )
     canvas_img_background_enable: bool = Field(
+        title="Use Background Image",
         default=False,
         description="Add image from file to background.",
     )
     canvas_img_background_file: OptionalImageFile = Field(
+        title="Background Image",
         default=None,
-        description="Image file to use as background filling transparent area. File needs to be located in userdata/*",
+        description="Image file to use as background filling transparent area. The file must be in the userdata folder of the working directory.",
     )
     canvas_img_front_enable: bool = Field(
+        title="Use Foreground Image",
         default=False,
-        description="Overlay image on canvas image.",
+        description="Overlay an image on top of the collage.",
     )
     canvas_img_front_file: OptionalImageFile = Field(
+        title="Foreground Image",
         default=None,
-        description="Image file to paste on top over photos and backgrounds. Photos are visible only through transparent parts. Image needs to be transparent (PNG). File needs to be located in working directory/userdata/*",
+        description="Image placed on top of photos and backgrounds. Photos only show through transparent areas, so use a PNG. The file must be in the userdata folder of the working directory.",
     )
     canvas_elements_enable: bool = Field(
+        title="Enable Texts and Images",
         default=False,
-        description="General enable apply texts and images below.",
+        description="Apply the texts and images below.",
     )
     canvas_elements: list[CanvasElement] = Field(
         default=[],
-        description="Texts and images (like logos or watermarks) to overlay on final collage. Elements are drawn in list order, later elements on top. Pos_x/Pos_y is the element's top-left corner in pixel starting 0/0 at top-left in image. Rotation is around the element's center. Files need to be located in working directory/userdata/*",
+        description="Texts and images (like logos or watermarks) to overlay on the final collage. Elements are drawn in list order, later elements on top. Pos X/Pos Y is the element's top-left corner in pixels, measured from the top-left corner (0/0) of the image. Rotation is around the element's center. Files must be in the userdata folder of the working directory.",
     )
     watermark: Watermark = Field(default=Watermark())
 
@@ -307,21 +329,21 @@ class CollageProcessing(BaseModel):
 class AnimationProcessing(BaseModel):
     """Configure stages how to process collage after capture."""
 
-    model_config = ConfigDict(title="Process animated images processing after capture")
+    model_config = ConfigDict(title="Animation processing after capture")
 
     ## phase 2 per collage settings.
 
     canvas_width: PositiveInt = Field(
         default=1500,
-        description="Width (X) in pixel for the resulting animated image. The higher the better the quality but also longer time to process. All processes keep aspect ratio.",
+        description="Width (X) of the resulting animated image in pixels. Higher values give better quality but take longer to process. The aspect ratio is always kept.",
     )
     canvas_height: PositiveInt = Field(
         default=900,
-        description="Height (Y) in pixel for the resulting animated image. The higher the better the quality but also longer time to process. All processes keep aspect ratio.",
+        description="Height (Y) of the resulting animated image in pixels. Higher values give better quality but take longer to process. The aspect ratio is always kept.",
     )
     merge_definition: list[AnimationMergeDefinition] = Field(
         default=[],
-        description="Sequence captures and predefined images to line up in the resulting animated image. Predefined images are used instead a camera capture. File needs to be located in working directory/userdata/*",
+        description="Sequence captures and predefined images to line up in the resulting animated image. Predefined images are used instead of a camera capture. The file must be in the userdata folder of the working directory.",
     )
 
     def save_issues(self) -> Iterator[SaveIssue]:
@@ -335,11 +357,11 @@ class VideoProcessing(BaseModel):
 
     video_duration: PositiveInt = Field(
         default=5,
-        description="Maximum duration of the video. Users can stop earlier or capture is automatically stopped after set time.",
+        description="Maximum duration of the video. Users can stop earlier, otherwise recording stops automatically after this time.",
     )
     boomerang: bool = Field(
         default=False,
-        description="Create boomerang videos, the video is replayed reverse automatically.",
+        description="Create boomerang videos: the video automatically plays forward and then in reverse.",
     )
     boomerang_speed: float = Field(
         default=1,
@@ -348,10 +370,11 @@ class VideoProcessing(BaseModel):
         description="Speed up the resulting boomerang. 1 is normal speed, 2 is double.",
     )
     video_framerate: int = Field(
+        title="Video Frame Rate",
         default=25,
         ge=1,
         le=30,
-        description="Video framerate (frames per second).",
+        description="Video frame rate (frames per second).",
     )
 
 
@@ -364,7 +387,7 @@ class MulticameraProcessing(BaseModel):
         default=125,
         ge=100,
         le=500,
-        description="Duration of each frame in milliseconds. Wigglegrams look good usually between 100-200ms duration.",
+        description="Duration of each frame in milliseconds. Wigglegrams usually look good with 100-200ms per frame.",
     )
     image_filter: PluginFilters = Field(
         default=PluginFilters("original"),
@@ -383,7 +406,7 @@ class BaseConfigurationSet(BaseModel, Generic[t_JOBCONTROL, t_PROCESSING]):
 
     jobcontrol: t_JOBCONTROL
     processing: t_PROCESSING
-    id: action_ids.ActionId
+    id: action_ids.ActionId = Field(title="ID")
 
 
 class SingleImageConfigurationSet(BaseConfigurationSet[SingleImageJobControl, SingleImageProcessing]):
@@ -461,7 +484,7 @@ class GroupActions(BaseModel):
                 id=action_ids.IMAGE,
             ),
         ],
-        description="Capture single images.",
+        description="Capture single photos.",
     )
 
     collage: list[CollageConfigurationSet] = Field(
@@ -533,7 +556,7 @@ class GroupActions(BaseModel):
                 id=action_ids.COLLAGE,
             )
         ],
-        description="Capture collages consist of one or more still images.",
+        description="Capture collages made of one or more still images.",
     )
 
     animation: list[AnimationConfigurationSet] = Field(
@@ -572,7 +595,7 @@ class GroupActions(BaseModel):
                 id=action_ids.ANIMATION,
             ),
         ],
-        description="Capture an animation consisting of one or more still images. It's not a video but a low number of still images.",
+        description="Capture an animation made of a few still images (not a video).",
     )
 
     video: list[VideoConfigurationSet] = Field(
@@ -598,7 +621,7 @@ class GroupActions(BaseModel):
                 id=action_ids.VIDEO,
             ),
         ],
-        description="Capture videos from live streaming backend.",
+        description="Capture videos with the live preview camera.",
     )
 
     multicamera: list[MulticameraConfigurationSet] = Field(
@@ -619,5 +642,5 @@ class GroupActions(BaseModel):
                 id=action_ids.MULTICAMERA,
             ),
         ],
-        description="Capture wigglegrams from a multicamera backend.",
+        description="Capture wigglegrams with a multicamera backend.",
     )
