@@ -138,10 +138,8 @@ class WebcamV4lBackend(AbstractBackend):
 
     def setup_resource(self):
         self._device = self._get_device(self._config.device_identifier)
-        assert self._device  # needed for win pyright
         self._device.open()
         self._capture = VideoCapture(self._device)
-        assert self._capture  # needed for win pyright
 
         try:
             self._capture.set_fps(25)
