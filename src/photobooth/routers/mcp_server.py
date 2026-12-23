@@ -241,6 +241,7 @@ def _create_server() -> MCPServer:
         instructions=INSTRUCTIONS,
         version=version("photobooth-app"),
         log_level=None,  # otherwise it configures the root logger
+        subscriptions=False,  # nothing changes at runtime and an open subscription stream would delay the shutdown
     )
     read_only = ToolAnnotations(read_only_hint=True)
     for tool in (list_actions, get_action, get_layout_schema, list_assets, view_image, preview_layout):

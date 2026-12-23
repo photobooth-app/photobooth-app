@@ -97,6 +97,28 @@ def test_initialize_and_list_tools(client: TestClient):
     assert all(tool["description"] for tool in tools.values())
 
 
+def test_no_subscriptions(client: TestClient):
+    # A subscription stream stays open until the client disconnects, so the app would not stop on the first Ctrl+C.
+    version = "2026-07-28"
+    method = "subscriptions/listen"
+    meta = {
+        "io.modelcontextprotocol/protocolVersion": version,
+        "io.modelcontextprotocol/clientInfo": {"name": "test", "version": "1"},
+        "io.modelcontextprotocol/clientCapabilities": {},
+    }
+    response = client.post(
+        URL,
+        json={"jsonrpc": "2.0", "id": 1, "method": method, "params": {"notifications": {"toolsListChanged": True}, "_meta": meta}},
+        headers={
+            "Authorization": f"Bearer {API_KEY}",
+            "Accept": "application/json, text/event-stream",
+            "MCP-Protocol-Version": version,
+            "Mcp-Method": method,
+        },
+    )
+    assert response.json()["error"]["code"] == -32601  # method not found
+
+
 def test_saved_action_can_be_read_and_changed(client: TestClient):
     layout = {"img_frame": {"enable": True, "image": FRAME}}
     text = call(client, "save_action", kind="image", name="Wedding", layout=layout, job_settings={"countdown_capture": 7})[0]["text"]
