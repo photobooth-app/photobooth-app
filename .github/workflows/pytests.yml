@@ -75,10 +75,6 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           enable-cache: true
-      # - name: install system dependencies
-      #   run: |
-      #     choco install rclone
-      #     choco install ffmpeg
       - name: install the project
         run: |
           uv sync --all-extras --dev
@@ -93,38 +89,31 @@ jobs:
           name: coverage-hosted-windows-${{ matrix.python-version }}
           path: coverage.xml
 
-  tests-hosted-macos:
-    runs-on: macos-latest
-    continue-on-error: false
-    strategy:
-      fail-fast: true
-      matrix:
-        python-version: ["3.14"]
-    steps:
-      - uses: actions/checkout@v7
-      # - name: Setup FFmpeg
-      #   uses: AnimMouse/setup-ffmpeg@v1
-      #   with: # v8 not yet avail: https://github.com/AnimMouse/setup-ffmpeg/issues/7
-      #     version: 71 # for mac specify without .
-      - name: Set up Python and uv ${{ matrix.python-version }}
-        uses: astral-sh/setup-uv@v10.4.2
-        with:
-          python-version: ${{ matrix.python-version }}
-          enable-cache: true
-      # - name: install system dependencies
-        # run: |
-        #   brew update
-        #   brew install rclone
-      - name: install the project
-        run: |
-          uv sync --all-extras --dev
-      - name: Run pytest
-        run: |
-          uv run pytest --basetemp=./tests_tmp/ -v ./src/tests/tests --cov-report=term --cov-report=xml:coverage.xml --cov
-      - uses: actions/upload-artifact@v7
-        with:
-          name: coverage-hosted-macos-${{ matrix.python-version }}
-          path: coverage.xml
+  # mac runners have bad availability on github currently; not testing on mac for a time.
+  # tests-hosted-macos:
+  #   runs-on: macos-latest
+  #   continue-on-error: false
+  #   strategy:
+  #     fail-fast: true
+  #     matrix:
+  #       python-version: ["3.14"]
+  #   steps:
+  #     - uses: actions/checkout@v7
+  #     - name: Set up Python and uv ${{ matrix.python-version }}
+  #       uses: astral-sh/setup-uv@v10.4.2
+  #       with:
+  #         python-version: ${{ matrix.python-version }}
+  #         enable-cache: true
+  #     - name: install the project
+  #       run: |
+  #         uv sync --all-extras --dev
+  #     - name: Run pytest
+  #       run: |
+  #         uv run pytest --basetemp=./tests_tmp/ -v ./src/tests/tests --cov-report=term --cov-report=xml:coverage.xml --cov
+  #     - uses: actions/upload-artifact@v7
+  #       with:
+  #         name: coverage-hosted-macos-${{ matrix.python-version }}
+  #         path: coverage.xml
 
   tests-hardware-rpi:
     env:
@@ -152,7 +141,7 @@ jobs:
           path: ./coverage.xml
 
   upload-to-codecov:
-    needs: [tests-hosted-linux, tests-hardware-rpi, tests-hosted-windows, tests-hosted-macos]
+    needs: [tests-hosted-linux, tests-hardware-rpi, tests-hosted-windows] #, tests-hosted-macos]
     runs-on: ubuntu-latest
     if: ${{ github.repository_owner == 'photobooth-app' }}
     steps:
