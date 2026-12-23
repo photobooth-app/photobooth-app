@@ -56,7 +56,7 @@ Even if you can’t code, you can help by:
 ### Prerequisites
 
 - You must be the author of your contributions and grant the project license rights.  
-- Install photobooth-app following the [official setup guide](https://photobooth-app.org/setup/installation/).  
+- Install photobooth-app following the [official setup guide](https://photobooth-app.org/setup/installation).  
 - Have VS Code (or your favorite editor) installed.  
 - [uv](https://github.com/uv-vscode/uv) for virtual-environment management.  
 

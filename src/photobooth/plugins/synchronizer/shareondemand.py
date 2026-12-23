@@ -1,5 +1,5 @@
 """
-https://photobooth-app.org/setup/configuration/qrshareservice/
+https://photobooth-app.org/setup/configuration/qrshareservice
 """
 
 import json

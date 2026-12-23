@@ -158,7 +158,7 @@ class Gphoto2Backend(AbstractBackend):
             self._camera.init()  # if init was success, the backend is ready to deliver, no additional later checks needed.
         except gp.GPhoto2Error as exc:
             # logger.error(f"could not get camera information, error {exc}")
-            logger.debug("error occured, please check https://photobooth-app.org/help/faq/#gphoto2-camera-found-but-no-access for troubleshooting.")
+            logger.debug("error occured, please check https://photobooth-app.org/help/faq#gphoto2-camera-found-but-no-access for troubleshooting.")
             raise ConnectionError(f"Could not connect to camera, error: {exc}") from exc
 
     def display_config(self, camera_config):

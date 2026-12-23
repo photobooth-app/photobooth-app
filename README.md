@@ -37,7 +37,7 @@ You need inspiration first, have a look what others did:
 
 - [3d-printed reference photobooth-box](https://photobooth-app.org/3dprintedphotobooth/)
 - [Example projects](https://photobooth-app.org/introduction/projects)
-- [Find screenshots in the documentation](https://photobooth-app.org/screenshots)
+- [Find screenshots in the documentation](https://photobooth-app.org/introduction/screenshots)
 
 ### ©️ License
 
