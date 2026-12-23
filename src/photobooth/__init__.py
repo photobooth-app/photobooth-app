@@ -1,5 +1,6 @@
 import locale
 import os
+import stat
 import subprocess
 from pathlib import Path
 
@@ -44,6 +45,17 @@ def _create_basic_folders():
     os.makedirs(RECYCLE_PATH, exist_ok=True)
 
 
+def _is_junction(path: Path) -> bool:
+    if os.name != "nt":
+        return False
+
+    # Path.is_junction() is only available from Python 3.12.
+    try:
+        return path.lstat().st_reparse_tag == stat.IO_REPARSE_TAG_MOUNT_POINT
+    except FileNotFoundError:
+        return False
+
+
 def _copy_demo_assets_to_userdata():
     def create_link(src_path: Path, dst_path: Path):
         # https://discuss.python.org/t/add-os-junction-pathlib-path-junction-to/50394
@@ -59,16 +71,16 @@ def _copy_demo_assets_to_userdata():
             os.symlink(src_path, dst_path, target_is_directory=True)
 
     dst_path = Path(USERDATA_PATH, "demoassets").absolute()
-    is_link = dst_path.is_symlink() or (os.name == "nt" and dst_path.is_junction())
+    is_junction = _is_junction(dst_path)
 
-    if is_link:
+    if is_junction or dst_path.is_symlink():
         if dst_path.exists():
             try:
                 if dst_path.resolve() == DEMOASSETS_PATH.resolve():
                     return
             except OSError:
                 pass
-        if os.name == "nt" and dst_path.is_junction():
+        if is_junction:
             dst_path.rmdir()
         else:
             dst_path.unlink()
