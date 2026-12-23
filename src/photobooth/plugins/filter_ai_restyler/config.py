@@ -407,7 +407,7 @@ class FilterAiRestylerConfig(BaseConfig):
 
     styles: list[AiStyle] = Field(
         default=DEFAULT_STYLES,
-        description="Available styles. Add your own styles here. Restart the app after adding, renaming or removing styles.",
+        description="If you disable the plugin or remove a style, actions keep the selected style and skip it until it is available again.",
     )
 
     @field_validator("styles")

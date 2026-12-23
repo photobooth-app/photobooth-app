@@ -53,7 +53,10 @@ renaissance, comic book, superhero, pop art, watercolor, pencil sketch, cyberpun
 and brick figures. Administrators can add, edit, or remove styles in
 the plugin configuration. Each style has a name and a prompt description;
 styles may also define a negative prompt for compatible ComfyUI workflows.
-Restart the app after changing the style list.
+Changes to the style list take effect when saved. If the plugin is disabled
+or a style is removed, capture actions keep the selected style ID and skip
+that filter until it is available again. The editor warns about unavailable
+styles. Errors from an active provider still fail the job.
 
 Each style's prompt is a complete instruction, so styles can be tuned
 independently. The prompt sent to the model is built in this order, with the

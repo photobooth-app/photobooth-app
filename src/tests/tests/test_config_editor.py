@@ -106,6 +106,26 @@ def test_only_enabled_comfyui_requires_workflow():
     assert exc.value.errors()[0]["loc"] == ("provider", "workflow_file")
 
 
+def test_saved_ai_filters_survive_restart_without_style(tmp_path, monkeypatch):
+    monkeypatch.setitem(AppConfig.model_config, "json_file", tmp_path / "config.json")
+    data = AppConfig().get_current(True)
+    style = "FilterAiRestyler.removed-style"
+    for kind in ("image", "multicamera", "collage", "animation"):
+        processing = data["actions"][kind][0]["processing"]
+        target = processing["merge_definition"][0] if "merge_definition" in processing else processing
+        target["image_filter"] = style
+    config = AppConfig.model_validate(data)
+    config.validate_for_save()
+    config.persist()
+    assert AppConfig().get_current(True)["actions"] == data["actions"]
+
+
+@pytest.mark.parametrize("value", ["FilterAiRestyler.", "FilterAiRestyler.invalid.style", "FilterPilgram2.unknown"])
+def test_invalid_filter_ids_still_rejected(value):
+    with pytest.raises(ValidationError):
+        AnimationMergeDefinition.model_validate({"image_filter": value})
+
+
 def test_patch_rejects_bad_file_combinations_before_persist_or_reload(monkeypatch):
     from fastapi.exceptions import RequestValidationError
 

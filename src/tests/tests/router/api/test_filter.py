@@ -11,6 +11,8 @@ import photobooth.routers.api.filter
 import photobooth.services
 import photobooth.services.mediaprocessing.steps.image
 from photobooth.container import container
+from photobooth.plugins import pm
+from photobooth.services.config.groups.actions import SingleImageProcessing
 
 from ...util import is_same
 
@@ -21,6 +23,28 @@ def test_get_avail_filter(client: TestClient):
     response = client.get("/filter/")
 
     assert response.is_success
+
+
+def test_ai_filter_toggle_updates_gallery_and_editor(client: TestClient, monkeypatch):
+    plugin = pm.get_plugin("photobooth.plugins.filter_ai_restyler.filter_ai_restyler")
+    assert plugin is not None
+    item = container.mediacollection_service.get_item_latest()
+    style = "FilterAiRestyler.cartoon"
+    url = f"/filter/{item.id}?filter={style}"
+
+    def options():
+        return SingleImageProcessing.model_json_schema()["properties"]["image_filter"]["ui_schema_extra"]["filter_options"]
+
+    monkeypatch.setattr(plugin._config.common, "enabled", True)
+    assert style in options()
+    assert style in client.get("/filter/").json()
+    assert client.get(url).status_code == 200
+    monkeypatch.setattr(plugin._config.common, "enabled", False)
+    assert style not in options()
+    assert style not in client.get("/filter/").json()
+    assert client.get(url).status_code == 406
+    assert client.patch(url).status_code == 406
+    assert container.mediacollection_service.get_item(item.id).revision == item.revision
 
 
 def test_get_avail_filter_err(client: TestClient):

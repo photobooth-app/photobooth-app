@@ -1,6 +1,5 @@
 import json
 from io import BytesIO
-from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from PIL import Image
@@ -59,15 +58,15 @@ def test_local_filter_changes_pixels(client_authenticated: TestClient):
         assert max(channels) - min(channels) < 10
 
 
-def test_disabled_filter_unavailable(client_authenticated: TestClient):
+def test_disabled_filter_skipped_in_layout_preview(client_authenticated: TestClient):
     schema = client_authenticated.get("/admin/config/app/schema").json()
-    filters = schema["$defs"]["PluginFilters"]["enum"]
+    field = schema["properties"]["actions"]["properties"]["image"]["items"]["properties"]["processing"]["properties"]["image_filter"]
+    filters = field["ui_schema_extra"]["filter_options"]
     assert "FilterAiRestyler.cartoon" not in filters
     assert "FilterPilgram2.inkwell" in filters
-    with patch("photobooth.routers.api_admin.layout_preview._render") as process:
-        result = render(client_authenticated, "image", {"image_filter": "FilterAiRestyler.cartoon"})
-        assert result.status_code == 422
-        process.assert_not_called()
+    result = render(client_authenticated, "image", {"image_filter": "FilterAiRestyler.cartoon"})
+    assert result.status_code == 200
+    assert result.content == render(client_authenticated, "image", {}).content
 
 
 def test_preview_with_packaged_assets(client_authenticated: TestClient):

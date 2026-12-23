@@ -10,7 +10,15 @@ from ..baseconfig import SaveIssue, new_item_default
 from ..enabled_if import enabled_if
 from ..file_suggestions import OptionalImageFile
 from ..models.frameoverlay import FrameOverlay
-from ..models.models import AnimationMergeDefinition, CanvasElement, CollageMergeDefinition, ImageElementConfig, PluginFilters, TextElementConfig
+from ..models.models import (
+    AnimationMergeDefinition,
+    CanvasElement,
+    CollageMergeDefinition,
+    ImageElementConfig,
+    ImageFilter,
+    PluginFilters,
+    TextElementConfig,
+)
 from ..models.watermark import Watermark
 from ..serializer import HexColor
 
@@ -155,7 +163,7 @@ class SingleImageProcessing(BaseModel):
         description="Image file to use as background filling transparent area. The file must be in the userdata folder of the working directory.",
     )
 
-    image_filter: PluginFilters = Field(default=PluginFilters("original"))
+    image_filter: ImageFilter = Field(default=PluginFilters("original"))
 
     img_frame: FrameOverlay = Field(
         default=FrameOverlay(
@@ -389,7 +397,7 @@ class MulticameraProcessing(BaseModel):
         le=500,
         description="Duration of each frame in milliseconds. Wigglegrams usually look good with 100-200ms per frame.",
     )
-    image_filter: PluginFilters = Field(
+    image_filter: ImageFilter = Field(
         default=PluginFilters("original"),
     )
 

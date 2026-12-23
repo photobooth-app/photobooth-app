@@ -7,9 +7,8 @@ from fastapi import APIRouter, HTTPException, Response, status
 from ...appconfig import appconfig
 from ...container import container
 from ...services.config.groups.actions import SingleImageProcessing
-from ...services.config.models.models import PluginFilters
 from ...services.mediaprocessing.processes import process_image_inner, process_phase1images
-from ...services.mediaprocessing.steps.image import get_plugin_userselectable_filters
+from ...services.mediaprocessing.steps.image import get_plugin_userselectable_filters, is_filter_available
 from ...utils.exceptions import PipelineError
 
 logger = logging.getLogger(__name__)
@@ -27,12 +26,15 @@ def api_get_userselectable_filters():
     return plugin_results
 
 
+def _require_available_filter(filter_id: str) -> None:
+    # Explicit gallery requests must never replace a photo with an unfiltered version.
+    if not is_filter_available(filter_id):
+        raise HTTPException(status_code=status.HTTP_406_NOT_ACCEPTABLE, detail=f"Filter not available: {filter_id}")
+
+
 @router.get("/{mediaitem_id}", response_class=Response)
 def api_get_preview_image_filtered(mediaitem_id: UUID, filter: str):
-    try:
-        plugin_filter = PluginFilters(filter)
-    except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_406_NOT_ACCEPTABLE, detail=f"Filter not available, error: {exc}") from exc
+    _require_available_filter(filter)
 
     try:
         mediaitem = container.mediacollection_service.get_item(item_id=mediaitem_id)
@@ -40,7 +42,7 @@ def api_get_preview_image_filtered(mediaitem_id: UUID, filter: str):
 
         # along with mediaitem the config was stored. cast it back to original pydantic type, update filter and forward to processing
         # all other pipeline-steps need to be disabled here for fast preview. false is default so no need to set here.
-        config = SingleImageProcessing(image_filter=plugin_filter)
+        config = SingleImageProcessing.model_validate({"image_filter": filter})
 
         manipulated_image = process_image_inner(file_in=thumbnail.filepath, config=config, preview=True)
 
@@ -69,6 +71,7 @@ def api_get_preview_image_filtered(mediaitem_id: UUID, filter: str):
 
 @router.patch("/{mediaitem_id}")
 def api_applyfilter(mediaitem_id: UUID, filter: str):
+    _require_available_filter(filter)
     try:
         mediaitem = container.mediacollection_service.get_item(item_id=mediaitem_id)
 

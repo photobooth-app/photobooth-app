@@ -1,12 +1,21 @@
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Discriminator, Field, NonNegativeInt, PositiveInt, Tag
+from pydantic import BaseModel, ConfigDict, Discriminator, Field, NonNegativeInt, PositiveInt, StringConstraints, Tag
 from pydantic_extra_types.color import Color
 
-from ...mediaprocessing.steps.image import PluginFilters
+from ...mediaprocessing.steps.image import PluginFilters, get_plugin_avail_filters
 from ..file_suggestions import OptionalFontFile, OptionalImageFile
 from ..serializer import HexColor
+
+
+def _filter_options(schema: dict[str, Any]) -> None:
+    # Offer only active filters, but preserve saved AI style IDs across plugin changes.
+    schema["ui_schema_extra"] = {"filter_options": [key for key, _ in get_plugin_avail_filters()]}
+
+
+AiFilterId = Annotated[str, StringConstraints(pattern=r"^FilterAiRestyler\.[a-z0-9_-]+$")]
+ImageFilter = Annotated[PluginFilters | AiFilterId, Field(json_schema_extra=_filter_options)]
 
 
 class TextElementConfig(BaseModel):
@@ -118,7 +127,7 @@ class CollageMergeDefinition(BaseModel):
         default=None,
         description="Use a predefined image instead of a capture from camera for static content.",
     )
-    image_filter: PluginFilters = Field(
+    image_filter: ImageFilter = Field(
         default=PluginFilters("original"),
     )
 
@@ -130,6 +139,6 @@ class AnimationMergeDefinition(BaseModel):
     predefined_image: OptionalImageFile = Field(
         default=None,
     )
-    image_filter: PluginFilters = Field(
+    image_filter: ImageFilter = Field(
         default=PluginFilters("original"),
     )

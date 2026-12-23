@@ -6,6 +6,7 @@ import logging
 from collections.abc import Generator
 from pathlib import Path
 from typing import Literal
+from unittest.mock import Mock
 
 import pytest
 from PIL import Image, ImageDraw, ImageOps
@@ -13,6 +14,7 @@ from pydantic_extra_types.color import Color
 
 from photobooth.appconfig import AppConfig
 from photobooth.database.models import Mediaitem
+from photobooth.plugins import pm
 from photobooth.services.config.groups.actions import CollageProcessing, SingleImageProcessing
 from photobooth.services.config.models.models import CollageMergeDefinition, ImageElementConfig, TextElementConfig
 from photobooth.services.config.models.watermark import Watermark
@@ -116,6 +118,42 @@ def test_pilgram_stage_nonexistantfilter(pil_image: Image.Image):
         steps = [PluginFilterStep(PluginFilters("FilterPilgram2.original"))]
         pipeline = Pipeline[ImageContext](*steps)
         pipeline(context)
+
+
+def test_ai_filter_follows_availability_without_restart(monkeypatch, caplog):
+    plugin = pm.get_plugin("photobooth.plugins.filter_ai_restyler.filter_ai_restyler")
+    assert plugin is not None
+    config = plugin._config
+    style = "FilterAiRestyler.cartoon"
+    settings = SingleImageProcessing.model_validate({"image_filter": style})
+    step = PluginFilterStep(settings.image_filter)
+    source = Image.new("RGB", (4, 4), "green")
+    result = Image.new("RGB", (4, 4), "blue")
+    provider = Mock(return_value=result)
+    monkeypatch.setattr(plugin, "do_filter", provider)
+
+    def run():
+        context = ImageContext(source)
+        following = Mock()
+        step(context, following)
+        following.assert_called_once_with(context)
+        return context.image
+
+    monkeypatch.setattr(config.common, "enabled", False)
+    assert run() is source
+    assert style in caplog.text
+    provider.assert_not_called()
+    monkeypatch.setattr(config.common, "enabled", True)
+    assert run() is result
+    provider.assert_called_once()
+    with monkeypatch.context() as removed:
+        removed.setattr(config, "styles", [])
+        assert run() is source
+        provider.assert_called_once()
+    assert run() is result
+    provider.side_effect = RuntimeError("provider failed")
+    with pytest.raises(PipelineError, match="provider failed"):
+        run()
 
 
 def test_text_stage(pil_image: Image.Image):

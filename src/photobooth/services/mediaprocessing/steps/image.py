@@ -42,23 +42,34 @@ def get_plugin_userselectable_filters():
     return (("original", "original"),) + tuple(((f, f"{f}")) for f in chain(*pm.hook.mp_userselectable_filter()))
 
 
-PluginFilters = Enum("PluginFilters", get_plugin_avail_filters(), type=str)
+# AI styles can be added, removed or disabled while the app is running.
+# Only the fixed filters belong in the enum created at import time.
+AI_FILTER_PREFIX = "FilterAiRestyler."
+PluginFilters = Enum("PluginFilters", [(key, value) for key, value in get_plugin_avail_filters() if not key.startswith(AI_FILTER_PREFIX)], type=str)
+
+
+def is_filter_available(filter_id: str) -> bool:
+    return any(key == filter_id for key, _ in get_plugin_avail_filters())
 
 
 class PluginFilterStep(PipelineStep):
-    def __init__(self, plugin_filter: PluginFilters) -> None:
-        self.plugin_filter: PluginFilters = plugin_filter
+    def __init__(self, plugin_filter: models.ImageFilter) -> None:
+        self.plugin_filter = plugin_filter.value if isinstance(plugin_filter, PluginFilters) else plugin_filter
 
     def __call__(self, context: ImageContext, next_step: NextStep) -> None:
-        if (not self.plugin_filter) or (self.plugin_filter and self.plugin_filter.value == "original"):
-            # nothing to do here...
+        if not self.plugin_filter or self.plugin_filter == "original":
             next_step(context)
-            return  # needed, otherwise remaining code will be executed after returning from next_step
+            return
+
+        if self.plugin_filter.startswith(AI_FILTER_PREFIX) and not is_filter_available(self.plugin_filter):
+            logger.warning("AI filter %s is unavailable, continuing without it", self.plugin_filter)
+            next_step(context)
+            return
 
         try:
             manipulated_image = pm.hook.mp_filter_pipeline_step(
                 image=context.image.copy(),
-                plugin_filter=self.plugin_filter.value,
+                plugin_filter=self.plugin_filter,
                 preview=context.preview,
             )
         except Exception as exc:
