@@ -72,7 +72,7 @@ def test_print_exception(mock_run: mock.Mock, modules_client: TestClient):
 @patch("subprocess.run")
 def test_print_check_blocking(mock_run: mock.Mock, modules_client: TestClient):
     # get config
-    share_blocked_time = 10
+    share_blocked_time = 3600  # far longer than any stall of a slow runner, so only backdating moves the clock
     appconfig.share.actions[0].processing.share_blocked_time = share_blocked_time
     container.processing_service.trigger_action(appconfig.actions.image[0].id)
     container.processing_service.wait_until_job_finished()
