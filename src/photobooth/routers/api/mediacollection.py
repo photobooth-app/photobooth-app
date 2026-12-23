@@ -24,6 +24,8 @@ def api_getitems(offset: int = 0, limit: Annotated[int, Query(le=500)] = 500):
 def api_getitem(item_id: UUID):
     try:
         return container.mediacollection_service.get_item(item_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
     except Exception as exc:
         logger.exception(exc)
         raise HTTPException(status_code=500, detail=f"something went wrong, Exception: {exc}") from exc
@@ -33,6 +35,13 @@ def api_getitem(item_id: UUID):
 def api_gallery_delete(item_id: UUID):
     try:
         item = container.mediacollection_service.get_item(item_id, False)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        logger.exception(exc)
+        raise HTTPException(500, f"deleting failed: {exc}") from exc
+
+    try:
         container.mediacollection_service.delete_item(item)
     except Exception as exc:
         logger.exception(exc)

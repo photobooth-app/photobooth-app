@@ -53,6 +53,14 @@ def test_confirm_reject_abort(client: TestClient):
         mock.assert_called()
 
 
+@pytest.mark.parametrize("command", ["next", "confirm", "reject", "abort"])
+def test_command_without_waiting_job_is_a_conflict(client: TestClient, command: str):
+    response = client.get(f"/processing/{command}")
+
+    assert response.status_code == 409
+    assert "detail" in response.json()
+
+
 def test_confirm_exception(client: TestClient):
     error_mock = mock.MagicMock()
     error_mock.side_effect = Exception()

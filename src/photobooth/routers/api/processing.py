@@ -9,6 +9,7 @@ from PIL import Image, ImageOps
 
 from ...appconfig import appconfig
 from ...container import container
+from ...utils.exceptions import UserInputNotRequestedError
 from ...utils.media_resizer import get_pil_resampling, resize
 
 logger = logging.getLogger(__name__)
@@ -61,6 +62,9 @@ def api_cmd_confirm_get():
     try:
         container.processing_service.continue_process()
         return "OK"
+    except UserInputNotRequestedError as exc:
+        # expected if for example a button is pressed twice or the job continued on timeout already
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except Exception as exc:
         # other errors
         logger.critical(exc)
@@ -72,6 +76,9 @@ def api_cmd_reject_get():
     try:
         container.processing_service.reject_capture()
         return "OK"
+    except UserInputNotRequestedError as exc:
+        # expected if for example a button is pressed twice or the job continued on timeout already
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except Exception as exc:
         # other errors
         logger.critical(exc)
@@ -83,6 +90,9 @@ def api_cmd_abort_get():
     try:
         container.processing_service.abort_process()
         return "OK"
+    except UserInputNotRequestedError as exc:
+        # expected if for example a button is pressed twice or the job continued on timeout already
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
     except Exception as exc:
         # other errors
         logger.critical(exc)

@@ -1,6 +1,8 @@
 from unittest import mock
 from unittest.mock import patch
+from uuid import uuid4
 
+import pytest
 from fastapi.testclient import TestClient
 
 from photobooth.container import container
@@ -31,6 +33,13 @@ def test_get_item(client: TestClient):
 
     assert response.status_code == 200
     assert MediaitemPublic.model_validate(response.json()) == MediaitemPublic.model_validate(mediaitem)
+
+
+@pytest.mark.parametrize("method", ["GET", "DELETE"])
+def test_unknown_item_not_found(client: TestClient, method: str):
+    response = client.request(method, f"/mediacollection/{uuid4()}")
+
+    assert response.status_code == 404
 
 
 def test_get_item_exception(client: TestClient):

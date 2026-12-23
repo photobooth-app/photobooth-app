@@ -10,7 +10,7 @@ from statemachine import Event, State
 from ..appconfig import appconfig
 from ..database.models import Mediaitem
 from ..plugins import pm as pluggy_pm
-from ..utils.exceptions import ProcessMachineOccupiedError
+from ..utils.exceptions import ProcessMachineOccupiedError, UserInputNotRequestedError
 from .acquisition import AcquisitionService
 from .base import BaseService
 from .collection import MediacollectionService
@@ -260,13 +260,13 @@ class ProcessingService(BaseService):
 
     def queue_external_event(self, event: userEvents):
         if not self._external_cmd_required.is_set():
-            raise RuntimeError("currently no user input is requested!")
+            raise UserInputNotRequestedError("currently no user input is requested!")
 
         try:
             self._external_cmd_queue.put_nowait(event)
             self._external_cmd_required.clear()
         except Full as exc:
-            raise RuntimeError("cannot send the command because the queue is full") from exc
+            raise UserInputNotRequestedError("cannot send the command because the queue is full") from exc
 
     def continue_process(self):
         self.queue_external_event("next")
