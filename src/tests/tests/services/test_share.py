@@ -34,9 +34,9 @@ def _container() -> Generator[Container, None, None]:
     )
     appconfig.share.actions.append(
         ShareConfigurationSet(
-            name="share_action_blocked_2",
+            name="share_action_blocked",
             handles_images_only=False,
-            processing=ShareProcessing(share_command="echo {filename}", share_blocked_time=2, max_shares=0),
+            processing=ShareProcessing(share_command="echo {filename}", share_blocked_time=3600, max_shares=0),
             id="Share001",
         )
     )
@@ -94,10 +94,10 @@ def test_print_image_blocked(mock_run, _container: Container):
 
     # two prints issued
     _container.share_service.share(Mediaitem(media_type="image", processed=Path("1.jpg")), appconfig.share.actions[1].id)
-    backdate_last_share(appconfig.share.actions[1].id, 2.5)
+    backdate_last_share(appconfig.share.actions[1].id, 3600)
 
     _container.share_service.share(Mediaitem(media_type="image", processed=Path("1.jpg")), appconfig.share.actions[1].id)
-    backdate_last_share(appconfig.share.actions[1].id, 1)
+    backdate_last_share(appconfig.share.actions[1].id, 1800)
     with pytest.raises(BlockingIOError):
         _container.share_service.share(Mediaitem(media_type="image", processed=Path("1.jpg")), appconfig.share.actions[1].id)
 
