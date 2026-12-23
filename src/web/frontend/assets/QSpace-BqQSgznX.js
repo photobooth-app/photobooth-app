@@ -1,0 +1,1 @@
+import{Qn as e,Tn as t}from"./index-3g-bsxAi.js";var n=t({name:`QSpace`,setup(){let t=e(`div`,{class:`q-space`});return()=>t}});export{n as t};
