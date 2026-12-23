@@ -94,6 +94,8 @@ class AppConfig(BaseConfig):
 
         for issue in self.cameras.save_issues():
             yield issue.prefixed("cameras")
+        for issue in self.misc.save_issues():
+            yield issue.prefixed("misc")
         for kind, actions in (("image", self.actions.image), ("collage", self.actions.collage), ("animation", self.actions.animation)):
             for i, action in enumerate(actions):
                 for issue in action.processing.save_issues():

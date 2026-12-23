@@ -2,6 +2,7 @@ import logging
 from threading import Lock
 
 from .services.acquisition import AcquisitionService
+from .services.action_editor import ActionEditorService
 from .services.base import BaseService
 from .services.collection import MediacollectionService
 from .services.configuration import ConfigurationService
@@ -29,6 +30,7 @@ class Container:
     share_service = ShareService()
     gpio_service = GpioService(processing_service, share_service, mediacollection_service)
     config_service = ConfigurationService(pluginmanager_service)
+    action_editor_service = ActionEditorService(acquisition_service, config_service)
 
     _lock_startstop = Lock()
     _lock_reload = Lock()

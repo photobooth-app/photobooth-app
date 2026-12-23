@@ -3,9 +3,10 @@
 from fastapi import APIRouter, Depends
 
 from ..auth_dependencies_bearer import get_current_active_user
-from . import auth, config, debug, enumerate, files, information, layout_preview, mediacollection, multicamera, share, system
+from . import actions, auth, config, debug, enumerate, files, information, layout_preview, mediacollection, multicamera, share, system
 
 __all__ = [
+    "actions",
     "auth",
     "config",  # refers to the 'config.py' file
     "debug",
@@ -21,6 +22,7 @@ __all__ = [
 
 router = APIRouter(prefix="/api/admin")
 router.include_router(auth.router)
+router.include_router(actions.router, dependencies=[Depends(get_current_active_user)])
 router.include_router(config.router, dependencies=[Depends(get_current_active_user)])
 router.include_router(debug.router, dependencies=[Depends(get_current_active_user)])
 router.include_router(enumerate.router, dependencies=[Depends(get_current_active_user)])

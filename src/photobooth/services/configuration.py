@@ -1,4 +1,7 @@
 import logging
+from collections.abc import Generator
+from contextlib import contextmanager
+from threading import RLock
 from typing import Any
 
 from ..appconfig import appconfig
@@ -14,6 +17,7 @@ class ConfigurationService(BaseService):
         super().__init__()
 
         self._pms = pluginmanager_service
+        self._write_lock = RLock()
 
     def start(self):
         super().start()
@@ -31,8 +35,9 @@ class ConfigurationService(BaseService):
 
     def reset(self, configurable: str):
         appconfig_or_plugin_config = self._get_appconfig_or_pluginconfig(configurable)
-        appconfig_or_plugin_config.deleteconfig()
-        appconfig_or_plugin_config.__init__()  # reload in place (defaults because config is deleted)
+        with self._write_lock:
+            appconfig_or_plugin_config.deleteconfig()
+            appconfig_or_plugin_config.__init__()  # reload in place (defaults because config is deleted)
 
     def list_configurables(self) -> list[str]:
         configurable_elements = ["app"] + self._pms.list_configurable_plugins()
@@ -45,6 +50,14 @@ class ConfigurationService(BaseService):
     def get_current(self, configurable: str, secrets_is_allowed: bool = False) -> dict[str, Any]:
         appconfig_or_plugin_config = self._get_appconfig_or_pluginconfig(configurable)
         return appconfig_or_plugin_config.get_current(secrets_is_allowed=secrets_is_allowed)
+
+    @contextmanager
+    def edit(self, configurable: str) -> Generator[dict[str, Any]]:
+        """Change parts of the current config in place. It is validated and persisted on exit, no other write can happen in between."""
+        with self._write_lock:
+            config = self.get_current(configurable, secrets_is_allowed=True)
+            yield config
+            self.validate_and_set_current_and_persist(configurable, config)
 
     def validate_and_set_current_and_persist(self, configurable: str, updated_config: dict[str, Any]):
         appconfig_or_plugin_config = self._get_appconfig_or_pluginconfig(configurable)
@@ -62,13 +75,14 @@ class ConfigurationService(BaseService):
             elif isinstance(misc, dict) and "secret" not in misc:
                 updated_config = {**updated_config, "misc": {**misc, "secret": appconfig.misc.secret.get_secret_value()}}
 
-        # validate posted config and persist
-        updated_config_validated = appconfig_or_plugin_config.model_validate(updated_config)
-        updated_config_validated.validate_for_save()
-        updated_config_validated.persist()
+        with self._write_lock:
+            # validate posted config and persist
+            updated_config_validated = appconfig_or_plugin_config.model_validate(updated_config)
+            updated_config_validated.validate_for_save()
+            updated_config_validated.persist()
 
-        # reload in-place https://docs.pydantic.dev/latest/concepts/pydantic_settings/#in-place-reloading
-        appconfig_or_plugin_config.__init__()
+            # reload in-place https://docs.pydantic.dev/latest/concepts/pydantic_settings/#in-place-reloading
+            appconfig_or_plugin_config.__init__()
 
     def _get_appconfig_or_pluginconfig(self, configurable: str) -> BaseConfig:
         if not configurable:

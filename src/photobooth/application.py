@@ -14,9 +14,11 @@ from fastapi.exception_handlers import http_exception_handler, request_validatio
 from fastapi.exceptions import HTTPException, RequestValidationError
 from fastapi.requests import Request
 from fastapi.staticfiles import StaticFiles
+from starlette.routing import Route
 
 from .container import container
 from .routers import api, api_admin
+from .routers.mcp_server import mcp_endpoint, mcp_upload_router
 from .routers.media import media_router
 from .routers.static import static_router
 from .routers.userdata import userdata_router
@@ -74,7 +76,8 @@ async def lifespan(_: FastAPI):
 
     # deliver app
     try:
-        yield
+        async with mcp_endpoint.run():
+            yield
     finally:
         # Clean up: restore original signal handlers
         for sig, previous_handler in previous_handlers.items():
@@ -107,6 +110,8 @@ def _create_app() -> FastAPI:
     _app.include_router(media_router)
     _app.include_router(static_router)
     _app.include_router(userdata_router)
+    _app.include_router(mcp_upload_router)
+    _app.router.routes.append(Route("/mcp", endpoint=mcp_endpoint))  # a mount would redirect to /mcp/, that is caught by the spa below
 
     # also for convenience serve the share file so when a local hotspot is open it works just out of the box.
     _app.mount(

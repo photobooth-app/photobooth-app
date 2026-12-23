@@ -22,3 +22,11 @@ class ShareCommandError(RuntimeError):
 
 class BackendNotRunning(Exception):
     pass
+
+
+class LayoutInvalidError(ValueError):
+    """The draft or its sample cannot be rendered. The message is meant to be displayed."""
+
+
+class LayoutRenderBusyError(Exception):
+    pass

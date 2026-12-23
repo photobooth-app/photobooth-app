@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 from photobooth.appconfig import appconfig
+from photobooth.container import container
 
 
 def render(client: TestClient, kind: str, draft: dict):
@@ -64,7 +65,7 @@ def test_disabled_filter_unavailable(client_authenticated: TestClient):
     filters = schema["$defs"]["PluginFilters"]["enum"]
     assert "FilterAiRestyler.cartoon" not in filters
     assert "FilterPilgram2.inkwell" in filters
-    with patch("photobooth.routers.api_admin.layout_preview._render") as process:
+    with patch("photobooth.services.action_editor._render") as process:
         result = render(client_authenticated, "image", {"image_filter": "FilterAiRestyler.cartoon"})
         assert result.status_code == 422
         process.assert_not_called()
@@ -86,3 +87,20 @@ def test_image_preview_with_packaged_frame(client_authenticated: TestClient):
     assert result.status_code == 200, result.text
     with Image.open(BytesIO(result.content)) as image, Image.open(draft["img_frame"]["image"]) as frame:
         assert image.size == frame.size
+
+
+def test_test_shoot(client_authenticated: TestClient):
+    url = "/admin/layout-preview/image/test-shoot"
+    items = container.mediacollection_service.count()
+    response = client_authenticated.post(url, data={"draft": "{}", "countdown": "0.1"})
+    assert response.status_code == 200, response.text
+    with Image.open(BytesIO(response.content)) as image:
+        assert image.format == "JPEG"
+    assert container.mediacollection_service.count() == items
+
+    assert client_authenticated.post(url, data={"draft": "{}", "countdown": "21"}).status_code == 422
+
+
+def test_test_shoot_requires_authentication(client: TestClient):
+    response = client.post("/admin/layout-preview/image/test-shoot", data={"draft": "{}"}, headers={"Authorization": ""})
+    assert response.status_code == 401
