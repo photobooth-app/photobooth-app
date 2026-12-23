@@ -1,4 +1,7 @@
 import logging
+import os
+import re
+import shlex
 import subprocess
 import threading
 import time
@@ -24,11 +27,28 @@ def _format_values(event: eventHooks, mediaitem_type: MediaitemTypes | None, med
     }
 
 
+def _insert_values(template: str, values: dict[str, str | None]) -> str:
+    """Replace the placeholders. Braces are also used for other things, like shell variables, JSON or awk."""
+    try:
+        return template.format(**values)  # keeps {{ }} working for those who escaped their braces
+    except (AttributeError, IndexError, KeyError, TypeError, ValueError):
+        pattern = r"\{(" + "|".join(values) + r")\}"
+        return re.sub(pattern, lambda match: str(values[match[1]]), template)
+
+
+def _quote_argument(argument: str) -> str:
+    """Quote for the shell used by subprocess, only if necessary."""
+    return subprocess.list2cmdline([argument]) if os.name == "nt" else shlex.quote(argument)
+
+
 class ThreadCommand(threading.Thread):
     def __init__(self, task: TaskCommand, event: eventHooks, mediaitem_type: MediaitemTypes | None, mediaitem: Mediaitem | None = None):
         super().__init__(daemon=True)
         fmt = _format_values(event, mediaitem_type, mediaitem)
-        self.command = task.command.format(**fmt)
+        # a path with spaces needs quotes. Commands which bring their own quotes are left alone, quoting twice would break them.
+        if fmt["filepath"] and not re.search("[\"']", task.command):
+            fmt["filepath"] = _quote_argument(fmt["filepath"])
+        self.command = _insert_values(task.command, fmt)
         self.delay_before = task.delay_before
         self.timeout = task.timeout
 
@@ -66,8 +86,8 @@ class ThreadUrl(threading.Thread):
         self.timeout = task.timeout
         self.body_parameters_as_json = task.body_parameters_as_json
         fmt = _format_values(event, mediaitem_type, mediaitem)
-        self.query_params: dict[str, str] = {param.key: param.value.format(**fmt) for param in task.parameter if param.where == "query"}
-        self.body_params: dict[str, str] = {param.key: param.value.format(**fmt) for param in task.parameter if param.where == "body"}
+        self.query_params: dict[str, str] = {param.key: _insert_values(param.value, fmt) for param in task.parameter if param.where == "query"}
+        self.body_params: dict[str, str] = {param.key: _insert_values(param.value, fmt) for param in task.parameter if param.where == "body"}
         self.method: requestMethods = task.method
         self.event = event
 
@@ -187,8 +207,12 @@ class Commander(BasePlugin[CommanderConfig]):
         logger.info(f"{len(tasks_to_run)} tasks to run for {event=}: {tasks_to_run}")
 
         for task_to_run in tasks_to_run:
-            if isinstance(task_to_run, TaskCommand):
-                self.invoke_command(task_to_run, event, mediaitem_type, mediaitem)
-            elif isinstance(task_to_run, TaskHttpRequest):
-                self.invoke_httprequest(task_to_run, event, mediaitem_type, mediaitem)
-            # else cannot happen because of pydantic validation before...
+            # this runs inside the job processing, a broken task must not abort the job.
+            try:
+                if isinstance(task_to_run, TaskCommand):
+                    self.invoke_command(task_to_run, event, mediaitem_type, mediaitem)
+                elif isinstance(task_to_run, TaskHttpRequest):
+                    self.invoke_httprequest(task_to_run, event, mediaitem_type, mediaitem)
+                # else cannot happen because of pydantic validation before...
+            except Exception as exc:
+                logger.error(f"could not run task '{task_to_run.name}' for {event=}, error: {exc}", exc_info=exc)

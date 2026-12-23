@@ -1,4 +1,5 @@
 import logging
+import os
 import subprocess
 from pathlib import Path
 from unittest.mock import patch
@@ -145,6 +146,58 @@ def test_invoke_http_formats_filepath(commander_plugin: Commander, tmp_path: Pat
         commander_plugin.invoke_httprequest(task, "finished", "image", mediaitem)
 
     assert mock_requests_request.call_args.kwargs["params"] == {"filepath": filepath}
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ('echo "${HOME}" {event}', 'echo "${HOME}" finished'),
+        ("""echo '{"a":{"b":1}}' {event}""", """echo '{"a":{"b":1}}' finished"""),
+        ("find . -name {event} -exec rm {} ;", "find . -name finished -exec rm {} ;"),
+        ("awk '{print $1}' {event}", "awk '{print $1}' finished"),
+        ("echo {{event}} {event}", "echo {event} finished"),  # escaped braces work as before
+    ],
+)
+def test_invoke_command_keeps_other_braces(commander_plugin: Commander, command: str, expected: str):
+    with patch.object(subprocess, "run") as mock_subprocess_run:
+        commander_plugin.invoke_command(TaskCommand(command=command, wait_until_completed=True), "finished", "image")
+
+    assert mock_subprocess_run.call_args.kwargs["args"] == expected
+
+
+@pytest.mark.parametrize("command", ["print {filepath}", 'print "{filepath}"'])
+def test_invoke_command_quotes_filepath_once(commander_plugin: Commander, tmp_path: Path, command: str):
+    mediaitem = make_mediaitem(tmp_path / "my photo.jpg")
+
+    with patch.object(subprocess, "run") as mock_subprocess_run:
+        commander_plugin.invoke_command(TaskCommand(command=command, wait_until_completed=True), "finished", "image", mediaitem)
+
+    args = mock_subprocess_run.call_args.kwargs["args"]
+    quote = '"' if os.name == "nt" or '"' in command else "'"
+    assert args == f"print {quote}{mediaitem.processed.resolve()}{quote}"
+
+
+def test_invoke_http_keeps_other_braces(commander_plugin: Commander):
+    task = TaskHttpRequest(
+        url=HttpUrl("http://127.0.0.1/"),
+        parameter=[HttpRequestParameters(key="json", value='{"event": "{event}"}')],
+        wait_until_completed=True,
+    )
+
+    with patch.object(requests, "request") as mock_requests_request:
+        commander_plugin.invoke_httprequest(task, "finished", None)
+
+    assert mock_requests_request.call_args.kwargs["params"] == {"json": '{"event": "finished"}'}
+
+
+def test_run_task_failing_task_does_not_raise(commander_plugin: Commander):
+    with patch.object(commander_plugin, "invoke_command", side_effect=RuntimeError("mocked")) as mock_invoke_command:
+        with patch.object(commander_plugin, "invoke_httprequest") as mock_invoke_httprequest:
+            commander_plugin.run_task("finished")
+
+    # the remaining tasks are still run
+    assert mock_invoke_command.call_count > 1
+    mock_invoke_httprequest.assert_called()
 
 
 def test_run_task(commander_plugin: Commander):
