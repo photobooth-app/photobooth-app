@@ -1,14 +1,16 @@
 import io
 import logging
 import os
+import secrets
 import shutil
+import time
 import zipfile
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Body, UploadFile, status
+from fastapi import APIRouter, Body, Request, UploadFile, status
 from fastapi.exceptions import HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 
@@ -17,6 +19,27 @@ from ...utils.helper import filenames_sanitize
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/files", tags=["admin", "files"])
+# Routes without the bearer token dependency. A browser cannot send the token when it opens or downloads a URL itself,
+# so access is granted by the unguessable, short-lived token in the link which only authenticated users can create.
+public_router = APIRouter(prefix="/files", tags=["admin", "files"])
+
+# links stay valid for some time (not single use), because browsers may request a file again, eg. to save a preview.
+DOWNLOAD_LINK_TTL_SECONDS = 5 * 60
+
+# file types the browser shows instead of saving. Everything else is downloaded. Do not add types that can execute scripts
+# (html, svg, ...), because they would run in the context of the app.
+PREVIEW_MEDIA_TYPES = {
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".avif": "image/avif",
+    ".mp4": "video/mp4",
+    ".webm": "video/webm",
+    ".pdf": "application/pdf",
+    **dict.fromkeys([".txt", ".log", ".json", ".toml", ".yaml", ".yml", ".ini", ".cfg", ".csv", ".md", ".css"], "text/plain"),
+}
 
 
 @dataclass
@@ -27,6 +50,21 @@ class PathListItem:
     filepath: str
     is_dir: bool
     size: int
+
+
+@dataclass
+class DownloadLink:
+    url: str
+
+
+@dataclass
+class DownloadRequest:
+    paths: list[Path]
+    as_zip: bool
+    expires_at: float
+
+
+download_requests: dict[str, DownloadRequest] = {}
 
 
 class ZipStream(io.RawIOBase):
@@ -95,10 +133,36 @@ def generate_zipstream(paths: list[Path]):
         yield stream.readall()
 
     except Exception as exc:
-        # this generator is called by fastapi in separate background taskgroup. an exception cannot be
-        # raised and catched in the actual route because the output has started to the client during generation
-        # this one is just to catch the error in the backend - the resulting ZIP download is probably trash.
+        # the response already started, so no error status can be sent anymore. Raising aborts the connection, so the
+        # browser reports a failed download instead of saving a broken ZIP file as if it was complete.
         logger.error(f"error creating the compressed data: {exc}", exc_info=exc)
+        raise
+
+
+def resolve_selected_paths(selected_paths: list[PathListItem]) -> list[Path]:
+    try:
+        paths = [filenames_sanitize(selected_path.filepath) for selected_path in selected_paths]
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"illegal file selected: {exc}") from exc
+
+    # check if selected paths exist and raise error here, because during streaming there is no ability to
+    # send an error status since output started already.
+    for path in paths:
+        if not path.exists():
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"selected file not found {path}")
+
+    return paths
+
+
+def create_download_link(request: Request, paths: list[Path], as_zip: bool) -> DownloadLink:
+    now = time.monotonic()
+    for token in [token for token, download in download_requests.items() if download.expires_at <= now]:
+        del download_requests[token]
+
+    token = secrets.token_urlsafe(32)
+    download_requests[token] = DownloadRequest(paths, as_zip, now + DOWNLOAD_LINK_TTL_SECONDS)
+
+    return DownloadLink(url=str(request.app.url_path_for("get_download", token=token)))
 
 
 @router.get("/list/{dir:path}", response_model=list[PathListItem])
@@ -239,28 +303,53 @@ async def post_delete(selected_paths: list[PathListItem]):
         raise HTTPException(500, f"deleting failed: {exc}") from exc
 
 
-@router.post("/zip")
-def post_zip(selected_paths: list[PathListItem]):
-    zip_filename = f"photobooth_archive_{datetime.now().astimezone().strftime('%Y%m%d-%H%M%S')}.zip"
+@router.post("/download/file")
+async def post_download_file(request: Request, selected_path: PathListItem) -> DownloadLink:
+    """Create a link to download or preview a single file."""
+    paths = resolve_selected_paths([selected_path])
+    if not paths[0].is_file():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"{selected_path.filepath} is not a file/does not exist!")
 
-    try:
-        filenames_to_process = [filenames_sanitize(selected_path.filepath) for selected_path in selected_paths]
-        # preflight check if selected paths exist, otherwise raise error here because in generator there is no ability to
-        # raise exceptions since output started already.
-        for path in filenames_to_process:
-            if not path.exists():
-                raise FileNotFoundError(f"{path} not found")
+    return create_download_link(request, paths, as_zip=False)
 
-        logger.info(f"requested zip, {filenames_to_process=}")
 
-        response = StreamingResponse(
-            generate_zipstream(filenames_to_process),
-            media_type="application/x-zip-compressed",
+@router.post("/download/zip")
+async def post_download_zip(request: Request, selected_paths: list[PathListItem]) -> DownloadLink:
+    """Create a link to download the selected files and folders as ZIP archive."""
+    paths = resolve_selected_paths(selected_paths)
+    logger.info(f"requested zip, {paths=}")
+
+    return create_download_link(request, paths, as_zip=True)
+
+
+@public_router.get("/download/{token}")
+def get_download(token: str):
+    """Serve the file(s) of a previously created download link."""
+    download = download_requests.get(token)
+    if download is None or download.expires_at <= time.monotonic():
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "download link invalid or expired")
+    if not all(path.exists() for path in download.paths):
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "file does not exist anymore")
+
+    if download.as_zip:
+        zip_filename = f"photobooth_archive_{datetime.now().astimezone().strftime('%Y%m%d-%H%M%S')}.zip"
+
+        return StreamingResponse(
+            generate_zipstream(download.paths),
+            media_type="application/zip",
             headers={"Content-Disposition": f"attachment; filename={zip_filename}"},
         )
-        return response
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"selected file not found {exc}") from exc
+
+    path = download.paths[0]
+    preview_media_type = PREVIEW_MEDIA_TYPES.get(path.suffix.lower())
+
+    return FileResponse(
+        path,
+        filename=path.name,
+        media_type=preview_media_type,
+        content_disposition_type="inline" if preview_media_type else "attachment",
+        headers={"X-Content-Type-Options": "nosniff"},
+    )
 
 
 @router.get("/clearrecycledir", status_code=status.HTTP_204_NO_CONTENT)

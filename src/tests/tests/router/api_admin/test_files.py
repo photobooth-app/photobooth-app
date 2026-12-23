@@ -1,5 +1,7 @@
+import io
 import os
 import shutil
+import zipfile
 from dataclasses import asdict
 from pathlib import Path
 from unittest import mock
@@ -9,6 +11,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from photobooth import RECYCLE_PATH, USERDATA_PATH
+from photobooth.routers.api_admin import files
 from photobooth.routers.api_admin.files import PathListItem
 
 
@@ -72,27 +75,96 @@ def test_admin_files_traversalchecks(client_authenticated: TestClient):
     assert response.status_code == 400
 
 
-def test_admin_files_zip_post(client_authenticated: TestClient):
-    # make up a list - only filepath needs to be valid for this function.
-    selected_files = [
-        asdict(PathListItem(name=".gitignore", filepath=".gitignore", is_dir=False, size=0)),  # file
-        asdict(PathListItem(name="log", filepath="./log", is_dir=True, size=0)),  # dir, both types are tested
-    ]
+def as_path_item(filepath: str, is_dir: bool = False) -> dict:
+    # only filepath needs to be valid for the download functions.
+    return asdict(PathListItem(name=Path(filepath).name, filepath=filepath, is_dir=is_dir, size=0))
 
-    response = client_authenticated.post("/admin/files/zip", json=selected_files)
+
+def download(client: TestClient, url: str):
+    # download links are opened by the browser itself, so there is no authorization header.
+    assert url.startswith("/api/admin/files/download/")
+    return client.get(url.removeprefix("/api"), headers={"Authorization": ""})  # client base_url includes /api already
+
+
+def test_admin_files_download_zip(client_authenticated: TestClient):
+    Path("tmp/zipfolder/sub").mkdir(parents=True, exist_ok=True)
+    Path("tmp/zipfolder/sub/a.txt").write_text("content a")
+    Path("tmp/zipfile.txt").write_text("content b")
+
+    response = client_authenticated.post("/admin/files/download/zip", json=[as_path_item("tmp/zipfile.txt"), as_path_item("tmp/zipfolder", True)])
     assert response.status_code == 200
 
+    response = download(client_authenticated, response.json()["url"])
+    assert response.status_code == 200
+    assert response.headers["content-disposition"].startswith("attachment; filename=photobooth_archive_")
 
-def test_admin_files_zip_post_notfound(client_authenticated: TestClient):
-    # make up a list - only filepath needs to be valid for this function.
-    # there is a bug in zipfile.py. can ignore the warning for our booth: https://github.com/python/cpython/issues/81954
-    selected_files = [
-        asdict(PathListItem(name=".gitignore", filepath=".gitignore1", is_dir=False, size=0)),  # file
-        asdict(PathListItem(name="log", filepath="./log1", is_dir=True, size=0)),  # dir, both types are tested
-    ]
+    with zipfile.ZipFile(io.BytesIO(response.content)) as zf:
+        assert zf.testzip() is None
+        assert zf.read("tmp/zipfile.txt") == b"content b"
+        assert zf.read("tmp/zipfolder/sub/a.txt") == b"content a"
 
-    response = client_authenticated.post("/admin/files/zip", json=selected_files)
+
+@pytest.mark.parametrize("endpoint", ["zip", "file"])
+@pytest.mark.parametrize("filepath", ["not_existing_file", "../outside_of_cwd"])
+def test_admin_files_download_illegal_path(client_authenticated: TestClient, endpoint: str, filepath: str):
+    item = as_path_item(filepath)
+
+    response = client_authenticated.post(f"/admin/files/download/{endpoint}", json=[item] if endpoint == "zip" else item)
     assert response.status_code == 400
+
+
+def test_admin_files_download_file_folder(client_authenticated: TestClient):
+    response = client_authenticated.post("/admin/files/download/file", json=as_path_item("log", True))
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("filename", "disposition"),
+    [("preview.jpg", "inline"), ("preview.LOG", "inline"), ("page.html", "attachment"), ("image.svg", "attachment")],
+)
+def test_admin_files_download_file(client_authenticated: TestClient, filename: str, disposition: str):
+    Path("tmp").mkdir(exist_ok=True)
+    Path("tmp", filename).write_text("content")
+
+    response = client_authenticated.post("/admin/files/download/file", json=as_path_item(f"tmp/{filename}"))
+    url = response.json()["url"]
+
+    # a link can be used multiple times until it expires, browsers may request again when saving a preview.
+    for _ in range(2):
+        response = download(client_authenticated, url)
+        assert response.status_code == 200
+        assert response.content == b"content"
+        assert response.headers["content-disposition"] == f'{disposition}; filename="{filename}"'
+        assert response.headers["x-content-type-options"] == "nosniff"
+
+
+def test_admin_files_download_link_requires_login(client_authenticated: TestClient):
+    response = client_authenticated.post("/admin/files/download/zip", json=[], headers={"Authorization": ""})
+    assert response.status_code == 401
+
+
+def test_admin_files_download_link_expires(client_authenticated: TestClient, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(files, "DOWNLOAD_LINK_TTL_SECONDS", 0)
+
+    response = client_authenticated.post("/admin/files/download/zip", json=[as_path_item("log", True)])
+    assert download(client_authenticated, response.json()["url"]).status_code == 404
+
+
+def test_admin_files_download_unknown_token(client_authenticated: TestClient):
+    assert client_authenticated.get("/admin/files/download/unknown").status_code == 404
+
+
+def test_admin_files_zip_error_aborts(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    def failing_read_file(path):
+        raise OSError("read failed")
+        yield
+
+    monkeypatch.setattr(files, "read_file", failing_read_file)
+    monkeypatch.chdir(tmp_path)
+    Path("a.txt").write_text("content")
+
+    with pytest.raises(OSError, match="read failed"):
+        list(files.generate_zipstream([Path("a.txt").resolve()]))
 
 
 def test_admin_files_upload(client_authenticated: TestClient):

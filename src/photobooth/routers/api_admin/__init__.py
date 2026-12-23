@@ -25,6 +25,7 @@ router.include_router(config.router, dependencies=[Depends(get_current_active_us
 router.include_router(debug.router, dependencies=[Depends(get_current_active_user)])
 router.include_router(enumerate.router, dependencies=[Depends(get_current_active_user)])
 router.include_router(files.router, dependencies=[Depends(get_current_active_user)])
+router.include_router(files.public_router)  # authorized by short-lived token in the url
 router.include_router(information.router, dependencies=[Depends(get_current_active_user)])
 router.include_router(mediacollection.router, dependencies=[Depends(get_current_active_user)])
 router.include_router(multicamera.router, dependencies=[Depends(get_current_active_user)])
