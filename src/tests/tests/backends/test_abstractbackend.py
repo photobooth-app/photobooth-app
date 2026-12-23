@@ -109,6 +109,40 @@ def test_mode_controller_releases_int_lock_during_slow_switch():
         caller.join(timeout=2)
 
 
+def test_recovered_backend_is_configured_again():
+    class _CrashOnceBackend(_DummyBackend):
+        def __init__(self):
+            super().__init__()
+            self._retry_delay = 0.01
+            self.calls: list[str] = []
+            self.runs = 0
+            self.recovered = threading.Event()
+
+        def run_service(self):
+            self.runs += 1
+            self._mode_machine.process_switchmode("video")
+            if self.runs == 1:
+                raise RuntimeError("camera disconnected")
+
+            self.recovered.set()
+            self._stop_event.wait(timeout=5)
+
+        def _handle_switchmode_init(self):
+            self.calls.append("init")
+
+        def _handle_switchmode_video_mode(self):
+            self.calls.append("video")
+
+    backend = _CrashOnceBackend()
+    backend.start()
+    try:
+        assert backend.recovered.wait(timeout=2)
+    finally:
+        backend.stop()
+
+    assert backend.calls == ["init", "video", "init", "video"]
+
+
 def test_mode_controller_stop_does_not_wait_for_monitor_interval():
     controller = ModeController(_DummyBackend(), idle_timeout=10)
     controller.start()

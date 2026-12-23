@@ -175,6 +175,7 @@ class ModeController:
 
         self.requested_mode: Modes = "standby"
         self.active_mode: Modes | None = None
+        self._needs_init = False  # active_mode is kept while recovering, the live view uses it to decide whether to wait
         self._last_live_request: float | None = time.monotonic()
         self._monitor_thread: StoppableThread | None = None
 
@@ -193,6 +194,11 @@ class ModeController:
     # ---------------------------------------------------------
     # Öffentliche API (kann aus jedem Thread aufgerufen werden)
     # ---------------------------------------------------------
+
+    def reinitialize(self):
+        """apply init and mode settings again on the next process_switchmode, because a (re)opened device lost them."""
+        with self._int_lock:
+            self._needs_init = True
 
     def request_mode(self, mode: Modes):
         with self._int_lock:
@@ -262,7 +268,7 @@ class ModeController:
                     self.requested_mode = immediate_forced_mode
 
                 req = self.requested_mode
-                act = self.active_mode
+                act = None if self._needs_init else self.active_mode
 
                 # Kein Modewechsel nötig
                 if req == act:
@@ -274,7 +280,7 @@ class ModeController:
             # this ensures on first call of process_switchmode the device
             # is initialized with the desired params properly.
             if act is None:
-                logger.info(f"camera not yet configured after startup, apply device init config now on backend {self.backend}")
+                logger.info(f"camera not yet configured after (re)start, apply device init config now on backend {self.backend}")
                 self.backend._handle_switchmode_init()
 
             logger.info(f"changing mode from {act} to {req} on backend {self.backend}")
@@ -290,6 +296,7 @@ class ModeController:
             # Mode ist jetzt aktiv
             with self._int_lock:
                 self.active_mode = req
+                self._needs_init = False
 
             logger.info("changing mode completed")
 
@@ -383,6 +390,9 @@ class AbstractBackend(ResilientService, ABC):
         if not self._started:
             # neither stopped nor recovering, but failed permanently
             self._reject_requests(RuntimeError(f"{self} failed permanently"))
+
+    def _before_setup(self):
+        self._mode_machine.reinitialize()
 
     def _report_crash(self, exc: Exception):
         super()._report_crash(exc)

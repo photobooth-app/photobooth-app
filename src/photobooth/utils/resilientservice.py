@@ -89,6 +89,10 @@ class ResilientService(ABC):
 
     # ----------------------------
 
+    def _before_setup(self):
+        """optional for subclasses: called before every setup_resource, on start and on each recovery"""
+        return None
+
     def _report_crash(self, exc: Exception):
         self._crash_reporter.report(exc)
 
@@ -96,6 +100,8 @@ class ResilientService(ABC):
         attempt = 0
         while not self._stop_event.is_set():
             try:
+                self._before_setup()
+
                 try:
                     self.setup_resource()
                 except (AssertionError, PermanentFault) as e:  # assertion err is considered as programming bug or intended to be permanent fail.
