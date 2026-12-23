@@ -14,7 +14,7 @@ from fastapi import APIRouter, Body, Request, UploadFile, status
 from fastapi.exceptions import HTTPException
 from fastapi.responses import FileResponse, StreamingResponse
 
-from ... import RECYCLE_PATH
+from ... import RECYCLE_PATH, _is_junction
 from ...utils.helper import filenames_sanitize
 
 logger = logging.getLogger(__name__)
@@ -154,6 +154,17 @@ def resolve_selected_paths(selected_paths: list[PathListItem]) -> list[Path]:
     return paths
 
 
+def resolve_delete_path(filepath: str) -> Path:
+    """Like filenames_sanitize, but a selected link is not resolved, so the link is removed instead of what it points to."""
+    path = Path(filepath)
+    link = filenames_sanitize(path.parent) / path.name
+
+    if path.name != ".." and (link.is_symlink() or _is_junction(link)):
+        return link
+
+    return filenames_sanitize(path)
+
+
 def create_download_link(request: Request, paths: list[Path], as_zip: bool) -> DownloadLink:
     now = time.monotonic()
     for token in [token for token, download in download_requests.items() if download.expires_at <= now]:
@@ -229,10 +240,14 @@ def create_upload_file(upload_target_folder: Annotated[str, Body()], uploaded_fi
     except Exception as exc:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, f"{upload_target_folder=} does not exist or is no folder! {exc}") from exc
 
+    # the filename is sent by the client, so it must not lead out of the target folder. Check all before writing any.
     try:
-        for uploaded_file in uploaded_files:
-            assert uploaded_file.filename
-            file_location = upload_target_folder_path.joinpath(uploaded_file.filename)
+        file_locations = [filenames_sanitize(file.filename or "", basepath=upload_target_folder_path) for file in uploaded_files]
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"illegal filename: {exc}") from exc
+
+    try:
+        for uploaded_file, file_location in zip(uploaded_files, file_locations, strict=True):
             with open(file_location, "wb+") as file_object:
                 shutil.copyfileobj(uploaded_file.file, file_object)
 
@@ -272,16 +287,11 @@ async def post_folder_new(new_folder_name: Annotated[str, Body()]):
 @router.post("/delete", status_code=status.HTTP_204_NO_CONTENT)
 async def post_delete(selected_paths: list[PathListItem]):
     """ """
-    filenames_to_process = [filenames_sanitize(selected_path.filepath) for selected_path in selected_paths]
+    try:
+        filenames_to_process = [resolve_delete_path(selected_path.filepath) for selected_path in selected_paths]
+    except ValueError as exc:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, f"illegal file selected: {exc}") from exc
     logger.info(f"request delete, {filenames_to_process=}")
-
-    def rmdir(directory: Path):
-        for item in directory.iterdir():
-            if item.is_dir():
-                rmdir(item)
-            else:
-                item.unlink()
-        directory.rmdir()
 
     try:
         for path in filenames_to_process:
@@ -290,10 +300,13 @@ async def post_delete(selected_paths: list[PathListItem]):
                 logger.warning("delete cwd skipped, need to explicit select all items to clear data dir")
                 continue
 
-            # recursively delete all files.
-            if path.is_dir():
+            # links are only removed, never followed: userdata/demoassets points into the installed package.
+            if _is_junction(path):
+                logger.info(f"delete link {path}")
+                path.rmdir()
+            elif path.is_dir() and not path.is_symlink():
                 logger.info(f"delete {path} recursively")
-                rmdir(path)
+                shutil.rmtree(path)  # does not follow links inside the folder
             else:
                 logger.info(f"delete {path}")
                 path.unlink()

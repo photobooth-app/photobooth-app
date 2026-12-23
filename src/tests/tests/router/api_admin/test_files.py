@@ -202,6 +202,23 @@ def test_admin_files_upload_internalerror(client_authenticated: TestClient):
             assert "detail" in response.json()
 
 
+@pytest.mark.parametrize("filename", ["../escaped.txt", "../../escaped.txt", "sub/../../escaped.txt"])
+def test_admin_files_upload_illegal_filename(client_authenticated: TestClient, filename: str):
+    Path("tmp/uploadtarget").mkdir(parents=True, exist_ok=True)
+    Path("tmp/uploadtarget/legal.txt").unlink(missing_ok=True)
+
+    response = client_authenticated.post(
+        "/admin/files/file/upload",
+        data={"upload_target_folder": "tmp/uploadtarget"},
+        files=[("uploaded_files", ("legal.txt", b"content")), ("uploaded_files", (filename, b"content"))],
+    )
+
+    assert response.status_code == 400
+    assert not Path("tmp/escaped.txt").exists()
+    assert not Path("escaped.txt").exists()
+    assert not Path("tmp/uploadtarget/legal.txt").exists()  # nothing is written if one of the files is illegal
+
+
 def test_admin_files_upload_fails(client_authenticated: TestClient):
     response = client_authenticated.post(
         "/admin/files/file/upload",
@@ -260,6 +277,34 @@ def test_admin_files_delete(client_authenticated: TestClient):
 
     response = client_authenticated.post("/admin/files/delete", json=selected_files)
     assert response.status_code == 204
+
+
+def make_link(target: Path, link: Path):
+    try:
+        os.symlink(target.resolve(), link, target_is_directory=target.is_dir())
+    except OSError as exc:
+        pytest.skip(f"cannot create symlinks on this system: {exc}")
+
+
+@pytest.mark.parametrize("selected", ["tmp/linktest/folder", "tmp/linktest/folder/link"])
+def test_admin_files_delete_does_not_follow_links(client_authenticated: TestClient, selected: str):
+    shutil.rmtree("tmp/linktest", ignore_errors=True)
+    Path("tmp/linktest/target").mkdir(parents=True)
+    Path("tmp/linktest/target/keep.txt").write_text("keep")
+    Path("tmp/linktest/folder").mkdir()
+    make_link(Path("tmp/linktest/target"), Path("tmp/linktest/folder/link"))
+
+    response = client_authenticated.post("/admin/files/delete", json=[as_path_item(selected, True)])
+
+    assert response.status_code == 204
+    assert not os.path.lexists(selected)
+    assert not os.path.lexists("tmp/linktest/folder/link")
+    assert Path("tmp/linktest/target/keep.txt").read_text() == "keep"
+
+
+def test_admin_files_delete_illegal_path(client_authenticated: TestClient):
+    response = client_authenticated.post("/admin/files/delete", json=[as_path_item("../outside_of_cwd")])
+    assert response.status_code == 400
 
 
 def test_admin_files_clearrecycle(client_authenticated: TestClient):
