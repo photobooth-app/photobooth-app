@@ -3,16 +3,21 @@ import sys
 from platform import node
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic_settings import SettingsConfigDict
 
 from ... import CONFIG_PATH
 from ...services.config.baseconfig import BaseConfig, new_item_default
+from ...services.config.enabled_if import enabled_if
 
 hostname = node() if node() != "" else "localhost"
 
 
 class Common(BaseModel):
+    model_config = ConfigDict(
+        json_schema_extra=enabled_if("enabled", enabled_share_links=("enabled_custom_qr_url",), enabled_custom_qr_url=("custom_qr_url",))
+    )
+
     enabled: bool = Field(
         default=False,
         description="Enable plugin to sync media files globally.",
@@ -44,7 +49,7 @@ class Common(BaseModel):
 
 
 class RcloneConfig(BaseModel):
-    model_config = SettingsConfigDict(title="Rclone Instance Settings")
+    model_config = SettingsConfigDict(title="Rclone Instance Settings", json_schema_extra=enabled_if(rclone_enable_logging=("rclone_log_level",)))
 
     rclone_enable_logging: bool = Field(
         default=True,
@@ -81,6 +86,8 @@ class RcloneConfig(BaseModel):
 
 
 class ShareConfig(BaseModel):
+    model_config = ConfigDict(json_schema_extra=enabled_if("enabled", use_sharepage=("sharepage_url",)))
+
     enabled: bool = Field(
         default=False,
         description="Enable to generate a link displayed as QR code. You can have multiple QR codes, but it is recommended to enable only one.",
@@ -102,6 +109,8 @@ class ShareConfig(BaseModel):
 
 
 class OndemandShareConfig(BaseModel):
+    model_config = ConfigDict(json_schema_extra=enabled_if("enabled", keep=("description",)))
+
     enabled: bool = Field(
         default=False,
         description="Enable synchronization on this remote",
@@ -131,6 +140,8 @@ class OndemandShareConfig(BaseModel):
 
 
 class RemoteConfig(BaseModel):
+    model_config = ConfigDict(json_schema_extra=enabled_if("enabled", keep=("description",)))
+
     enabled: bool = Field(
         default=False,
         description="Enable synchronization on this remote",

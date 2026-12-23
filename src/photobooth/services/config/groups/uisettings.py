@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 from pydantic_extra_types.color import Color
 
+from ..enabled_if import enabled_if
 from ..models.frameoverlay import FrameOverlay
 from ..serializer import HexColor
 
@@ -11,7 +12,15 @@ from ..serializer import HexColor
 class GroupUiSettings(BaseModel):
     """Personalize the booth's UI."""
 
-    model_config = ConfigDict(title="Personalize the User Interface")
+    model_config = ConfigDict(
+        title="Personalize the User Interface",
+        json_schema_extra=enabled_if(
+            show_admin_on_frontpage=("admin_button_invisible",),
+            enable_automatic_slideshow=("show_automatic_slideshow_timeout",),
+            livestream_blurredbackground=("livestream_blurredbackground_high_framerate",),
+            gallery_show_qrcode=("qrcode_text_above", "qrcode_text_below", "qrcode_link_codes"),
+        ),
+    )
 
     PRIMARY_COLOR: HexColor = Field(
         default=Color("#196cb0"),

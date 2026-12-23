@@ -7,6 +7,7 @@ from pydantic_extra_types.color import Color
 
 from .. import action_ids
 from ..baseconfig import SaveIssue, new_item_default
+from ..enabled_if import enabled_if
 from ..file_suggestions import OptionalImageFile
 from ..models.frameoverlay import FrameOverlay
 from ..models.models import AnimationMergeDefinition, CanvasElement, CollageMergeDefinition, ImageElementConfig, PluginFilters, TextElementConfig
@@ -31,7 +32,9 @@ class SingleImageJobControl(BaseModel):
 class MultiImageJobControl(BaseModel):
     """Configure job control affecting the procedure."""
 
-    model_config = ConfigDict(title="Job control for multiple captures")
+    model_config = ConfigDict(
+        title="Job control for multiple captures", json_schema_extra=enabled_if(ask_approval_each_capture=("approve_autoconfirm_timeout",))
+    )
 
     countdown_capture: float = Field(
         default=2.0,
@@ -113,7 +116,12 @@ def _watermark_issues(watermark: Watermark) -> Iterator[SaveIssue]:
 class SingleImageProcessing(BaseModel):
     """Configure stages how to process images after capture."""
 
-    model_config = ConfigDict(title="Single captures processing after capture")
+    model_config = ConfigDict(
+        title="Single captures processing after capture",
+        json_schema_extra=enabled_if(
+            fill_background_enable=("fill_background_color",), img_background_enable=("img_background_file",), elements_enable=("elements",)
+        ),
+    )
 
     remove_background: bool = Field(
         json_schema_extra={"computeIntense": True},
@@ -176,7 +184,17 @@ def _capture_issues(processing: "CollageProcessing | AnimationProcessing") -> It
 class CollageProcessing(BaseModel):
     """Configure stages how to process collage after capture."""
 
-    model_config = ConfigDict(title="Collage processing")
+    model_config = ConfigDict(
+        title="Collage processing",
+        json_schema_extra=enabled_if(
+            capture_fill_background_enable=("capture_fill_background_color",),
+            capture_img_background_enable=("capture_img_background_file",),
+            canvas_fill_background_enable=("canvas_fill_background_color",),
+            canvas_img_background_enable=("canvas_img_background_file",),
+            canvas_img_front_enable=("canvas_img_front_file",),
+            canvas_elements_enable=("canvas_elements",),
+        ),
+    )
 
     ## phase 1 per capture application on collage also. settings taken from PipelineImage if needed
 
@@ -315,7 +333,7 @@ class AnimationProcessing(BaseModel):
 class VideoProcessing(BaseModel):
     """Configure stages how to process collage after capture."""
 
-    model_config = ConfigDict(title="Video Processing")
+    model_config = ConfigDict(title="Video Processing", json_schema_extra=enabled_if(boomerang=("boomerang_speed",)))
 
     video_duration: PositiveInt = Field(
         default=5,

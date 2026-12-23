@@ -19,6 +19,7 @@ from pydantic_settings import SettingsConfigDict
 
 from ... import CONFIG_PATH
 from ...services.config.baseconfig import BaseConfig, SaveIssue
+from ...services.config.enabled_if import enabled_if
 from ...services.config.file_suggestions import ImageFile, OptionalImageFile
 from ...services.config.serializer import contextual_serializer_password
 from .models import ModelId
@@ -358,6 +359,8 @@ DEFAULT_STYLES = [
 
 
 class Common(BaseModel):
+    model_config = ConfigDict(json_schema_extra=enabled_if("enabled"))
+
     enabled: bool = Field(
         default=False,
         description="Enable AI restyling. Images are sent to the selected provider. If you use a cloud provider, each processed image is billed "

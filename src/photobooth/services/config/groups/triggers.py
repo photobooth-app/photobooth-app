@@ -6,11 +6,12 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from .. import action_ids as ids
 from ..baseconfig import SaveIssue, new_item_default
+from ..enabled_if import enabled_if
 from ..models.trigger import BCM_PATTERN, GpioTrigger, KeyboardTrigger, UiTrigger
 
 
 class GroupTriggers(BaseModel):
-    model_config = ConfigDict(title="Triggers")
+    model_config = ConfigDict(title="Triggers", json_schema_extra=enabled_if(keyboard_input_enabled=("keyboard",), gpio_enabled=("gpio",)))
 
     buttons: list[UiTrigger] = Field(
         default=[],

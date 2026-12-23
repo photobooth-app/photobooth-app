@@ -11,11 +11,14 @@ from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt
 
 from ..baseconfig import SaveIssue, new_item_default
 from ..config_id import ConfigId
+from ..enabled_if import enabled_if
 
 Orientation = Literal["1: 0°", "2: 0° mirrored", "3: 180°", "4: 180° mirrored", "5: 90° mirrored", "6: 90°", "7: 270° mirrored", "8: 270°"]
 
 
 class BaseModelCamera(BaseModel):
+    model_config = ConfigDict(json_schema_extra=enabled_if(camera_standby_when_inactive=("camera_standby_when_inactive_time",)))
+
     orientation: Orientation = Field(
         default="1: 0°",
         description="Choose the orientation of the camera. 0° is default orientation and applies no adjustment. The orientation will be set in the EXIF data so transformations are applied lossless.",
@@ -140,7 +143,7 @@ class GroupCameraPicamera2(BaseModelCamera):
 class Gphoto2Parameters(BaseModel):
     """Configure different settings when switching between modes."""
 
-    model_config = ConfigDict(title="Gphoto2 Parameters")
+    model_config = ConfigDict(title="Gphoto2 Parameters", json_schema_extra=enabled_if(enabled=("name", "value")))
 
     enabled: bool = Field(
         default=True,
@@ -240,7 +243,13 @@ class GroupCameraPyav(BaseModelCamera):
 
 
 class GroupCameraV4l2(BaseModelCamera):
-    model_config = ConfigDict(title="V4l2")
+    model_config = ConfigDict(
+        title="V4l2",
+        json_schema_extra=enabled_if(
+            camera_standby_when_inactive=("camera_standby_when_inactive_time",),
+            switch_to_high_resolution_for_stills=("HIRES_CAM_RESOLUTION_WIDTH", "HIRES_CAM_RESOLUTION_HEIGHT", "flush_number_frames_after_switch"),
+        ),
+    )
     backend_type: Literal["WebcamV4l"] = "WebcamV4l"
 
     device_identifier: str = Field(
@@ -392,7 +401,7 @@ class GroupBackend(BaseModel):
     or main backend.
     """
 
-    model_config = ConfigDict(title="Camera Configuration")
+    model_config = ConfigDict(title="Camera Configuration", json_schema_extra=enabled_if(enabled=("backend_config",)))
 
     enabled: bool = Field(
         title="Load and start backend",

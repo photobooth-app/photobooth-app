@@ -1,8 +1,9 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field, HttpUrl, field_validator
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl, field_validator
 
 from ...database.types import MediaitemTypes
+from ...services.config.enabled_if import enabled_if
 
 eventHooksService = Literal["init", "start", "stop"]
 eventHooksStatemachine = Literal["counting", "capture", "captured", "finished"]
@@ -28,6 +29,8 @@ class HttpRequestParameters(BaseModel):
 
 
 class TaskBase(BaseModel):
+    model_config = ConfigDict(json_schema_extra=enabled_if("enabled", keep=("name",)))
+
     enabled: bool = Field(
         description="Enable to invoke the request when the event occurs.",
         default=True,

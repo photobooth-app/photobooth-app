@@ -1,11 +1,14 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
+from ..enabled_if import enabled_if
 from ..file_suggestions import OptionalImageFile
 
 
 class Watermark(BaseModel):
+    model_config = ConfigDict(json_schema_extra=enabled_if("enable"))
+
     enable: bool = Field(
         default=False,
         description="Enable watermark to be applied to the final processed image.",

@@ -1,15 +1,18 @@
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic_settings import SettingsConfigDict
 
 from ... import CONFIG_PATH
 from ...services.config.baseconfig import BaseConfig
+from ...services.config.enabled_if import enabled_if
 
 Events = Literal["on@countdown_start", "on@start", "off@after_capture", "off@after_finished"]
 
 
 class GpioLight(BaseModel):
+    model_config = ConfigDict(json_schema_extra=enabled_if("enable", keep=("description",)))
+
     enable: bool = Field(
         default=True,
         description="Enable processing of this light at all.",

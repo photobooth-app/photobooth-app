@@ -4,18 +4,21 @@ from pydantic import BaseModel, ConfigDict, Field
 from pydantic_extra_types.color import Color
 
 from ..action_ids import JOB, SYSTEM, ActionReference, GpioReference
+from ..enabled_if import enabled_if
 from ..serializer import HexColor
 
 TriggerType = Literal["pressed", "released", "longpress"]
 
 
 class BaseTrigger(BaseModel):
+    model_config = ConfigDict(json_schema_extra=enabled_if("enabled"))
+
     enabled: bool = True
 
 
 class UiTrigger(BaseTrigger):
     action_id: ActionReference
-    model_config = ConfigDict(title="UI button")
+    model_config = ConfigDict(title="UI button", json_schema_extra=enabled_if("enabled", use_custom_color=("custom_color",)))
     title: str = Field(
         default="",
         description="Label used for the button.",

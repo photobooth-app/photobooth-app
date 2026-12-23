@@ -1,11 +1,14 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from pydantic_settings import SettingsConfigDict
 
 from ... import CONFIG_PATH
 from ...services.config.baseconfig import BaseConfig
+from ...services.config.enabled_if import enabled_if
 
 
 class Common(BaseModel):
+    model_config = ConfigDict(json_schema_extra=enabled_if("enabled"))
+
     enabled: bool = Field(
         default=False,
         description="Enable WLED integration for user feedback during countdown and capture by LEDs.",

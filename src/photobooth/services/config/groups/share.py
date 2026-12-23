@@ -9,6 +9,7 @@ from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt
 
 from .. import action_ids
 from ..baseconfig import new_item_default
+from ..enabled_if import enabled_if
 
 ParameterUiType = Literal["input", "int"]
 
@@ -43,7 +44,12 @@ class ShareProcessingParameters(BaseModel):
 class ShareProcessing(BaseModel):
     """Configure options to share or print images."""
 
-    model_config = ConfigDict(title="Share/Print Actions")
+    model_config = ConfigDict(
+        title="Share/Print Actions",
+        json_schema_extra=enabled_if(
+            ask_user_for_parameter_input=("parameters_dialog_caption", "parameters_dialog_action_icon", "parameters_dialog_action_label")
+        ),
+    )
 
     share_command: str = Field(
         default="echo {filename}",
@@ -113,7 +119,10 @@ class ShareConfigurationSet(BaseModel):
 class GroupShare(BaseModel):
     """Configure share or print actions."""
 
-    model_config = ConfigDict(title="Define Share and Print Actions")
+    model_config = ConfigDict(
+        title="Define Share and Print Actions",
+        json_schema_extra=enabled_if(sharing_enabled=("actions",), check_link_connection=("check_link_timeout",)),
+    )
 
     sharing_enabled: bool = Field(
         default=True,
