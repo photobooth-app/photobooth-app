@@ -61,7 +61,7 @@ class ShareProcessing(BaseModel):
     )
     check_if_printer_is_idle: bool = Field(
         default=False,
-        description="Check if the printer is idle, which is an indicator for availablity. Otherwise the OS may state the printer is busy (actually printing or missing paper, ...). This way, prints can be stopped in the app to avoid flooding the print spooler.",
+        description="Check if the printer is idle, which is an indicator for availability. Otherwise the OS may state the printer is busy (actually printing or missing paper, ...). This way, prints can be stopped in the app to avoid flooding the print spooler.",
     )
 
     ask_user_for_parameter_input: bool = Field(

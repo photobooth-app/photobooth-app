@@ -256,7 +256,7 @@ class CollageProcessing(BaseModel):
     )
     canvas_img_front_file: OptionalImageFile = Field(
         default=None,
-        description="Image file to paste on top over photos and backgrounds. Photos are visible only through transparant parts. Image needs to be transparent (PNG). File needs to be located in working directory/userdata/*",
+        description="Image file to paste on top over photos and backgrounds. Photos are visible only through transparent parts. Image needs to be transparent (PNG). File needs to be located in working directory/userdata/*",
     )
     canvas_elements_enable: bool = Field(
         default=False,

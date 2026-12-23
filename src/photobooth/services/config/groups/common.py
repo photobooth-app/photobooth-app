@@ -27,7 +27,7 @@ class GroupCommon(BaseModel):
 
     logging_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = Field(
         default="DEBUG",
-        description="Log verbosity. File is writte to disc, and latest log is displayed also in UI.",
+        description="Log verbosity. File is written to disk, and latest log is displayed also in UI.",
     )
 
     users_delete_to_recycle_dir: bool = Field(

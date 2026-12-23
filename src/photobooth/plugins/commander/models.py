@@ -54,7 +54,7 @@ class TaskBase(BaseModel):
         return ["capture_video" if x == "record" else x for x in v]
 
     delay_before: float = Field(
-        description="Seconds to delay the execution of the task after the event occured. Please note, that the delay is not cancellable.",
+        description="Seconds to delay the execution of the task after the event occurred. Please note, that the delay is not cancellable.",
         default=0,
         ge=0,
         le=10,
@@ -84,7 +84,7 @@ class TaskHttpRequest(TaskBase):
         default=True,
     )
     parameter: list[HttpRequestParameters] = Field(
-        description="Add additional paramters to the request. Parameter can be added to the query url (?key=val) or in the body.",
+        description="Add additional parameters to the request. Parameter can be added to the query url (?key=val) or in the body.",
         default=[],
     )
 

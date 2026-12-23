@@ -271,7 +271,7 @@ class GroupCameraV4l2(BaseModelCamera):
     )
     CAM_RESOLUTION_HEIGHT: PositiveInt = Field(
         default=480,
-        description="Camera resolution width in normal mode for preview and videos. Low resolution recommended to save resources.",
+        description="Camera resolution height in normal mode for preview and videos. Low resolution recommended to save resources.",
         json_schema_extra={"computeIntense": True},
     )
 
@@ -291,7 +291,7 @@ class GroupCameraV4l2(BaseModelCamera):
         default=2,
         ge=0,
         le=20,
-        description="After switching the format, to high resolution, the camera might need some frames to accomodate to the light again. Use the lowest numer of frames that gives the same image as before in preview mode. If too low, images might apper darker or lighter than expected.",
+        description="After switching the format, to high resolution, the camera might need some frames to accommodate to the light again. Use the lowest number of frames that gives the same image as before in preview mode. If too low, images might appear darker or lighter than expected.",
         json_schema_extra={"ui_schema_extra": {"slider": True}},
     )
 
@@ -303,7 +303,7 @@ class GroupCameraDigicamcontrol(BaseModelCamera):
 
     base_url: str = Field(
         default="http://127.0.0.1:5513",
-        description="Base URL used to connect to the host running the digicamcontrol software. Usually photobooth-app and digicamcontrol are on the same computer and no adjustmend needed.",
+        description="Base URL used to connect to the host running the digicamcontrol software. Usually photobooth-app and digicamcontrol are on the same computer and no adjustment needed.",
     )
 
 

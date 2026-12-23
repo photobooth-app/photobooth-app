@@ -83,7 +83,7 @@ class GroupUiSettings(BaseModel):
     )
     livestream_blurredbackground_high_framerate: bool = Field(
         default=False,
-        description="To save CPU, the blurred refreshs only every 300ms/3.3fps. If the app runs on a beefy computer, you can enable the higher framerate refreshing every 50ms/20fps.",
+        description="To save CPU, the blurred background refreshes only every 300ms/3.3fps. If the app runs on a beefy computer, you can enable the higher framerate refreshing every 50ms/20fps.",
         json_schema_extra={"computeIntense": True},
     )
 
@@ -104,7 +104,7 @@ class GroupUiSettings(BaseModel):
 
     TAKEPIC_MSG_TIME: float = Field(
         default=0.5,
-        description="Offset in seconds, the smile-icon shall be shown.",
+        description="Seconds before the end of the countdown from which on the message is shown.",
     )
     TAKEPIC_MSG_TEXT: str = Field(
         default="😃",
