@@ -1,1 +1,0 @@
-import{Br as e,Gr as t,Lr as n,mr as r,yr as i}from"./index-BplB9Skt.js";import{n as a,t as o}from"./QLayout-ZVLW5bd2.js";import{t as s}from"./_plugin-vue_export-helper-BDNMzG2s.js";var c=s({},[[`render`,function(s,c){let l=e(`router-view`);return n(),r(o,{id:`auth-layout`,view:`lHh Lpr lFf`},{default:t(()=>[i(a,null,{default:t(()=>[i(l)]),_:1})]),_:1})}]]);export{c as default};
