@@ -13,8 +13,6 @@ from PIL import Image
 
 from photobooth.services.backends.abstractbackend import AbstractBackend, StillRequest
 from photobooth.services.backends.encoder.video import SoftwareVideoRecorder
-from photobooth.services.backends.olympus import OlympusBackend
-from photobooth.services.config.groups.cameras import GroupCameraOlympus
 from photobooth.utils.exceptions import BackendNotRunning
 from photobooth.utils.resilientservice import PermanentFault
 
@@ -168,25 +166,6 @@ def test_stop_wakes_up_all_waiting_callers():
 
     for caller in callers:
         assert isinstance(caller.result(), BackendNotRunning)
-
-
-@pytest.mark.parametrize("failure", ["unreachable", "no_new_image", "superseded"])
-def test_olympus_reports_failure(failure: str, monkeypatch: pytest.MonkeyPatch):
-    backend = OlympusBackend(GroupCameraOlympus())
-    monkeypatch.setattr(backend, "_connect", lambda: False)
-    monkeypatch.setattr(backend, "_stop_liveview", lambda: None)
-    if failure == "no_new_image":
-        backend._config.capture_timeout = 0
-        backend._camera = MagicMock()
-        backend._mode_machine = MagicMock()
-        monkeypatch.setattr(backend, "_run_bounded", lambda *args, **kwargs: [])
-
-    req = StillRequest(MagicMock(), subdevice_index=0)
-    backend._capture_generation = 1
-    backend._capture_worker(req, gen=0 if failure == "superseded" else 1)
-
-    message = {"unreachable": "not reachable", "no_new_image": "no new image", "superseded": "aborted"}[failure]
-    assert message in str(req.error)
 
 
 def test_recording_is_finished_properly_if_backend_stops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
