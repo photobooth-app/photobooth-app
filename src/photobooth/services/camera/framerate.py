@@ -32,6 +32,9 @@ class Framerate:
             deltas = [self._timestamps[i] - self._timestamps[i - 1] for i in range(1, len(self._timestamps))]
 
         avg_delta_ns = sum(deltas) / len(deltas)
+        if not avg_delta_ns:  # the clock of Windows is too coarse to tell apart frames arriving together
+            return 0
+
         return int(round(1.0 / (avg_delta_ns * 1e-9), 0))
 
     def _remaining_ns(self, target_fps: int) -> int:

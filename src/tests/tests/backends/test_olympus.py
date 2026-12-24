@@ -208,7 +208,7 @@ def test_slow_download_is_aborted(fake: FakeOlympus):
     try:
         assert driver._camera
         with pytest.raises(TimeoutError, match="did not finish"):
-            driver._camera.download_image("/DCIM/P0000001.JPG", timeout=0)
+            driver._camera.download_image("/DCIM/P0000001.JPG", timeout=-1)  # 0 is not over while a coarse clock stands still
     finally:
         driver.close()
 
