@@ -108,7 +108,7 @@ def api_get_result():
     file_out = Path(TMP_PATH, "wiggledemo.webp")
     try:
         config = MulticameraProcessing()
-        files_to_process = container.acquisition_service.wait_for_multicam_files()
+        files_to_process = container.acquisition_service.capture_multicam_blocking()
         images_processed = process_wigglegram_inner(files_in=files_to_process, config=config, preview=False)
 
         for img in images_processed:

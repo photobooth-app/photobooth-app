@@ -14,7 +14,7 @@ from photobooth.services.config.appconfig_ import AppConfig
 from photobooth.services.config.enabled_if import enabled_if
 from photobooth.services.config.groups import cameras
 
-_UNIONS = (cameras.BackendsBase, cameras.BackendsLinux, cameras.BackendsWindows, cameras.BackendsDarwin)
+_UNIONS = (cameras.BackendsBase, cameras.BackendsLinux, cameras.BackendsDarwin)
 _CAMERAS = [model for union in _UNIONS for model in (get_args(union) or (union,))]
 _MODELS = [AppConfig, CommanderConfig, FilterAiRestylerConfig, GpioLightsConfig, SynchronizerConfig, WledConfig, *_CAMERAS]
 

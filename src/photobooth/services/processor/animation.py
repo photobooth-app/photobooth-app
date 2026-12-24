@@ -54,7 +54,7 @@ class JobModelAnimation(JobModelBase[AnimationConfigurationSet]):
     def on_enter_capture(self):
         logger.info(f"current capture ({self.captures_taken + 1}/{self.total_captures_to_take}, remaining {self.remaining_captures_to_take - 1})")
 
-        captureset = CaptureSet([Capture(self._acquisition_service.wait_for_still_file())])
+        captureset = CaptureSet([Capture(self._acquisition_service.capture_still_blocking())])
 
         # add to tmp collection
         # update model so it knows the latest number of captures and the machine can react accordingly if finished

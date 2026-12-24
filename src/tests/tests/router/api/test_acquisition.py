@@ -13,10 +13,13 @@ from starlette.websockets import WebSocketDisconnect
 from photobooth.appconfig import appconfig
 from photobooth.container import container
 from photobooth.services.acquisition import AcquisitionService
-from photobooth.utils.exceptions import BackendNotRunning
+from photobooth.services.camera.framehub import Frame
+from photobooth.services.camera.session import CameraSession
+from photobooth.utils.exceptions import BackendNotRunning, CameraBusy, CameraUnavailable
 
 logger = logging.getLogger(name=None)
 DUMMY_JPEG = b"\xff\xd8" + b"\x00" * 200 + b"\xff\xd9"
+DUMMY_FRAME = Frame(DUMMY_JPEG, seq=1, timestamp=0.0)
 
 
 def capture(client: TestClient):
@@ -38,30 +41,31 @@ def test_aquire_still_capturemode(client: TestClient):
     assert response.status_code == 200
 
 
-def test_aquire_still_exception(client: TestClient):
-    error_mock = mock.MagicMock()
-    error_mock.side_effect = Exception("mock error")
-
-    with patch.object(AcquisitionService, "wait_for_still_file", error_mock):
+@pytest.mark.parametrize(
+    ("error", "status_code"),
+    [(Exception("mock error"), 500), (CameraBusy("taking a photo already"), 409), (CameraUnavailable("not connected"), 503)],
+)
+def test_aquire_still_exception(client: TestClient, error: Exception, status_code: int):
+    with patch.object(AcquisitionService, "capture_still", side_effect=error):
         response = client.get("/aquisition/still")
-        assert response.status_code == 500
+        assert response.status_code == status_code
         assert "detail" in response.json()
 
 
 def test_aquire_multiple_withmodechange(client: TestClient):
-    backend = container.acquisition_service.get_backend(appconfig.cameras.backend_stills_id)
-    switched_to_still = threading.Event()
+    camera = container.acquisition_service.get_camera(appconfig.cameras.backend_stills_id)
+    assert isinstance(camera, CameraSession)
+    prepared = threading.Event()
 
-    # active_mode cannot be polled, because the virtual camera returns to video mode right after switching to still
-    with patch.object(backend, "_handle_switchmode_still_mode", side_effect=switched_to_still.set):
+    with patch.object(camera.driver, "prepare_still", side_effect=prepared.set):
         for _i in range(4):
-            switched_to_still.clear()
+            prepared.clear()
 
             response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/capture")
             assert response.status_code == 202
 
             # virtual countdown, long enough to change the mode
-            assert switched_to_still.wait(timeout=2)
+            assert prepared.wait(timeout=5)
 
             capture(client)
 
@@ -89,8 +93,8 @@ def test_invalid_modechange(client: TestClient):
 
 
 @patch(
-    "photobooth.services.acquisition.AcquisitionService.wait_for_lores_image",
-    side_effect=[DUMMY_JPEG, BackendNotRunning("simulate backend stop")],
+    "photobooth.services.acquisition.AcquisitionService.next_frame",
+    side_effect=[DUMMY_FRAME, BackendNotRunning("simulate backend stop")],
 )
 def test_mjpeg_stream_uses_configured_video_backend(mock_gen_stream, client: TestClient):
     """Without backend_id the stream must use the configured video backend."""
@@ -99,12 +103,12 @@ def test_mjpeg_stream_uses_configured_video_backend(mock_gen_stream, client: Tes
     # consume the generator so the mocked call actually happens
     _ = response.content
 
-    mock_gen_stream.assert_called_with(None, None)
+    mock_gen_stream.assert_called_with(None, None, after=DUMMY_FRAME.seq)
 
 
 @patch(
-    "photobooth.services.acquisition.AcquisitionService.wait_for_lores_image",
-    side_effect=[DUMMY_JPEG, BackendNotRunning("simulate backend stop")],
+    "photobooth.services.acquisition.AcquisitionService.next_frame",
+    side_effect=[DUMMY_FRAME, BackendNotRunning("simulate backend stop")],
 )
 def test_mjpeg_stream(mock_gen_stream, client: TestClient):
     response = client.get("/aquisition/stream.mjpg")
@@ -124,8 +128,8 @@ def test_mjpeg_stream(mock_gen_stream, client: TestClient):
 
 @pytest.mark.asyncio
 @patch(
-    "photobooth.services.acquisition.AcquisitionService.wait_for_lores_image",
-    side_effect=[DUMMY_JPEG],
+    "photobooth.services.acquisition.AcquisitionService.next_frame",
+    side_effect=[DUMMY_FRAME],
 )
 async def test_websocket_stream_stall_if_no_ready_from_client(mock_gen_stream, client: TestClient):
 
@@ -140,8 +144,8 @@ async def test_websocket_stream_stall_if_no_ready_from_client(mock_gen_stream, c
 
 
 @patch(
-    "photobooth.services.acquisition.AcquisitionService.wait_for_lores_image",
-    side_effect=[DUMMY_JPEG, BackendNotRunning("simulate backend stop")],
+    "photobooth.services.acquisition.AcquisitionService.next_frame",
+    side_effect=[DUMMY_FRAME, BackendNotRunning("simulate backend stop")],
 )
 @pytest.mark.parametrize("explicit", [False, True])
 def test_websocket_stream(mock_gen_stream, client: TestClient, explicit):
@@ -157,7 +161,7 @@ def test_websocket_stream(mock_gen_stream, client: TestClient, explicit):
         assert frame.endswith(b"\xff\xd9")
         assert len(frame) > 100
 
-    mock_gen_stream.assert_called_with(backend_id, 1 if explicit else None)
+    mock_gen_stream.assert_any_call(backend_id, 1 if explicit else None, after=None)
 
 
 def test_websocket_rejects_legacy_index(client: TestClient):
@@ -186,7 +190,7 @@ async def test_websocket_exits_after_send_failure():
     ws.receive_text.return_value = "ready"
     ws.send_bytes.side_effect = [None, RuntimeError("broken pipe")]
 
-    with patch("photobooth.services.acquisition.AcquisitionService.wait_for_lores_image", return_value=DUMMY_JPEG):
+    with patch("photobooth.services.acquisition.AcquisitionService.next_frame", return_value=DUMMY_FRAME):
         await websocket_endpoint(ws)
 
     assert ws.receive_text.await_count == 1
@@ -222,9 +226,27 @@ def test_backend_id_api_rejects_indices_and_unknown_devices(client: TestClient):
     assert client.get("/aquisition/stream.mjpg?backend_id=Unknown0").status_code == 404
 
 
-@patch("photobooth.services.acquisition.AcquisitionService.wait_for_lores_image", side_effect=[DUMMY_JPEG, BackendNotRunning("stop")])
+@patch("photobooth.services.acquisition.AcquisitionService.next_frame", side_effect=[DUMMY_FRAME, BackendNotRunning("stop")])
 def test_stream_selects_backend_by_id(mock_stream, client: TestClient):
     backend_id = appconfig.cameras.backend_video_id
     response = client.get(f"/aquisition/stream.mjpg?backend_id={backend_id}&index_subdevice=1")
     assert response.status_code == 200
-    mock_stream.assert_called_with(backend_id, 1)
+    mock_stream.assert_called_with(backend_id, 1, after=DUMMY_FRAME.seq)
+
+
+@pytest.mark.asyncio
+async def test_websocket_holds_last_frame_while_camera_is_interrupted():
+    from photobooth.routers.api.acquisition import websocket_endpoint
+
+    ws = mock.AsyncMock()
+    ws.query_params = {}
+    ws.receive_text.side_effect = ["ready", WebSocketDisconnect()]
+
+    with (
+        patch("photobooth.services.acquisition.AcquisitionService.next_frame", side_effect=[DUMMY_FRAME, TimeoutError, TimeoutError, TimeoutError]),
+        patch("photobooth.services.acquisition.AcquisitionService.is_interrupted", return_value=True),
+    ):
+        await websocket_endpoint(ws)
+
+    assert ws.send_bytes.await_args_list == [mock.call(DUMMY_JPEG), mock.call(DUMMY_JPEG)]
+    ws.close.assert_not_awaited()

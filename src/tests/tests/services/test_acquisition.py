@@ -1,5 +1,6 @@
 import io
 import logging
+import threading
 import time
 from collections.abc import Generator
 from unittest import mock
@@ -10,7 +11,9 @@ from PIL import Image
 
 from photobooth.appconfig import appconfig
 from photobooth.services.acquisition import AcquisitionService
-from tests.tests.util import block_until_device_is_running
+from photobooth.services.camera.session import CameraSession
+from photobooth.utils.exceptions import CameraUnavailable
+from tests.tests.util import block_until_device_is_running, wait_until
 
 logger = logging.getLogger(name=None)
 
@@ -24,23 +27,39 @@ def _acqs() -> Generator[AcquisitionService, None, None]:
 
 
 def test_getimage(_acqs: AcquisitionService):
-    with Image.open(_acqs.wait_for_still_file()) as img:
+    with Image.open(_acqs.capture_still_blocking()) as img:
         logger.info(img)
         img.verify()
 
 
-def test_getimages_directlyaccess_backends(_acqs: AcquisitionService):
-    with Image.open(_acqs.get_backend(appconfig.cameras.backend_stills_id).wait_for_still_file()) as img:
+def test_getimages_of_selected_camera(_acqs: AcquisitionService):
+    with Image.open(_acqs.capture_still_blocking(appconfig.cameras.backend_stills_id, view=1)) as img:
         logger.info(img)
         img.verify()
 
-    with Image.open(io.BytesIO(_acqs.get_backend(appconfig.cameras.backend_stills_id).wait_for_lores_image())) as img:
+    with Image.open(io.BytesIO(_acqs.next_frame_blocking(appconfig.cameras.backend_stills_id, view=1).data)) as img:
         logger.info(img)
         img.verify()
+
+
+@pytest.mark.asyncio
+async def test_async_api(_acqs: AcquisitionService):
+    """awaited from a loop of its own, like from a router"""
+    with Image.open(await _acqs.capture_still()) as img:
+        img.verify()
+
+    first = await _acqs.next_frame()
+    second = await _acqs.next_frame(after=first.seq)
+    assert second.seq > first.seq
+    assert second.timestamp >= first.timestamp
+
+    for file in await _acqs.capture_multicam():
+        with Image.open(file) as img:
+            img.verify()
 
 
 def test_get_multicam_files(_acqs: AcquisitionService):
-    for image in _acqs.wait_for_multicam_files():
+    for image in _acqs.capture_multicam_blocking():
         with Image.open(image) as img:
             logger.info(img)
             img.verify()
@@ -58,59 +77,66 @@ def test_getvideo(_acqs: AcquisitionService):
 
 def test_simulated_init_exceptions(_acqs: AcquisitionService):
     # test to ensure a failing backend doesnt break the whole system due to uncatched exceptions
-    from photobooth.services.backends.virtualcamera import VirtualCameraBackend
+    from photobooth.services.backends.virtualcamera import VirtualCameraDriver
 
     error_mock = mock.MagicMock()
     error_mock.side_effect = Exception("mock error")
 
-    with patch.object(VirtualCameraBackend, "__init__", error_mock):
-        try:
-            _: AcquisitionService = AcquisitionService()
-        except Exception as exc:
-            raise AssertionError(f"'VirtualCameraBackend' raised an exception, but it should fail in silence {exc}") from exc
+    with patch.object(VirtualCameraDriver, "__init__", error_mock):
+        aq = AcquisitionService()
+        aq.start()
+
+    try:
+        assert aq.stats()[appconfig.cameras.backend_stills_id]["state"] == "failed"
+        with pytest.raises(CameraUnavailable):
+            aq.capture_still_blocking()
+    finally:
+        aq.stop()
 
 
 def test_simulated_setup_device_exceptions(_acqs: AcquisitionService):
     # test to ensure a failing backend doesnt break the whole system due to uncatched exceptions
-    from photobooth.services.backends.virtualcamera import VirtualCameraBackend
+    from photobooth.services.backends.virtualcamera import VirtualCameraDriver
 
-    error_mock = mock.MagicMock()
-    error_mock.side_effect = Exception("mock error")
+    failed = threading.Event()
 
-    with patch.object(VirtualCameraBackend, "setup_resource", error_mock):
+    def fail(*args):
+        failed.set()
+        raise RuntimeError("mock error")
+
+    with patch.object(VirtualCameraDriver, "open", fail):
+        aq = AcquisitionService()
+        aq.start()
         try:
-            aq: AcquisitionService = AcquisitionService()
-            aq.start()
-
-        except Exception as exc:
-            raise AssertionError(f"'VirtualCameraBackend' raised an exception, but it should fail in silence {exc}") from exc
-
-        # stop to ensure the threads are stopped if there are any.
-        aq.stop()
+            assert failed.wait(timeout=5)
+            assert wait_until(lambda: aq.stats()[appconfig.cameras.backend_stills_id]["state"] == "reconnecting")
+        finally:
+            aq.stop()
 
 
 def test_simulated_stop_exceptions(_acqs: AcquisitionService):
     # test to ensure a failing backend doesnt break the whole system due to uncatched exceptions
-    from photobooth.services.backends.virtualcamera import VirtualCameraBackend
+    from photobooth.services.backends.virtualcamera import VirtualCameraDriver
 
     error_mock = mock.MagicMock()
     error_mock.side_effect = Exception("mock error")
 
-    with patch.object(VirtualCameraBackend, "stop", error_mock):
-        try:
-            aq: AcquisitionService = AcquisitionService()
-            aq.stop()
+    with patch.object(VirtualCameraDriver, "close", error_mock):
+        aq = AcquisitionService()
+        aq.start()
+        aq.stop()
 
-        except Exception as exc:
-            raise AssertionError(f"'VirtualCameraBackend' raised an exception, but it should fail in silence {exc}") from exc
+    error_mock.assert_called()
 
 
 def test_get_livestream_virtualcamera(_acqs: AcquisitionService):
-    block_until_device_is_running(_acqs._video_backend)
+    camera = _acqs.get_camera(appconfig.cameras.backend_video_id)
+    assert isinstance(camera, CameraSession)
+    block_until_device_is_running(camera)
 
     i = 0
     for i in range(10):  # frame is bytes
-        frame = _acqs.wait_for_lores_image()
+        frame = _acqs.next_frame_blocking(timeout=10).data
         i = i + 1
 
         # ensure we always receive a valid jpeg frame, nothing else.
@@ -118,8 +144,8 @@ def test_get_livestream_virtualcamera(_acqs: AcquisitionService):
         assert frame.startswith(b"\xff\xd8\xff")
 
         if i == 5:
-            # trigger virtual camera to send fault flag - this should result in supervisor stopping device, restart and continue deliver
-            _acqs._video_backend.recover()
+            # this should result in the session closing the camera, opening it again and continue to deliver
+            camera.reconnect()
 
     assert i == 10
 
@@ -141,12 +167,12 @@ def test_running_backends_keep_their_assigned_roles(monkeypatch):
         service.start()
     try:
         cameras.backend_video_id = still.id  # Saved without applying.
-        service.wait_for_lores_image()
+        service.next_frame_blocking()
         second.wait_for_lores_image.assert_called_once_with(index_subdevice=None)
-        service.wait_for_lores_image(still.id, 1)
+        service.next_frame_blocking(still.id, 1)
         first.wait_for_lores_image.assert_called_once_with(index_subdevice=1)
         with pytest.raises(KeyError):
-            service.get_backend(disabled.id)
+            service.get_camera(disabled.id)
     finally:
         service.stop()
 

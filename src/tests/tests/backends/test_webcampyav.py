@@ -1,66 +1,91 @@
 import errno
 import io
 import logging
-import threading
-import weakref
-from collections.abc import Generator, Iterator
-from contextlib import closing
+from collections.abc import Generator
 from types import SimpleNamespace
-from typing import Literal, cast
+from typing import Literal
 from unittest.mock import MagicMock
 
 import av
+import av.error
 import numpy as np
 import pytest
-from av.container import InputContainer
 from av.video.reformatter import ColorRange, VideoReformatter
 from PIL import Image
 
-from photobooth.services.backends.webcampyav import WebcamPyavBackend
+from photobooth.services.backends.webcampyav import (
+    PyavPreviewPicture,
+    PyavRawStillPicture,
+    StreamFormat,
+    WebcamPyavDriver,
+    encode_preview_frame,
+)
+from photobooth.services.camera.driver import JpegPicture, Mode
+from photobooth.services.camera.loop import CameraLoop
+from photobooth.services.camera.session import CameraSession
 from photobooth.services.config.groups.cameras import GroupCameraPyav
 from photobooth.utils.enumerate import webcameras
+from photobooth.utils.exceptions import CameraConfigError
 
-from ..util import block_until_device_is_running, get_images
+from ..util import running_session, wait_until
 
 logger = logging.getLogger(name=None)
 
 
-def test_frame_generator_closes_demuxer():
-    class FakePacket:
-        pass
+def _jpeg(size: tuple[int, int]) -> bytes:
+    buffer = io.BytesIO()
+    Image.new("RGB", size, (10, 20, 30)).save(buffer, format="JPEG")
+    return buffer.getvalue()
 
-    class FakeDemuxer(Iterator[av.Packet]):
-        closed = False
-        packet_ref: weakref.ReferenceType[FakePacket] | None = None
 
-        def __iter__(self) -> Iterator[av.Packet]:
-            return self
+class _Packet:
+    pts = None
+    time_base = None
 
-        def __next__(self) -> av.Packet:
-            packet = FakePacket()
-            self.packet_ref = weakref.ref(packet)
-            return cast(av.Packet, packet)
+    def __init__(self, data: bytes):
+        self.data = data
 
-        def close(self) -> None:
-            self.closed = True
+    def __bytes__(self):
+        return self.data
 
-    class FakeInputDevice:
-        def __init__(self, demuxer: FakeDemuxer):
-            self.demuxer = demuxer
 
-        def demux(self, input_stream: av.VideoStream) -> Iterator[av.Packet]:
-            return self.demuxer
+class _FakeInput:
+    """what av.open returns"""
 
-    demuxer = FakeDemuxer()
-    backend = WebcamPyavBackend(GroupCameraPyav())
-    packets = backend.frame_generator(cast(InputContainer, FakeInputDevice(demuxer)), cast(av.VideoStream, object()))
+    def __init__(self, data: bytes | Exception, codec_name: str = "mjpeg"):
+        self.data = data
+        self.closed = False
+        self.streams = SimpleNamespace(
+            video=[
+                SimpleNamespace(
+                    codec_context=SimpleNamespace(
+                        codec=SimpleNamespace(name=codec_name), color_range=ColorRange.JPEG, width=320, height=240, pix_fmt="yuvj420p"
+                    )
+                )
+            ]
+        )
 
-    with closing(packets):
-        next(packets)
+    def demux(self, stream) -> Generator[_Packet]:
+        while True:
+            if isinstance(self.data, Exception):
+                raise self.data
+            yield _Packet(self.data)
 
-    assert demuxer.closed
-    assert demuxer.packet_ref is not None
-    assert demuxer.packet_ref() is None
+    def close(self):
+        self.closed = True
+
+
+def _fake_open(monkeypatch: pytest.MonkeyPatch, *inputs: _FakeInput) -> list[_FakeInput]:
+    """av.open returns the inputs one after the other, the last one repeatedly"""
+    opened: list[_FakeInput] = []
+
+    def fake_open(*args, **kwargs):
+        opened.append(inputs[min(len(opened), len(inputs) - 1)])
+        return opened[-1]
+
+    monkeypatch.setattr(av, "open", fake_open)
+
+    return opened
 
 
 CAMERA_ERRORS = [
@@ -71,179 +96,134 @@ CAMERA_ERRORS = [
 
 
 @pytest.mark.parametrize("error", CAMERA_ERRORS)
-def test_read_error_is_recoverable(error: Exception):
-    def demux(input_stream):
-        raise error
-        yield
+def test_read_error_reopens_camera(monkeypatch: pytest.MonkeyPatch, error: Exception):
+    good = _FakeInput(_jpeg((320, 240)))
+    broken = _FakeInput(_jpeg((320, 240)))
+    opened = _fake_open(monkeypatch, broken, good)
 
-    backend = WebcamPyavBackend(GroupCameraPyav())
-    packets = backend.frame_generator(cast(InputContainer, SimpleNamespace(demux=demux)), cast(av.VideoStream, object()))
+    with running_session(WebcamPyavDriver(GroupCameraPyav())) as (session, loop):
+        loop.run(session.next_frame(None, None, 5), timeout=10)
+        broken.data = error
 
-    # a RuntimeError restarts the backend, a PermanentFault would stop it for good
-    with pytest.raises(RuntimeError), closing(packets):
-        next(packets)
-
-
-@pytest.mark.parametrize("error", CAMERA_ERRORS)
-def test_decode_error_is_recoverable(error: Exception):
-    backend = WebcamPyavBackend(GroupCameraPyav())
-    packet = MagicMock()
-    packet.decode.side_effect = error
-
-    with pytest.raises(RuntimeError):
-        backend.decode_frame(packet)
+        assert wait_until(lambda: len(opened) > 1, timeout=5)
+        assert broken.closed
+        loop.run(session.next_frame(None, None, 5), timeout=10)
 
 
 def test_rejected_frame_reopens_camera(monkeypatch: pytest.MonkeyPatch):
-    backend = WebcamPyavBackend(GroupCameraPyav(camera_standby_when_inactive=False))
-    backend._retry_delay = 0.01
-    backend._mode_machine.request_video()
+    opened = _fake_open(monkeypatch, _FakeInput(b"not a jpeg"), _FakeInput(_jpeg((320, 240))))
 
-    fake_stream = SimpleNamespace(
-        codec_context=SimpleNamespace(
-            thread_type=None,
-            thread_count=None,
-            codec=SimpleNamespace(name="mjpeg"),
-            color_range=ColorRange.JPEG,
-            width=320,
-            height=240,
-            flush_buffers=MagicMock(),
-        )
-    )
+    with running_session(WebcamPyavDriver(GroupCameraPyav(preview_resolution_reduce_factor=1))) as (session, loop):
+        frame = loop.run(session.next_frame(None, None, 5), timeout=10)
 
-    class _RejectedPacket:
-        def decode(self):
-            raise CAMERA_ERRORS[0]
-
-    class _FakeDevice:
-        streams = SimpleNamespace(video=[fake_stream])
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, *args):
-            return False
-
-        def demux(self, input_stream):
-            while True:
-                yield _RejectedPacket()
-
-    opened: list[bool] = []
-    reopened = threading.Event()
-
-    def fake_open(*args, **kwargs):
-        opened.append(True)
-        if len(opened) > 1:
-            reopened.set()
-        return _FakeDevice()
-
-    monkeypatch.setattr(av, "open", fake_open)
-
-    backend.start()
-    try:
-        assert reopened.wait(timeout=5), "camera was not opened again after a rejected frame"
-    finally:
-        backend.stop()
+        assert len(opened) == 2
+        assert opened[0].closed
+        with Image.open(io.BytesIO(frame.data)) as img:
+            assert img.size == (320, 240)
 
 
-@pytest.fixture(scope="module")
-def backend_pyav() -> Generator[WebcamPyavBackend, None, None]:
-    # setup
-    backend = WebcamPyavBackend(GroupCameraPyav())
+def test_unsupported_codec_is_a_config_error(monkeypatch: pytest.MonkeyPatch):
+    _fake_open(monkeypatch, _FakeInput(b"", codec_name="h264"))
+    driver = WebcamPyavDriver(GroupCameraPyav())
 
-    logger.info("probing for available cameras")
-    avail_cams = webcameras()
-    if not avail_cams:
-        pytest.skip("no camera found, skipping test")
-
-    cameraIndex = avail_cams[0]
-
-    logger.info(f"available camera indexes: {avail_cams}")
-    logger.info(f"using first camera index to test: {cameraIndex}")
-
-    backend._config.device_identifier = cameraIndex
-    # select a low resolution that all cameras are capable of
-    backend._config.cam_resolution_width = 640
-    backend._config.cam_resolution_height = 480
-    # backend._config.cam_framerate = 30
-
-    # deliver
-    backend.start()
-    block_until_device_is_running(backend)
-    yield backend
-    backend.stop()
+    with pytest.raises(CameraConfigError):
+        driver.set_mode(Mode.PREVIEW)
 
 
-def test_optimize_mode(backend_pyav: WebcamPyavBackend):
-    backend_pyav._handle_switchmode_still_mode()
-    backend_pyav._handle_switchmode_video_mode()
-    backend_pyav._handle_switchmode_standby()
+def test_standby_closes_the_camera(monkeypatch: pytest.MonkeyPatch):
+    opened = _fake_open(monkeypatch, _FakeInput(b"jpeg"))
+    driver = WebcamPyavDriver(GroupCameraPyav())
+    driver.set_mode(Mode.PREVIEW)
+    driver.set_mode(Mode.STILL)
+    assert len(opened) == 1  # photo and preview use the same stream
+
+    driver.set_mode(Mode.STANDBY)
+
+    assert opened[0].closed
 
 
-def test_get_images_webcampyav(backend_pyav: WebcamPyavBackend):
-    """get lores and hires images from backend and assert"""
-    get_images(backend_pyav)
+def test_preview_honors_frame_skip_count(monkeypatch: pytest.MonkeyPatch):
+    _fake_open(monkeypatch, _FakeInput(b"jpeg"))
+    driver = WebcamPyavDriver(GroupCameraPyav(frame_skip_count=3))
+    driver.set_mode(Mode.PREVIEW)
+
+    pictures = [driver.read_preview(1.0) for _ in range(7)]
+
+    assert [picture is not None for picture in pictures] == [True, False, False, True, False, False, True]
+
+
+def test_mjpeg_photo_is_passed_through(monkeypatch: pytest.MonkeyPatch):
+    jpeg = _jpeg((320, 240))
+    _fake_open(monkeypatch, _FakeInput(jpeg))
+    driver = WebcamPyavDriver(GroupCameraPyav())
+    driver.set_mode(Mode.STILL)
+
+    picture = driver.capture_still(0)
+
+    assert isinstance(picture, JpegPicture)
+    assert picture.to_jpeg() == jpeg
+
+
+@pytest.mark.parametrize(
+    ("stream", "data"),
+    [
+        (StreamFormat("rawvideo", 64, 48, "yuyv422", ColorRange.MPEG), bytes([128]) * (64 * 48 * 2)),
+        (StreamFormat("mjpeg", 64, 48, "yuvj420p", ColorRange.JPEG), _jpeg((64, 48))),
+    ],
+)
+def test_pictures_are_converted(stream: StreamFormat, data: bytes):
+    for picture, size in ((PyavPreviewPicture(data, stream, reduce_factor=2), (32, 24)), (PyavRawStillPicture(data, stream), (64, 48))):
+        with Image.open(io.BytesIO(picture.to_jpeg())) as img:
+            assert img.size == size
 
 
 @pytest.mark.parametrize(("reduce_factor", "frame_size", "expected_size"), [(1, (320, 240), (320, 240)), (2, (642, 482), (320, 240))])
-def test_encode_lores_frame_uses_actual_even_dimensions(
+def test_encode_preview_frame_uses_actual_even_dimensions(
     reduce_factor: Literal[1, 2, 4, 8], frame_size: tuple[int, int], expected_size: tuple[int, int]
 ):
-    # Configured resolution intentionally differs from actual negotiated frame_size
-    cfg = GroupCameraPyav(
-        cam_resolution_width=1920,
-        cam_resolution_height=1080,
-        preview_resolution_reduce_factor=reduce_factor,
-    )
-    backend = WebcamPyavBackend(cfg)
     rgb = np.full((frame_size[1], frame_size[0], 3), 120, dtype=np.uint8)
     frame = av.VideoFrame.from_ndarray(rgb, format="rgb24")
 
-    jpeg_bytes = backend._encode_lores_frame(VideoReformatter(), frame, ColorRange.JPEG)
+    jpeg_bytes = encode_preview_frame(VideoReformatter(), frame, ColorRange.JPEG, reduce_factor)
+
     with Image.open(io.BytesIO(jpeg_bytes)) as img:
         assert img.size == expected_size
 
 
-def test_run_service_honors_frame_skip_count(monkeypatch: pytest.MonkeyPatch):
-    cfg = GroupCameraPyav(frame_skip_count=3, camera_standby_when_inactive=False)
-    backend = WebcamPyavBackend(cfg)
-    backend._mode_machine.request_video()
+def test_close_without_open():
+    driver = WebcamPyavDriver(GroupCameraPyav())
+    driver.close()
+    driver.close()
+    driver._input = MagicMock()
+    driver.close()
+    assert driver._input is None
 
-    fake_stream = SimpleNamespace(
-        codec_context=SimpleNamespace(
-            thread_type=None,
-            thread_count=None,
-            codec=SimpleNamespace(name="mjpeg"),
-            color_range=ColorRange.JPEG,
-            width=320,
-            height=240,
-            flush_buffers=MagicMock(),
-        )
-    )
 
-    class _FakeDevice:
-        streams = SimpleNamespace(video=[fake_stream])
+## tests with a camera
 
-        def __enter__(self):
-            return self
 
-        def __exit__(self, *args):
-            return False
+@pytest.fixture(scope="module")
+def webcam_pyav() -> Generator[tuple[CameraSession, CameraLoop]]:
+    logger.info("probing for available cameras")
+    available = webcameras()
+    if not available:
+        pytest.skip("no camera found, skipping test")
 
-    packets = [object() for _ in range(7)]
+    logger.info(f"available camera indexes: {available}")
+    # select a low resolution that all cameras are capable of
+    config = GroupCameraPyav(device_identifier=str(available[0]), cam_resolution_width=640, cam_resolution_height=480)
 
-    def fake_generator(input_device, input_stream):
-        yield from packets
-        backend._stop_event.set()
+    with running_session(WebcamPyavDriver(config)) as running:
+        yield running
 
-    emitted: list[bytes] = []
 
-    monkeypatch.setattr(av, "open", lambda *args, **kwargs: _FakeDevice())
-    monkeypatch.setattr(backend, "frame_generator", fake_generator)
-    monkeypatch.setattr(backend, "decode_frame", lambda pkt: pkt)
-    monkeypatch.setattr(backend, "_encode_lores_frame", lambda reformatter, frame, cr: emitted.append(b"jpg") or b"jpg")
+def test_get_images_webcampyav(webcam_pyav: tuple[CameraSession, CameraLoop]):
+    session, loop = webcam_pyav
 
-    backend.run_service()
+    path = loop.run(session.capture_still(None), timeout=20)
+    frame = loop.run(session.next_frame(None, None, 5), timeout=20)
 
-    # 7 packets with skip_count=3 -> emitted on indices 0, 3, 6 => 3 frames
-    assert len(emitted) == 3
+    for image in (path, io.BytesIO(frame.data)):
+        with Image.open(image) as img:
+            img.verify()
+    path.unlink()

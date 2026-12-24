@@ -1,24 +1,33 @@
+import errno
+import io
 import itertools
 import logging
-import threading
 import time
-import uuid
+from collections.abc import Generator
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
+import numpy
 import pytest
+from PIL import Image
 
 try:
-    from photobooth.services.backends.webcamv4l import WebcamV4lBackend
+    from linuxpy.video.device import BufferFlag, PixelFormat
+
+    from photobooth.services.backends.webcamv4l import V4l2RawPicture, WebcamV4lDriver
 except ImportError:
     pytest.skip(reason="linuxpy not available", allow_module_level=True)
 
 from photobooth.appconfig import appconfig
-from photobooth.services.backends.abstractbackend import StillRequest
+from photobooth.services.camera.driver import JpegPicture, Mode
+from photobooth.services.camera.loop import CameraLoop
+from photobooth.services.camera.session import CameraSession
 from photobooth.services.config.groups.cameras import GroupCameraV4l2
 from photobooth.utils.enumerate import webcameras
+from photobooth.utils.exceptions import CameraConfigError
 
-from ..util import block_until_device_is_running, get_images
+from ..util import running_session, wait_until
 
 logger = logging.getLogger(name=None)
 
@@ -30,176 +39,182 @@ def run_around_tests():
     yield
 
 
-@pytest.fixture(scope="module")
-def backend_v4l():
-    # setup
-    backend = WebcamV4lBackend(GroupCameraV4l2())
-
-    logger.info("probing for available cameras")
-    _availableCameraIndexes = webcameras()
-    if not _availableCameraIndexes:
-        pytest.skip("no camera found, skipping test")
-
-    cameraIndex = _availableCameraIndexes[0]
-    backend._config.HIRES_CAM_RESOLUTION_WIDTH = 640
-    backend._config.HIRES_CAM_RESOLUTION_HEIGHT = 480
-    backend._config.CAM_RESOLUTION_WIDTH = 640
-    backend._config.CAM_RESOLUTION_HEIGHT = 480
-
-    logger.info(f"available camera indexes: {_availableCameraIndexes}")
-    logger.info(f"using first camera index to test: {cameraIndex}")
-
-    backend._config.device_identifier = cameraIndex
-
-    # deliver
-    backend.start()
-    block_until_device_is_running(backend)
-    yield backend
-    backend.stop()
-
-
-## tests
-
-
-def test_optimize_mode(backend_v4l: WebcamV4lBackend):
-    backend_v4l._handle_switchmode_still_mode()
-    backend_v4l._handle_switchmode_video_mode()
-    backend_v4l._handle_switchmode_standby()
-
-
-def test_get_images_webcamv4l(backend_v4l: WebcamV4lBackend):
-    # get lores and hires images from backend and assert
-    backend_v4l._config.switch_to_high_resolution_for_stills = True
-    # changing switch_to_high_resolution_for_stills may lead to immediate camera mode change that needs to be waited for
-    block_until_device_is_running(backend_v4l)
-    get_images(backend_v4l)
-
-
-def test_get_images_webcamv4l_noswitch_lores(backend_v4l: WebcamV4lBackend):
-    # get lores and hires images from backend and assert
-    backend_v4l._config.switch_to_high_resolution_for_stills = False
-    # changing switch_to_high_resolution_for_stills may lead to immediate camera mode change that needs to be waited for
-    block_until_device_is_running(backend_v4l)
-    get_images(backend_v4l)
-
-
-def test_get_images_webcamv4l_yuvy(backend_v4l: WebcamV4lBackend):
-    # get lores and hires images from backend and assert
-    backend_v4l._config.pixel_format_fourcc = "YUYV"
-    backend_v4l.stop()
-    backend_v4l.start()
-    block_until_device_is_running(backend_v4l)
-    assert backend_v4l._capture
-    if backend_v4l._capture.get_format().pixel_format != "YUYV":
-        pytest.skip("the camera seems not to support YUYV")
-    get_images(backend_v4l)
+class _FakeFrame(SimpleNamespace):
+    def __bytes__(self):
+        return self.data
 
 
 class _FakeCapture:
     """mimics linuxpy's VideoCapture: every stream session yields frames starting from frame_nb 0"""
 
-    def __enter__(self):
-        return self
+    def __init__(self, flags=lambda frame_nb: BufferFlag(0)):
+        self.flags = flags
+        self.formats: list[tuple[int, int]] = []
+        self.streaming = False
 
-    def __exit__(self, *exc):
-        return False
+    def open(self):
+        self.streaming = True
+
+    def close(self):
+        self.streaming = False
 
     def __iter__(self):
         for frame_nb in itertools.count():
             time.sleep(0.005)
-            yield SimpleNamespace(frame_nb=frame_nb, flags=0)
+            width, height = self.formats[-1]
+            data = f"{width}x{height} frame {frame_nb}".encode()
+            yield _FakeFrame(frame_nb=frame_nb, flags=self.flags(frame_nb), timestamp=0.0, data=data, width=width, height=height)
+
+    def set_format(self, width, height, fourcc):
+        assert not self.streaming, "the format cannot be changed while streaming"
+        self.formats.append((width, height))
 
 
-@pytest.mark.parametrize(("switch_to_hires", "expected"), [(True, b"3840x2160"), (False, b"1920x1080")])
-def test_still_mode_not_overwritten_by_livestream_request(monkeypatch: pytest.MonkeyPatch, switch_to_hires: bool, expected: bytes):
-    """regression test for #822: livestream clients call request_video() continuously and might overwrite the
-    requested still mode before the backend thread processes the still request."""
-    config = GroupCameraV4l2(
+def _driver(monkeypatch: pytest.MonkeyPatch, capture: _FakeCapture, **config) -> WebcamV4lDriver:
+    driver = WebcamV4lDriver(GroupCameraV4l2(**config))
+    driver._device = MagicMock()
+    driver._capture = capture  # ty: ignore[invalid-assignment]
+
+    def set_format(width, height):
+        capture.set_format(width, height, "MJPG")
+        driver._fmt_pixel_format = PixelFormat.MJPEG
+
+    monkeypatch.setattr(driver, "_set_format", set_format)
+    monkeypatch.setattr(driver, "_wait_readable", lambda timeout: True)
+
+    return driver
+
+
+@pytest.mark.parametrize(("switch_to_hires", "expected"), [(True, "3840x2160 frame 3"), (False, "1920x1080 frame 1")])
+def test_still_uses_the_configured_resolution(monkeypatch: pytest.MonkeyPatch, switch_to_hires: bool, expected: str):
+    capture = _FakeCapture()
+    driver = _driver(
+        monkeypatch,
+        capture,
         CAM_RESOLUTION_WIDTH=1920,
         CAM_RESOLUTION_HEIGHT=1080,
         HIRES_CAM_RESOLUTION_WIDTH=3840,
         HIRES_CAM_RESOLUTION_HEIGHT=2160,
         switch_to_high_resolution_for_stills=switch_to_hires,
-        camera_standby_when_inactive=False,
     )
-    backend = WebcamV4lBackend(config)
-    backend._device = MagicMock()
-    backend._capture = _FakeCapture()  # ty: ignore[invalid-assignment]
 
-    resolutions: list[tuple[int, int]] = []
-    monkeypatch.setattr(backend, "_set_mode", lambda width, height: resolutions.append((width, height)))
-    # the "jpeg" written for the still contains the resolution the camera was set to when capturing
-    monkeypatch.setattr(backend, "_frame_to_jpeg", lambda frame: "{}x{}".format(*resolutions[-1]).encode())
+    # camera is streaming the preview, then a photo is taken
+    driver.set_mode(Mode.PREVIEW)
+    while driver.read_preview(1.0) is None:
+        pass
+    driver.set_mode(Mode.STILL)
+    picture = driver.capture_still(0)
 
-    # camera is streaming in video mode, then a still is requested...
-    backend._mode_machine.process_switchmode("video")
-    backend._mode_machine.request_still()
-    req = StillRequest(uuid.uuid4(), subdevice_index=0)
-    backend._hires_queue.append(req)
-    # ...but a livestream client requests video again before the backend thread picks up the still request
-    backend._mode_machine.request_video()
-
-    thread = threading.Thread(target=backend.run_service, daemon=True)
-    thread.start()
-    try:
-        with req.condition:
-            assert req.condition.wait_for(lambda: req.result_file is not None, timeout=2.0)
-    finally:
-        backend._stop_event.set()
-        thread.join(timeout=2.0)
-
-    assert req.result_file
-    assert req.result_file.read_bytes() == expected
-    req.result_file.unlink()
+    assert isinstance(picture, JpegPicture)
+    assert picture.data == expected.encode()
+    assert not capture.streaming
 
 
-def test_v4l_still_skips_corrupted_frame_without_leaking_tmp(monkeypatch: pytest.MonkeyPatch):
-    from pathlib import Path
+def test_still_skips_corrupted_frames(monkeypatch: pytest.MonkeyPatch):
+    capture = _FakeCapture(flags=lambda frame_nb: BufferFlag.ERROR if frame_nb < 3 else BufferFlag(0))
+    driver = _driver(monkeypatch, capture, switch_to_high_resolution_for_stills=False, flush_number_frames_after_switch=0)
 
-    from photobooth import TMP_PATH
+    driver.set_mode(Mode.STILL)
 
-    config = GroupCameraV4l2(
-        switch_to_high_resolution_for_stills=False,
-        flush_number_frames_after_switch=0,
-        camera_standby_when_inactive=False,
-    )
-    backend = WebcamV4lBackend(config)
-    backend._device = MagicMock()
-    backend._capture = _FakeCapture()  # ty: ignore[invalid-assignment]
-    monkeypatch.setattr(backend, "_set_mode", lambda width, height: None)
+    assert driver.capture_still(0).to_jpeg() == b"640x480 frame 3"
 
-    calls = 0
 
-    def flaky_frame_to_jpeg(frame):
-        nonlocal calls
-        calls += 1
-        if calls == 1:
-            raise ValueError("Camera delivered an invalid frame (ERROR flag set)")
-        return b"valid-jpeg"
+def test_still_without_valid_frame_fails(monkeypatch: pytest.MonkeyPatch):
+    driver = _driver(monkeypatch, _FakeCapture(flags=lambda frame_nb: BufferFlag.ERROR))
+    driver.STILL_READ_TIMEOUT = 0.05
+    driver.set_mode(Mode.STILL)
 
-    monkeypatch.setattr(backend, "_frame_to_jpeg", flaky_frame_to_jpeg)
+    with pytest.raises(TimeoutError):
+        driver.capture_still(0)
 
-    before_tmp = {p.resolve() for p in Path(TMP_PATH).glob("*_v4l2_*.jpg")}
-    req = StillRequest(uuid.uuid4(), subdevice_index=0)
-    backend._hires_queue.append(req)
 
-    thread = threading.Thread(target=backend.run_service, daemon=True)
-    thread.start()
-    try:
-        with req.condition:
-            assert req.condition.wait_for(lambda: req.result_file is not None, timeout=2.0)
-    finally:
-        backend._stop_event.set()
-        thread.join(timeout=2.0)
+def test_standby_stops_the_stream(monkeypatch: pytest.MonkeyPatch):
+    capture = _FakeCapture()
+    driver = _driver(monkeypatch, capture)
+    driver.set_mode(Mode.PREVIEW)
+    driver.read_preview(1.0)
+    assert capture.streaming
 
-    assert calls >= 2
-    assert req.result_file is not None
-    assert req.result_file.read_bytes() == b"valid-jpeg"
-    after_tmp = {p.resolve() for p in Path(TMP_PATH).glob("*_v4l2_*.jpg")}
-    # Only the single valid file should exist in tmp (no leaked empty file from the failed frame)
-    assert after_tmp - before_tmp == {req.result_file.resolve()}
-    req.result_file.unlink()
+    driver.set_mode(Mode.STANDBY)
 
-    backend.teardown_resource()
-    assert backend._device is None
-    assert backend._capture is None
+    assert not capture.streaming
+
+
+def test_no_frame_in_time(monkeypatch: pytest.MonkeyPatch):
+    driver = _driver(monkeypatch, _FakeCapture())
+    monkeypatch.setattr(driver, "_wait_readable", lambda timeout: False)
+    driver.set_mode(Mode.PREVIEW)
+
+    assert driver.read_preview(0.01) is None
+
+
+def test_unsupported_pixel_format_is_a_config_error():
+    driver = WebcamV4lDriver(GroupCameraV4l2())
+    driver._capture = MagicMock()
+    driver._capture.get_format.return_value = SimpleNamespace(width=640, height=480, pixel_format=PixelFormat.H264)
+
+    with pytest.raises(CameraConfigError):
+        driver.set_mode(Mode.PREVIEW)
+
+
+def test_busy_camera_is_no_config_error():
+    """another program is using the camera, so its format is reported and cannot be changed"""
+    driver = WebcamV4lDriver(GroupCameraV4l2())
+    driver._capture = MagicMock()
+    driver._capture.set_format.side_effect = OSError(errno.EBUSY, "Device or resource busy")
+    driver._capture.get_format.return_value = SimpleNamespace(width=640, height=480, pixel_format=PixelFormat.NV12)
+
+    with pytest.raises(RuntimeError) as exc_info:
+        driver.set_mode(Mode.PREVIEW)
+
+    assert not isinstance(exc_info.value, CameraConfigError)
+
+
+@pytest.mark.parametrize(("pixel_format", "bytes_per_pixel"), [(PixelFormat.YUYV, 2), (PixelFormat.YUV420, 1.5)])
+def test_raw_frames_are_converted(pixel_format: PixelFormat, bytes_per_pixel: float):
+    data = numpy.full(int(64 * 48 * bytes_per_pixel), 128, dtype=numpy.uint8).tobytes()
+
+    jpeg = V4l2RawPicture(data, 64, 48, pixel_format).to_jpeg()
+
+    with Image.open(io.BytesIO(jpeg)) as img:
+        assert img.size == (64, 48)
+
+
+## tests with a camera
+
+
+@pytest.fixture(scope="module")
+def webcam_v4l() -> Generator[tuple[CameraSession, CameraLoop]]:
+    logger.info("probing for available cameras")
+    available = webcameras()
+    if not available:
+        pytest.skip("no camera found, skipping test")
+
+    logger.info(f"available camera indexes: {available}")
+    driver = WebcamV4lDriver(GroupCameraV4l2(device_identifier=str(available[0])))
+    driver._config.HIRES_CAM_RESOLUTION_WIDTH = 640
+    driver._config.HIRES_CAM_RESOLUTION_HEIGHT = 480
+
+    with running_session(driver) as running:
+        yield running
+
+
+@pytest.mark.parametrize("switch_to_hires", [True, False])
+@pytest.mark.parametrize("fourcc", ["MJPG", "YUYV"])
+def test_get_images_webcamv4l(webcam_v4l: tuple[CameraSession, CameraLoop], switch_to_hires: bool, fourcc: str):
+    session, loop = webcam_v4l
+    driver = session.driver
+    assert isinstance(driver, WebcamV4lDriver)
+    driver._config.switch_to_high_resolution_for_stills = switch_to_hires
+    driver._config.pixel_format_fourcc = fourcc  # ty: ignore[invalid-assignment]
+    session.reconnect()
+    time.sleep(0.05)
+    assert wait_until(session.is_running, timeout=10)
+
+    path: Path = loop.run(session.capture_still(None), timeout=20)
+    frame = loop.run(session.next_frame(None, None, 5), timeout=20)
+
+    for image in (path, io.BytesIO(frame.data)):
+        with Image.open(image) as img:
+            img.verify()
+    path.unlink()

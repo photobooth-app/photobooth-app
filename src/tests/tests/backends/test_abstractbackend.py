@@ -13,6 +13,8 @@ from PIL import Image
 from photobooth.services.backends.abstractbackend import AbstractBackend, ModeController, MulticamRequest, StillRequest
 from photobooth.services.backends.encoder.video import SoftwareVideoRecorder
 
+from ..util import frame_source
+
 
 class _DummyBackend(AbstractBackend):
     def __init__(self, num_subdevices: int = 2):
@@ -158,18 +160,15 @@ def test_mode_controller_stop_does_not_wait_for_monitor_interval():
 
 
 def test_software_video_recorder_recovers_after_start_timeout(monkeypatch):
-    backend = MagicMock()
-    backend.__class__.__name__ = "MockBackend"
-
     # First attempt blocks longer than start timeout (2s)
     unblock = threading.Event()
 
-    def slow_frame(_subdevice=None):
+    def slow_frame():
         unblock.wait(timeout=5)
         raise TimeoutError("no frames")
 
-    backend.wait_for_lores_image.side_effect = slow_frame
-    recorder = SoftwareVideoRecorder(backend)
+    source = MagicMock(side_effect=frame_source(slow_frame))
+    recorder = SoftwareVideoRecorder(source, "MockBackend")
 
     # The blocked thread outlives the join, no need to wait the full time for it
     monkeypatch.setattr(recorder, "ABORT_JOIN_TIMEOUT", 0.05)
@@ -184,7 +183,7 @@ def test_software_video_recorder_recovers_after_start_timeout(monkeypatch):
     unblock.set()
     # Second attempt must not stay wedged with "cannot start two records at the same time!"
     jpeg = _make_jpeg_bytes((64, 48))
-    backend.wait_for_lores_image.side_effect = lambda _subdevice=None: jpeg
+    source.side_effect = frame_source(lambda: jpeg)
     monkeypatch.setattr(recorder._capture_started, "wait", orig_wait)
 
     out_path = recorder.start_recording(video_framerate=15)
@@ -201,7 +200,7 @@ def test_software_video_recorder_exif_transpose_odd_dims_and_timeout_recovery():
     jpeg = _make_jpeg_bytes((65, 41), orientation=6)
     calls = 0
 
-    def frames(_subdevice=None):
+    def frames():
         nonlocal calls
         calls += 1
         if calls == 3:
@@ -209,11 +208,7 @@ def test_software_video_recorder_exif_transpose_odd_dims_and_timeout_recovery():
         time.sleep(0.01)
         return jpeg
 
-    backend = MagicMock()
-    backend.__class__.__name__ = "MockBackend"
-    backend.wait_for_lores_image.side_effect = frames
-
-    recorder = SoftwareVideoRecorder(backend)
+    recorder = SoftwareVideoRecorder(frame_source(frames), "MockBackend")
     out_path = recorder.start_recording(video_framerate=15)
     try:
         time.sleep(0.15)

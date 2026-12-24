@@ -57,7 +57,7 @@ class JobModelCollage(JobModelBase[CollageConfigurationSet]):
         captureset = CaptureSet(
             [
                 Capture(
-                    self._acquisition_service.wait_for_still_file(),
+                    self._acquisition_service.capture_still_blocking(),
                     target_width=self.captures_definition.width,
                     target_height=self.captures_definition.height,
                 ),

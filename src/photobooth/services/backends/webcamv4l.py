@@ -1,65 +1,212 @@
 import logging
+import select
 import time
-from pathlib import Path
-from tempfile import NamedTemporaryFile
+from collections.abc import Generator
+from typing import cast
 
 import cv2
+import numpy
 import simplejpeg
 from linuxpy.video.device import BufferFlag, Device, Frame, PixelFormat, VideoCapture
 from linuxpy.video.raw import v4l2_fourcc
 
-from ...utils.helper import filename_str_time
+from ...utils.exceptions import CameraConfigError
+from ..camera.driver import CameraDriver, JpegPicture, Mode, Picture, device_timestamp
+from ..camera.framerate import Framerate
 from ..config.groups.cameras import GroupCameraV4l2
-from .abstractbackend import AbstractBackend, StillRequest
 
 logger = logging.getLogger(__name__)
 
 
-class WebcamV4lBackend(AbstractBackend):
+class V4l2RawPicture(Picture):
+    """an uncompressed frame, converted to JPEG later"""
+
+    def __init__(self, data: bytes, width: int, height: int, pixel_format: PixelFormat, timestamp: float | None = None):
+        super().__init__(timestamp=timestamp)
+        self.data = data
+        self.width = width
+        self.height = height
+        self.pixel_format = pixel_format
+
+    def to_jpeg(self) -> bytes:
+        # https://github.com/tiagocoutinho/linuxpy/blob/d223fa2b9078fd5b0ba1415ddea5c38f938398c5/examples/video/web/common.py#L29
+        h, w = self.height, self.width
+        arr = numpy.frombuffer(self.data, dtype="u1")
+
+        if self.pixel_format == PixelFormat.YUV420:  # v4l raw int enum 12  YUV 4:2:0
+            Y = arr[0 : h * w].reshape((h, w))
+            U = arr[h * w : h * w + (h // 2) * (w // 2)].reshape((h // 2, w // 2))
+            V = arr[h * w + (h // 2) * (w // 2) :].reshape((h // 2, w // 2))
+
+            return simplejpeg.encode_jpeg_yuv_planes(Y=Y, U=U, V=V, quality=90, fastdct=True)
+
+        # YUYV, v4l raw int enum 16  YUV 4:2:2
+        # simplejpeg.encode_jpeg_yuv_planes would be most efficient but needs planar data,
+        # but webcam YUVY is non-planar and also full range (not limited quantisation).
+        # It was tested to convert YUYV data using numpy and feed to yuv_encode directly with not performance benefit.
+        # cv2 to convert to planar YUV would be most efficient but is not avail :(
+        bgr = cv2.cvtColor(arr.reshape(h, w, -1), cv2.COLOR_YUV2RGB_YUYV)
+
+        return simplejpeg.encode_jpeg(bgr, quality=90, fastdct=True)
+
+
+class WebcamV4lDriver(CameraDriver):
+    file_prefix = "v4l2"
+    PREVIEW_FPS = 15  # more frames are not converted
+    STILL_READ_TIMEOUT = 5.0  # seconds to get a valid frame for a photo
+
     def __init__(self, config: GroupCameraV4l2):
-        self._config: GroupCameraV4l2 = config
         super().__init__(
             orientation=config.orientation,
-            num_subdevices=1,
-            idle_timeout=self._config.camera_standby_when_inactive_time if self._config.camera_standby_when_inactive else None,
+            idle_timeout=config.camera_standby_when_inactive_time if config.camera_standby_when_inactive else None,
         )
+        self._config: GroupCameraV4l2 = config
 
         self._device: Device | None = None
         self._capture: VideoCapture | None = None
+        self._frames: Generator[Frame] | None = None  # set while streaming
         self._fmt_pixel_format: PixelFormat | None = None
         self._skip_frames_after_switch: int = 0
+        self._framerate = Framerate()
 
     def __str__(self):
         return f"{self.__class__.__name__}:{self._config.device_identifier}"
 
-    def start(self):
-        super().start()
+    def open(self):
+        self._device = self._get_device(self._config.device_identifier)
+        self._device.open()
+        self._capture = VideoCapture(self._device)
 
-    def stop(self):
-        super().stop()
+        logger.info(f"webcam device index: {self._config.device_identifier}")
+        logger.info(f"webcam name: {self._device.info.card if self._device.info else 'unknown'}")
 
-    def _handle_switchmode_init(self):
-        pass
+        try:
+            self._capture.set_fps(25)
+        except OSError as exc:
+            logger.warning(f"cannot set_fps due to error: {exc}")
+            # continue even if error occured, camera might not support fps setting...
 
-    def _handle_switchmode_video_mode(self):
-        self._set_mode(self._config.CAM_RESOLUTION_WIDTH, self._config.CAM_RESOLUTION_HEIGHT)
-        self._skip_frames_after_switch = 1
+    def close(self):
+        try:
+            self._stop_stream()
+        except Exception as exc:
+            logger.warning(f"error stopping the stream of {self}: {exc}")
 
-    def _handle_switchmode_still_mode(self):
-        self._set_mode(self._config.HIRES_CAM_RESOLUTION_WIDTH, self._config.HIRES_CAM_RESOLUTION_HEIGHT)
-        self._skip_frames_after_switch = 1 + self._config.flush_number_frames_after_switch
+        if self._device:
+            self._device.close()
+            self._device = None
+        self._capture = None
 
-    def _handle_switchmode_standby(self):
-        pass
+    def set_mode(self, mode: Mode):
+        # the format can only be changed while not streaming, standby is just not streaming.
+        self._stop_stream()
 
-    def _set_mode(self, width: int, height: int):
+        if mode is Mode.PREVIEW:
+            self._set_format(self._config.CAM_RESOLUTION_WIDTH, self._config.CAM_RESOLUTION_HEIGHT)
+            self._skip_frames_after_switch = 1
+        elif mode is Mode.STILL:
+            if self._config.switch_to_high_resolution_for_stills:
+                self._set_format(self._config.HIRES_CAM_RESOLUTION_WIDTH, self._config.HIRES_CAM_RESOLUTION_HEIGHT)
+                self._skip_frames_after_switch = 1 + self._config.flush_number_frames_after_switch
+            else:
+                self._set_format(self._config.CAM_RESOLUTION_WIDTH, self._config.CAM_RESOLUTION_HEIGHT)
+                self._skip_frames_after_switch = 1
+
+    def read_preview(self, timeout: float) -> Picture | None:
+        frame = self._next_frame(timeout)
+
+        if frame is None or self._is_flushed(frame) or not self._framerate.should_process_frame(self.PREVIEW_FPS):
+            return None
+
+        if frame.flags & BufferFlag.ERROR:
+            logger.debug("skipping invalid preview frame (ERROR flag set)")
+            return None
+
+        self._framerate.add_frame()
+
+        return self._picture(frame)
+
+    def capture_still(self, view: int) -> Picture:
+        # a new stream, so there is no frame from before the capture
+        self._stop_stream()
+        deadline = time.monotonic() + self.STILL_READ_TIMEOUT
+
+        try:
+            while time.monotonic() < deadline:
+                frame = self._next_frame(1.0)
+
+                if frame is None or self._is_flushed(frame):
+                    continue
+
+                if frame.flags & BufferFlag.ERROR:
+                    # This frame is corrupted / incomplete / non-JPEG
+                    logger.warning("skipping invalid still frame (ERROR flag set)")
+                    continue
+
+                logger.info(f"flushed {frame.frame_nb} frames before capture image")
+
+                return self._picture(frame)
+        finally:
+            self._stop_stream()
+
+        raise TimeoutError(f"{self} delivered no valid frame within {self.STILL_READ_TIMEOUT}s")
+
+    def _is_flushed(self, frame: Frame) -> bool:
+        # always flush the very first frame. some cameras might send garbage (here Insta360 Link 2C Pro)
+        return frame.frame_nb == 0 or frame.frame_nb < self._skip_frames_after_switch
+
+    def _picture(self, frame: Frame) -> Picture:
+        assert self._fmt_pixel_format is not None
+
+        # the data is a copy already, the buffer is back at the camera
+        data = bytes(frame)
+        timestamp = device_timestamp(frame.timestamp)
+
+        if self._fmt_pixel_format in (PixelFormat.MJPEG, PixelFormat.JPEG):
+            return JpegPicture(data, timestamp=timestamp)
+
+        return V4l2RawPicture(data, frame.width, frame.height, self._fmt_pixel_format, timestamp=timestamp)
+
+    def _next_frame(self, timeout: float) -> Frame | None:
+        """None if the camera did not deliver a frame in time"""
+        if self._frames is None:
+            assert self._capture
+            self._capture.open()  # starts streaming
+            self._frames = cast(Generator[Frame], iter(self._capture))
+
+        # wait here with timeout, the generator would wait forever
+        if not self._wait_readable(timeout):
+            return None
+
+        assert self._frames is not None
+        return next(self._frames)
+
+    def _wait_readable(self, timeout: float) -> bool:
+        assert self._device
+        return bool(select.select((self._device,), (), (), timeout)[0])
+
+    def _stop_stream(self):
+        if self._frames is None:
+            return
+
+        frames, self._frames = self._frames, None
+        frames.close()
+        assert self._capture
+        try:
+            self._capture.close()
+        except ValueError:
+            pass
+
+    def _set_format(self, width: int, height: int):
         assert self._capture
 
+        set_format_error: Exception | None = None
         try:
             # pixel_format is handed over to v4l_fourcc, so it needs to be MJPG for MJPEG
             self._capture.set_format(width, height, self._config.pixel_format_fourcc)
         except Exception as exc:
             logger.error(f"error switching mode due to {exc}")
+            set_format_error = exc
 
         fmt = self._capture.get_format()
         px_fmt_req = PixelFormat(v4l2_fourcc(*self._config.pixel_format_fourcc))
@@ -76,9 +223,12 @@ class WebcamV4lBackend(AbstractBackend):
             PixelFormat.YUYV,
             PixelFormat.YUV420,
         ):
-            raise RuntimeError(
-                f"Camera selected pixel_format '{self._fmt_pixel_format.name}', but it is not supported."
-                "Your camera is probably not supported and the error permanent."
+            if set_format_error:
+                # e.g. another program uses the camera, that might change
+                raise RuntimeError(f"cannot set the format of the camera: {set_format_error}") from set_format_error
+
+            raise CameraConfigError(
+                f"Camera selected pixel_format '{self._fmt_pixel_format.name}', but it is not supported. Your camera is probably not supported."
             )
 
         if fmt.width != width or fmt.height != height:
@@ -92,41 +242,6 @@ class WebcamV4lBackend(AbstractBackend):
                 "You should consider to select the correct pixel format!"
             )
 
-    def _frame_to_jpeg(self, frame: "Frame") -> bytes:
-        """Convert JPG/MJPG and YUVY pixelformat to output JPG"""
-        # https://github.com/tiagocoutinho/linuxpy/blob/d223fa2b9078fd5b0ba1415ddea5c38f938398c5/examples/video/web/common.py#L29
-
-        assert self._fmt_pixel_format is not None
-
-        if frame.flags & BufferFlag.ERROR:
-            # This frame is corrupted / incomplete / non-JPEG
-            raise ValueError("Camera delivered an invalid frame (ERROR flag set)")
-
-        if self._fmt_pixel_format in (PixelFormat.MJPEG, PixelFormat.JPEG):
-            return bytes(frame)
-        elif self._fmt_pixel_format == PixelFormat.YUV420:  # v4l raw int enum 12  YUV 4:2:0
-            h, w = frame.height, frame.width
-            arr = frame.array
-            Y = arr[0 : h * w].reshape((h, w))
-            U = arr[h * w : h * w + (h // 2) * (w // 2)].reshape((h // 2, w // 2))
-            V = arr[h * w + (h // 2) * (w // 2) :].reshape((h // 2, w // 2))
-            encoded = simplejpeg.encode_jpeg_yuv_planes(Y=Y, U=U, V=V, quality=90, fastdct=True)
-
-            return encoded
-        elif self._fmt_pixel_format == PixelFormat.YUYV:  # v4l raw int enum 16  YUV 4:2:2
-            data = frame.array.reshape(frame.height, frame.width, -1)
-
-            # simplejpeg.encode_jpeg_yuv_planes would be most efficient but needs planar data,
-            # but webcam YUVY is non-planar and also full range (not limited quantisation).
-            # It was tested to convert YUYV data using numpy and feed to yuv_encode directly with not performance benefit.
-            # cv2 to convert to planar YUV would be most efficient but is not avail :(
-            bgr = cv2.cvtColor(data, cv2.COLOR_YUV2RGB_YUYV)
-            encoded = simplejpeg.encode_jpeg(bgr, quality=90, fastdct=True)
-
-            return encoded
-        else:
-            raise RuntimeError(f"pixel_format {self._fmt_pixel_format} not supported")
-
     def _get_device(self, device_text: str | int):
         # translate id or /dev/v4l/xxx to Device
         # https://github.com/tiagocoutinho/linuxpy/blob/d223fa2b9078fd5b0ba1415ddea5c38f938398c5/examples/video/video_capture.py#L47
@@ -135,124 +250,3 @@ class WebcamV4lBackend(AbstractBackend):
             return Device.from_id(int(device_text))
         except ValueError:
             return Device(device_text)
-
-    def setup_resource(self):
-        super().setup_resource()
-        self._device = self._get_device(self._config.device_identifier)
-        self._device.open()
-        self._capture = VideoCapture(self._device)
-
-        try:
-            self._capture.set_fps(25)
-        except OSError as exc:
-            logger.warning(f"cannot set_fps due to error: {exc}")
-            # continue even if error occured, camera might not support fps setting...
-
-    def teardown_resource(self):
-        if self._device:
-            self._device.close()
-            self._device = None
-        self._capture = None
-
-    def run_service(self):
-        assert self._device
-        assert self._capture
-
-        logger.info(f"webcam device index: {self._config.device_identifier}")
-        logger.info(f"webcam name: {self._device.info.card if self._device.info else 'unknown'}")
-
-        while not self._stop_event.is_set():
-            req = self._next_request()
-
-            if req:
-                with self._mode_machine.ext_mode_switch_lock:
-                    # force the mode explicitly: livestream clients call request_video() continuously and might have
-                    # overwritten the requested still mode before the request is processed here.
-                    self._mode_machine.process_switchmode("still" if self._config.switch_to_high_resolution_for_stills else "video")
-
-                    if isinstance(req, StillRequest):
-                        with self._capture:
-                            for frame in self._capture:
-                                if self._stop_event.is_set():
-                                    break
-
-                                if frame.frame_nb == 0:
-                                    # always flush the very first frame. some cameras might send garbage (here Insta360 Link 2C Pro)
-                                    continue
-
-                                if frame.frame_nb < self._skip_frames_after_switch:
-                                    continue
-
-                                try:
-                                    jpeg_bytes = self._frame_to_jpeg(frame)
-                                except ValueError as exc:
-                                    logger.warning(f"skipping invalid still frame: {exc}")
-                                    continue
-
-                                logger.info(f"flushed {frame.frame_nb} frames before capture image in {self._mode_machine.active_mode} mode")
-
-                                with NamedTemporaryFile(
-                                    mode="wb", delete=False, dir="tmp", prefix=f"{filename_str_time()}_v4l2_", suffix=".jpg"
-                                ) as f:
-                                    f.write(jpeg_bytes)
-
-                                logger.info(f"written image to {Path(f.name)}")
-
-                                with req.condition:
-                                    req.result_file = Path(f.name)
-                                    req.condition.notify_all()
-
-                                # job done
-                                break
-
-                    else:
-                        logger.warning(f"this backend does not support {type(req)} requests")
-                        continue
-
-            self._mode_machine.process_switchmode()
-
-            if self._mode_machine.active_mode == "standby":
-                time.sleep(0.1)
-                continue
-
-            self._mode_machine.process_switchmode("video")
-
-            with self._capture:
-                for frame in self._capture:
-                    if frame.frame_nb == 0:
-                        # always flush the very first frame. some cameras might send garbage (here Insta360 Link 2C Pro)
-                        continue
-
-                    if frame.frame_nb < self._skip_frames_after_switch:
-                        continue
-
-                    if not self._framerate.should_process_frame(15):
-                        continue
-
-                    # produce
-                    try:
-                        jpeg_buffer = self._frame_to_jpeg(frame)
-                    except ValueError as exc:
-                        logger.debug(f"error converting frame to jpeg: {exc}")
-                        continue
-
-                    self._frame_tick()
-
-                    with self._lores_data[0].condition:
-                        self._lores_data[0].data = jpeg_buffer
-                        self._lores_data[0].condition.notify_all()
-
-                    # check for pending mode change? if so break out the stream and switch
-                    if self._mode_machine.is_mode_change_pending:
-                        break
-
-                    # leave lores in favor to hires still capture for 1 frame.
-                    with self._hires_lock:
-                        if self._hires_queue:
-                            break
-
-                    # abort streaming on shutdown so process can join and close
-                    if self._stop_event.is_set():
-                        break
-
-        logger.info("v4l_img_acquisition finished, exit")

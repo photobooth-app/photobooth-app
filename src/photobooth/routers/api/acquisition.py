@@ -9,18 +9,20 @@ from starlette.websockets import WebSocketDisconnect
 
 from ...appconfig import appconfig
 from ...container import container
+from ...services.camera.driver import Mode
+from ...services.camera.framehub import Frame
 from ...services.config.config_id import ConfigId
 from ...services.sse import sse_service
 from ...services.sse.sse_ import SseEventTranslateableFrontendNotification
-from ...utils.exceptions import BackendNotRunning
+from ...utils.exceptions import BackendNotRunning, CameraBusy, CameraUnavailable
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/aquisition", tags=["aquisition"])
 
 
-def _require_backend(backend_id: ConfigId):
+def _require_camera(backend_id: ConfigId):
     try:
-        return container.acquisition_service.get_backend(backend_id)
+        container.acquisition_service.get_camera(backend_id)
     except KeyError:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Unknown or inactive camera backend") from None
 
@@ -38,32 +40,21 @@ async def websocket_endpoint(websocket: WebSocket, backend_id: ConfigId | None =
         return
     if backend_id is not None:
         try:
-            container.acquisition_service.get_backend(backend_id)
+            container.acquisition_service.get_camera(backend_id)
         except KeyError:
             await websocket.close(code=1008, reason="Unknown or inactive camera backend")
             return
     await websocket.accept()
 
-    last_frame: bytes | None = None
-
-    def backend_busy() -> bool:
-        """true while the backend is capturing a still or switching modes, so missing preview frames are expected"""
-        try:
-            service = container.acquisition_service
-            backend = service._video_backend if backend_id is None else service.get_backend(backend_id)
-            return backend._mode_machine.is_mode_change_pending or backend._mode_machine.active_mode == "still"
-        except Exception:
-            return False
+    last_frame: Frame | None = None
 
     async def acquire_frame_with_retries() -> bytes | None:
         nonlocal last_frame
-        jpeg_bytes: bytes | None = None
 
         for attempt in range(retries):
             try:
-                jpeg_bytes = await asyncio.to_thread(container.acquisition_service.wait_for_lores_image, backend_id, index_subdevice)
-                last_frame = jpeg_bytes
-                return jpeg_bytes  # success
+                last_frame = await container.acquisition_service.next_frame(backend_id, index_subdevice, after=last_frame.seq if last_frame else None)
+                return last_frame.data  # success
             except TimeoutError:  # backend timeout (mode switching, ...)
                 logger.debug(f"camera livestream timeout ({attempt + 1}/{retries})")
                 continue  # retry
@@ -75,16 +66,15 @@ async def websocket_endpoint(websocket: WebSocket, backend_id: ConfigId | None =
                 logger.error(exc)
                 continue  # retry, but likely to fail and then exhaust the retry loop crit
 
-        if last_frame is not None and backend_busy():
-            # a still capture or mode switch blocks the live view for a few seconds. keep the stream alive and
+        if last_frame and container.acquisition_service.is_interrupted(backend_id):
+            # a still capture, mode switch or reconnect stops the live view for a while. keep the stream alive and
             # show the last frame instead of closing the connection, the stream continues as soon as the camera delivers frames again.
-            return last_frame
+            return last_frame.data
 
-        if jpeg_bytes is None:
-            logger.error("failed to get frame after max retries, closing stream")
-            sse_service.dispatch_event(SseEventTranslateableFrontendNotification(color="negative", message_key="acquisition.stream_error"))
-            await websocket.close(code=1011, reason="camera failed")
-            return None
+        logger.error("failed to get frame after max retries, closing stream")
+        sse_service.dispatch_event(SseEventTranslateableFrontendNotification(color="negative", message_key="acquisition.stream_error"))
+        await websocket.close(code=1011, reason="camera failed")
+        return None
 
     # --- send first frame immediately after connect ---
     first_frame = await acquire_frame_with_retries()
@@ -147,14 +137,16 @@ def video_stream(request: Request, backend_id: ConfigId | None = None, index_sub
     if "index_device" in request.query_params:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, "Use backend_id instead of index_device")
     if backend_id is not None:
-        _require_backend(backend_id)
+        _require_camera(backend_id)
 
-    def gen_multipart():
+    async def gen_multipart():
+        last_seq: int | None = None
 
         while True:
             try:
-                jpeg_bytes = container.acquisition_service.wait_for_lores_image(backend_id, index_subdevice)
-                yield (b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + jpeg_bytes + b"\r\n\r\n")
+                frame = await container.acquisition_service.next_frame(backend_id, index_subdevice, after=last_seq)
+                last_seq = frame.seq
+                yield (b"--frame\r\nContent-Type: image/jpeg\r\n\r\n" + frame.data + b"\r\n\r\n")
             except TimeoutError:
                 # a timeouterror can occur during mode switches of the backend - the frontend will just wait for another frame
                 continue
@@ -175,32 +167,42 @@ def video_stream(request: Request, backend_id: ConfigId | None = None, index_sub
         raise HTTPException(status.HTTP_500_INTERNAL_SERVER_ERROR, f"preview failed: {exc}") from exc
 
 
+def _capture_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, (CameraBusy, CameraUnavailable)):
+        logger.warning(exc)  # expected situations, no traceback needed
+    else:
+        logger.exception(exc)
+
+    if isinstance(exc, CameraBusy):
+        code = status.HTTP_409_CONFLICT
+    elif isinstance(exc, CameraUnavailable):
+        code = status.HTTP_503_SERVICE_UNAVAILABLE
+    else:
+        code = status.HTTP_500_INTERNAL_SERVER_ERROR
+
+    return HTTPException(status_code=code, detail=f"something went wrong, Exception: {exc}")
+
+
 @router.get("/still")
-def api_still_get():
+async def api_still_get():
     try:
-        file = container.acquisition_service.wait_for_still_file()
+        file = await container.acquisition_service.capture_still()
         return FileResponse(file, filename=file.name)
     except Exception as exc:
-        logger.exception(exc)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"something went wrong, Exception: {exc}") from exc
+        raise _capture_error(exc) from exc
 
 
 @router.get("/multicam")
-def api_multicam_get() -> list[Path]:
+async def api_multicam_get() -> list[Path]:
     try:
-        return container.acquisition_service.wait_for_multicam_files()
+        return await container.acquisition_service.capture_multicam()
     except Exception as exc:
-        logger.exception(exc)
-        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"something went wrong, Exception: {exc}") from exc
+        raise _capture_error(exc) from exc
 
 
 @router.get("/mode/{backend_id}/{mode}", status_code=status.HTTP_202_ACCEPTED)
 def api_cmd_aquisition_capturemode_get(backend_id: ConfigId, mode: Literal["capture", "video", "standby"]):
     """set backends to preview or capture mode (usually automatically switched as needed by processingservice)"""
-    backend = _require_backend(backend_id)
-    if mode == "capture":
-        backend._mode_machine.request_still()
-    elif mode == "video":
-        backend._mode_machine.request_video()
-    elif mode == "standby":
-        backend._mode_machine.request_standby()
+    _require_camera(backend_id)
+    modes = {"capture": Mode.STILL, "video": Mode.PREVIEW, "standby": Mode.STANDBY}
+    container.acquisition_service.request_mode(backend_id, modes[mode])

@@ -1,29 +1,51 @@
 """
-Manage enabled camera backends and their capture roles.
+Manage enabled camera backends and their capture roles. The only way to the cameras.
 """
 
+import asyncio
 import dataclasses
 import logging
+from collections.abc import Awaitable, Callable
 from importlib import import_module
 from pathlib import Path
+from typing import TypeVar
 
 from ..appconfig import appconfig
 from ..plugins import pm as pluggy_pm
-from ..utils.exceptions import BackendNotRunning
-from .backends.abstractbackend import AbstractBackend
+from ..utils.exceptions import BackendNotRunning, CaptureFailed
 from .backends.encoder.video import SoftwareVideoRecorder
 from .base import BaseService
+from .camera.base import Camera, UnavailableCamera
+from .camera.driver import CameraDriver, Mode
+from .camera.framehub import Frame
+from .camera.legacy import LegacyCamera
+from .camera.loop import CameraLoop
+from .camera.session import CameraSession
 from .config.config_id import ConfigId
 
 logger = logging.getLogger(f"{__name__}-app")
 
+T = TypeVar("T")
+
 
 class AcquisitionService(BaseService):
+    """
+    The async methods can be awaited from any event loop, the ones ending in _blocking are for threads.
+    camera_id None means the camera configured for the respective role.
+    """
+
+    FRAME_TIMEOUT = 2.0  # seconds to wait for a preview frame
+
     def __init__(self):
         super().__init__()
 
-        self._backends: dict[ConfigId, AbstractBackend] = {}
+        self._cameras: dict[ConfigId, Camera] = {}
+        self._loop: CameraLoop | None = None
         self._recorder: SoftwareVideoRecorder | None = None
+        self._stills_id: ConfigId | None = None
+        self._video_id: ConfigId | None = None
+        self._multicam_id: ConfigId | None = None
+        self._capture_attempts = 1
 
     def start(self):
         super().start()
@@ -34,50 +56,91 @@ class AcquisitionService(BaseService):
             raise RuntimeError(f"Invalid camera configuration: {issues}")
 
         # Keep a snapshot of the running devices even if settings are saved without Apply.
-        self._backends = {
-            cfg.id: self._import_backend(cfg.backend_config.backend_type)(cfg.backend_config) for cfg in cameras.group_backends if cfg.enabled
-        }
-        self._stills_backend = self.get_backend(cameras.backend_stills_id)
-        self._video_backend = self.get_backend(cameras.backend_video_id)
-        self._multicam_backend = self.get_backend(cameras.backend_multicam_id)
+        self._stills_id = cameras.backend_stills_id
+        self._video_id = cameras.backend_video_id
+        self._multicam_id = cameras.backend_multicam_id
+        self._capture_attempts = cameras.retry_capture
 
-        for backend in self._backends.values():
-            backend.is_video_backend = backend is self._video_backend
-            backend.start()
+        self._loop = CameraLoop()
 
-        self._recorder = SoftwareVideoRecorder(self._video_backend)
+        for cfg in cameras.group_backends:
+            if not cfg.enabled:
+                continue
+
+            camera = self._load_camera(cfg.backend_config, is_video_camera=cfg.id == self._video_id)
+            try:
+                camera.start()
+            except Exception as exc:  # one broken camera must not take down the others
+                logger.critical(f"could not start camera {cfg.id}: {exc}", exc_info=exc)
+                camera = UnavailableCamera(camera.name, exc)
+
+            self._cameras[cfg.id] = camera
+
+        self._recorder = SoftwareVideoRecorder(
+            next_frame=lambda after: self.next_frame_blocking(after=after),
+            name=self._cameras[self._video_id].name,
+        )
 
         super().started()
 
     def stop(self):
-        """stop backends"""
+        """stop cameras"""
         super().stop()
 
-        for backend in self._backends.values():
-            backend.stop()
-        self._backends.clear()
+        for camera_id, camera in self._cameras.items():
+            try:
+                camera.stop()
+            except Exception as exc:
+                logger.error(f"error stopping camera {camera_id}: {exc}", exc_info=exc)
+
+        self._cameras.clear()
+
+        if self._loop:
+            self._loop.close()
+            self._loop = None
+
         super().stopped()
 
-    def get_backend(self, backend_id: ConfigId) -> AbstractBackend:
-        return self._backends[backend_id]
+    def _load_camera(self, backend_config, is_video_camera: bool) -> Camera:
+        assert self._loop
+        name = backend_config.backend_type
+
+        try:
+            device = self._import_backend(name)(backend_config)
+            if isinstance(device, CameraDriver):
+                return CameraSession(device, self._loop)
+
+            device.is_video_backend = is_video_camera
+            return LegacyCamera(device)
+        except Exception as exc:
+            logger.critical(f"could not load camera backend {name}: {exc}", exc_info=exc)
+            return UnavailableCamera(name, exc)
+
+    def get_camera(self, camera_id: ConfigId) -> Camera:
+        return self._cameras[camera_id]
+
+    def _camera_for(self, camera_id: ConfigId | None, default_id: ConfigId | None) -> tuple[CameraLoop, Camera]:
+        if not self.is_running() or not self._loop:
+            raise BackendNotRunning
+
+        camera_id = default_id if camera_id is None else camera_id
+        assert camera_id
+
+        return self._loop, self._cameras[camera_id]
 
     def stats(self):
         """
-        Gather stats from active backends.
-        Backend stats are converted to dict to be processable by JSON lib
+        Gather stats from active cameras.
+        Stats are converted to dict to be processable by JSON lib
 
         Returns:
             _type_: _description_
         """
-        acquisition_stats = {}
-        for backend_id, backend in self._backends.items():
-            stats = dataclasses.asdict(backend.get_stats())
-            acquisition_stats[backend_id] = stats
-
-        return acquisition_stats
+        return {camera_id: dataclasses.asdict(camera.stats()) for camera_id, camera in self._cameras.items()}  # ty: ignore[invalid-argument-type]
 
     def thrill_still(self):
         """called by job processor when a countdown for stills is started"""
+        self.prepare_still()
         pluggy_pm.hook.acq_thrill()
         pluggy_pm.hook.acq_thrill_still()
 
@@ -88,44 +151,105 @@ class AcquisitionService(BaseService):
 
     def thrill_multicam(self):
         """called by job processor when a countdown for multicam is started"""
+        self.prepare_still(self._multicam_id)
         pluggy_pm.hook.acq_thrill()
         pluggy_pm.hook.acq_thrill_multicam()
 
-    def wait_for_lores_image(self, backend_id: ConfigId | None = None, index_subdevice: int | None = None):
+    def prepare_still(self, camera_id: ConfigId | None = None):
+        """a photo follows soon, the camera can get ready. Does not block."""
+        camera_id = self._stills_id if camera_id is None else camera_id
+        if camera_id and (camera := self._cameras.get(camera_id)):
+            camera.prepare_still()
 
-        if not self.is_running():
-            raise BackendNotRunning
+    def request_mode(self, camera_id: ConfigId, mode: Mode):
+        self._cameras[camera_id].request_mode(mode)
 
-        backend = self._video_backend if backend_id is None else self.get_backend(backend_id)
+    def is_interrupted(self, camera_id: ConfigId | None = None) -> bool:
+        """true while the camera is busy capturing, switching or reconnecting, so missing preview frames are expected"""
+        camera_id = self._video_id if camera_id is None else camera_id
+        camera = self._cameras.get(camera_id) if camera_id else None
 
-        return backend.wait_for_lores_image(index_subdevice=index_subdevice)
+        return camera.is_interrupted() if camera else False
 
-    def wait_for_still_file(self, backend_id: ConfigId | None = None, index_subdevice: int | None = None):
-        backend = self._stills_backend if backend_id is None else self.get_backend(backend_id)
+    async def next_frame(
+        self,
+        camera_id: ConfigId | None = None,
+        view: int | None = None,
+        after: int | None = None,
+        timeout: float = FRAME_TIMEOUT,
+    ) -> Frame:
+        """A preview frame newer than the seq given in after, or the next one if None. Keeps the camera awake."""
+        loop, camera = self._camera_for(camera_id, self._video_id)
 
-        pluggy_pm.hook.acq_before_shot()
-        pluggy_pm.hook.acq_before_get_still()
+        return await loop.run_async(camera.next_frame(view, after, timeout))
+
+    def next_frame_blocking(
+        self,
+        camera_id: ConfigId | None = None,
+        view: int | None = None,
+        after: int | None = None,
+        timeout: float = FRAME_TIMEOUT,
+    ) -> Frame:
+        loop, camera = self._camera_for(camera_id, self._video_id)
+
+        return loop.run(camera.next_frame(view, after, timeout))
+
+    async def capture_still(self, camera_id: ConfigId | None = None, view: int | None = None) -> Path:
+        loop, camera = self._camera_for(camera_id, self._stills_id)
+
+        # plugins may block, so the hooks must not run in the event loop
+        await asyncio.to_thread(self._before_still)
         try:
-            return backend.wait_for_still_file(index_subdevice=index_subdevice)
-        except Exception as exc:
-            raise exc
+            return await loop.run_async(self._attempts(lambda: camera.capture_still(view)))
         finally:
             # ensure even if failed, the wled is set to standby again
+            await asyncio.to_thread(pluggy_pm.hook.acq_after_shot)
+
+    def capture_still_blocking(self, camera_id: ConfigId | None = None, view: int | None = None) -> Path:
+        loop, camera = self._camera_for(camera_id, self._stills_id)
+
+        self._before_still()
+        try:
+            return loop.run(self._attempts(lambda: camera.capture_still(view)))
+        finally:
             pluggy_pm.hook.acq_after_shot()
 
-    def wait_for_multicam_files(self, backend_id: ConfigId | None = None):
-        backend = self._multicam_backend if backend_id is None else self.get_backend(backend_id)
+    async def capture_multicam(self, camera_id: ConfigId | None = None) -> list[Path]:
+        loop, camera = self._camera_for(camera_id, self._multicam_id)
 
+        await asyncio.to_thread(self._before_multicam)
+        try:
+            return await loop.run_async(self._attempts(camera.capture_multicam))
+        finally:
+            await asyncio.to_thread(pluggy_pm.hook.acq_after_shot)
+
+    def capture_multicam_blocking(self, camera_id: ConfigId | None = None) -> list[Path]:
+        loop, camera = self._camera_for(camera_id, self._multicam_id)
+
+        self._before_multicam()
+        try:
+            return loop.run(self._attempts(camera.capture_multicam))
+        finally:
+            pluggy_pm.hook.acq_after_shot()
+
+    @staticmethod
+    def _before_still():
+        pluggy_pm.hook.acq_before_shot()
+        pluggy_pm.hook.acq_before_get_still()
+
+    @staticmethod
+    def _before_multicam():
         pluggy_pm.hook.acq_before_shot()
         pluggy_pm.hook.acq_before_get_multicam()
 
-        try:
-            return backend.wait_for_multicam_files()
-        except Exception as exc:
-            raise exc
-        finally:
-            # ensure even if failed, the wled is set to standby again
-            pluggy_pm.hook.acq_after_shot()
+    async def _attempts(self, capture: Callable[[], Awaitable[T]]) -> T:
+        for attempt in range(1, self._capture_attempts):
+            try:
+                return await capture()
+            except CaptureFailed as exc:
+                logger.warning(f"capture attempt {attempt}/{self._capture_attempts} failed: {exc}")
+
+        return await capture()
 
     def start_recording(self, video_framerate: int = 25) -> Path:
         assert self._recorder, "service needs to be started before using the recorder"
@@ -145,11 +269,10 @@ class AcquisitionService(BaseService):
 
     @staticmethod
     def _import_backend(backend: str):
-        # dynamic import of backend
+        # dynamic import of backend: a CameraDriver if ported already, an AbstractBackend otherwise
 
         module_path = f".backends.{backend.lower()}"
-        class_name = f"{backend}Backend"
         pkg = ".".join(__name__.split(".")[:-1])  # to allow relative imports
 
         module = import_module(module_path, package=pkg)
-        return getattr(module, class_name)
+        return getattr(module, f"{backend}Driver", None) or getattr(module, f"{backend}Backend")

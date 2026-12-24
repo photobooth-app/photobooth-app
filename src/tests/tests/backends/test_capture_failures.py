@@ -19,7 +19,7 @@ from photobooth.services.config.groups.cameras import GroupCameraGphoto2, GroupC
 from photobooth.utils.exceptions import BackendNotRunning
 from photobooth.utils.resilientservice import PermanentFault
 
-from ..util import wait_until
+from ..util import frame_source, wait_until
 
 
 class _Backend(AbstractBackend):
@@ -226,10 +226,9 @@ def test_recording_is_finished_properly_if_backend_stops(tmp_path: Path, monkeyp
     monkeypatch.chdir(tmp_path)
     buffer = io.BytesIO()
     Image.new("RGB", (32, 32)).save(buffer, format="JPEG")
-    backend = _Backend(lambda req: None)
     frames = 0
 
-    def wait_for_lores_image(index_subdevice=None):
+    def get_jpeg():
         nonlocal frames
         frames += 1
         if frames > 10:
@@ -237,8 +236,7 @@ def test_recording_is_finished_properly_if_backend_stops(tmp_path: Path, monkeyp
         time.sleep(0.01)
         return buffer.getvalue()
 
-    monkeypatch.setattr(backend, "wait_for_lores_image", wait_for_lores_image)
-    recorder = SoftwareVideoRecorder(backend)
+    recorder = SoftwareVideoRecorder(frame_source(get_jpeg), "_Backend")
     file = recorder.start_recording(25)
     assert wait_until(lambda: recorder._thread is None)
     recorder.stop_recording()

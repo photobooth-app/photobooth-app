@@ -1,21 +1,17 @@
 import hashlib
 import logging
-import time
-from collections.abc import Generator
 from itertools import cycle
 from pathlib import Path
-from tempfile import NamedTemporaryFile
-from typing import Any
 
 import av
 import av.codec
 from av.video.reformatter import Interpolation, VideoReformatter
 from simplejpeg import encode_jpeg_yuv_planes
 
-from ...utils.helper import filename_str_time
 from ...utils.metrics_timer import MetricsTimer
+from ..camera.driver import CameraDriver, JpegPicture, Picture
+from ..camera.framerate import Framerate
 from ..config.groups.cameras import GroupCameraVirtual
-from .abstractbackend import AbstractBackend, MulticamRequest, StillRequest
 
 logger = logging.getLogger(__name__)
 
@@ -39,63 +35,61 @@ class FolderImageSource:
         self._frames.clear()
 
 
-class VirtualCameraBackend(AbstractBackend):
+class VirtualCameraDriver(CameraDriver):
+    file_prefix = "virtualcamera"
     asset_file = Path(__file__).parent.joinpath("assets", "backend_virtualcamera", "video", "demovideo.mp4").resolve()
+    asset_still_file = Path(__file__).parent.joinpath("assets", "backend_virtualcamera", "video", "hires.jpg").resolve()
     asset_nominal_fps = 25
     asset_extracted_folder = Path.home() / ".photobooth-data" / "virtualcamera"
 
     def __init__(self, config: GroupCameraVirtual):
-        # print(VirtualCameraBackend.__mro__)
-        self._config: GroupCameraVirtual = config
         super().__init__(
             orientation=config.orientation,
-            num_subdevices=self._config.emulate_multicam_capture_devices,
-            idle_timeout=self._config.camera_standby_when_inactive_time if self._config.camera_standby_when_inactive else None,
+            idle_timeout=config.camera_standby_when_inactive_time if config.camera_standby_when_inactive else None,
         )
+        self._config: GroupCameraVirtual = config
+        self.num_views = config.emulate_multicam_capture_devices
 
         self._folder_image_source: FolderImageSource | None = None
-        self._images_iter: Generator[bytes, Any, None] | None = None
+        self._framerate = Framerate()
+        self._skip_accumulator = 0.0
 
-    def start(self):
-        super().start()
-
-    def stop(self):
-
-        super().stop()
-
-    def images(self):
-        assert self._folder_image_source
-        source_fps = self.asset_nominal_fps
-        target_fps = self._config.framerate
-
-        ratio = source_fps / target_fps  # / is float div
-        accu = 0.0
-
-        while not self._stop_event.is_set():
-            frame = next(self._folder_image_source.iter)
-            accu += 1.0
-            if accu >= ratio:
-                accu -= ratio
-
-                self._frame_tick()
-                yield frame
-
-                time.sleep(1.0 / target_fps)
-
-    def setup_resource(self):
-        super().setup_resource()
+    def open(self):
         with MetricsTimer(f"ensure unpacked demo video exists at {self.asset_extracted_folder}"):
             self.ensure_extracted(self.asset_file, self.asset_extracted_folder)
 
         self._folder_image_source = FolderImageSource(self.asset_extracted_folder)
-        self._images_iter = self.images()
 
-    def teardown_resource(self):
-        if self._images_iter:
-            self._images_iter.close()
-
+    def close(self):
         if self._folder_image_source:
             self._folder_image_source.close()
+            self._folder_image_source = None
+
+    def _next_image(self) -> bytes:
+        """the next image of the demo video, skipping some if the video has a higher framerate than configured"""
+        assert self._folder_image_source
+        ratio = self.asset_nominal_fps / self._config.framerate
+
+        while True:
+            image = next(self._folder_image_source.iter)
+            self._skip_accumulator += 1.0
+            if self._skip_accumulator >= ratio:
+                self._skip_accumulator -= ratio
+                return image
+
+    def read_preview(self, timeout: float) -> Picture | None:
+        self._framerate.wait_until_fps(self._config.framerate)
+        self._framerate.add_frame()
+
+        return JpegPicture(self._next_image(), view=None)
+
+    def capture_still(self, view: int) -> Picture:
+        data = self.asset_still_file.read_bytes() if self._config.emulate_hires_static_still else self._next_image()
+
+        return JpegPicture(data, view=view)
+
+    def capture_multicam(self) -> list[Picture]:
+        return [self.capture_still(view) for view in range(self.num_views)]
 
     @staticmethod
     def file_hash(path: Path) -> str:
@@ -171,98 +165,3 @@ class VirtualCameraBackend(AbstractBackend):
                             fastdct=True,
                         )
                     )
-
-    def run_service(self):
-        assert self._images_iter
-        while not self._stop_event.is_set():
-            req = self._next_request()
-
-            if req:
-                with self._mode_machine.ext_mode_switch_lock:
-                    self._mode_machine.process_switchmode("still")
-
-                    if isinstance(req, StillRequest):
-                        file = self._produce_still(req.subdevice_index)
-                        with req.condition:
-                            req.result_file = file
-                            req.condition.notify_all()
-                    elif isinstance(req, MulticamRequest):
-                        files = self._produce_multicam()
-                        with req.condition:
-                            req.result_files = files
-                            req.condition.notify_all()
-                    else:
-                        logger.warning(f"this backend does not support {type(req)} requests")
-                        continue
-
-            self._mode_machine.process_switchmode()
-
-            if self._mode_machine.active_mode == "standby":
-                time.sleep(0.1)
-                continue
-
-            self._mode_machine.process_switchmode("video")
-
-            # "produce" next lores-frame
-            try:
-                frame = next(self._images_iter)
-            except StopIteration:
-                return
-
-            for dev_idx in range(self._config.emulate_multicam_capture_devices):
-                with self._lores_data[dev_idx].condition:
-                    self._lores_data[dev_idx].data = frame
-                    self._lores_data[dev_idx].condition.notify_all()
-
-        logger.debug("virtualcamera thread finished")
-
-    def _produce_multicam(self) -> list[Path]:
-        files: list[Path] = []
-
-        for i in range(self._config.emulate_multicam_capture_devices):
-            files.append(self._produce_still(i))
-
-        return files
-
-    def _produce_still(self, index_subdevice: int = 0) -> Path:
-        """for other threads to receive a hq JPEG image"""
-
-        assert self._images_iter
-
-        with NamedTemporaryFile(
-            mode="wb",
-            delete=False,
-            dir="tmp",
-            prefix=f"{filename_str_time()}_virtualcamera_subdevice{index_subdevice}_",
-            suffix=".jpg",
-        ) as f:
-            if self._config.emulate_hires_static_still:
-                with open(Path(__file__).parent.joinpath("assets", "backend_virtualcamera", "video", "hires.jpg").resolve(), "rb") as f_hires:
-                    f.write(f_hires.read())
-            else:
-                try:
-                    frame = next(self._images_iter)
-                    f.write(frame)
-                except StopIteration as exc:
-                    raise RuntimeError("shutdown app during still capture") from exc
-
-            return Path(f.name)
-
-    def _capture_lores(self, index_subdevice: int = 0) -> bytes:
-        with self._lores_data[index_subdevice].condition:
-            if not self._lores_data[index_subdevice].condition.wait(timeout=0.5):
-                raise TimeoutError("timeout receiving frames")
-
-            return self._lores_data[index_subdevice].data
-
-    def _handle_switchmode_init(self):
-        pass
-
-    def _handle_switchmode_video_mode(self):
-        pass
-
-    def _handle_switchmode_still_mode(self):
-        pass
-
-    def _handle_switchmode_standby(self):
-        pass

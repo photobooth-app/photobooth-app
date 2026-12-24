@@ -28,3 +28,23 @@ class ShareCommandError(RuntimeError):
 
 class BackendNotRunning(Exception):
     pass
+
+
+class CameraError(RuntimeError):
+    pass
+
+
+class CaptureFailed(CameraError):
+    """This photo did not work (e.g. autofocus failed), but the camera is fine. Worth another attempt."""
+
+
+class CameraBusy(CameraError):
+    """A photo is being taken already."""
+
+
+class CameraUnavailable(CameraError):
+    """The camera is not connected, does not respond or failed permanently."""
+
+
+class CameraConfigError(CameraError):
+    """The camera cannot work with these settings, retrying is pointless."""

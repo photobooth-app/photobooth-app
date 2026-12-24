@@ -1,6 +1,6 @@
 import io
 import logging
-import time
+from collections.abc import Callable
 from fractions import Fraction
 from pathlib import Path
 from threading import Event, Lock, current_thread
@@ -15,7 +15,7 @@ from ....appconfig import appconfig
 from ....utils.exceptions import BackendNotRunning
 from ....utils.helper import filename_str_time
 from ....utils.stoppablethread import StoppableThread
-from ..abstractbackend import AbstractBackend
+from ...camera.framehub import Frame
 
 logger = logging.getLogger(__name__)
 
@@ -27,22 +27,24 @@ class SoftwareVideoRecorder:
     """
     A standalone video recorder that:
     - runs in its own thread
-    - pulls lores frames from the backend
+    - pulls lores frames from a camera
     - writes them to ffmpeg
     - is controlled externally
     """
 
     ABORT_JOIN_TIMEOUT = 3.0  # max seconds to wait for the thread to end if the recording did not start
 
-    def __init__(self, backend: AbstractBackend):
-        self._backend = backend
+    def __init__(self, next_frame: Callable[[int | None], Frame], name: str):
+        """next_frame(after) returns a frame newer than the seq given, or the next one if None."""
+        self._next_frame = next_frame
+        self._name = name
 
         self._thread: StoppableThread | None = None
         self._output_filepath: Path | None = None
         self._lock = Lock()
         self._capture_started = Event()
 
-    def start_recording(self, video_framerate: int, subdevice_index: int | None = None) -> Path:
+    def start_recording(self, video_framerate: int) -> Path:
         """
         Start recording. Returns the output filepath.
         """
@@ -50,14 +52,14 @@ class SoftwareVideoRecorder:
             if self._thread is not None and self._thread.is_alive():
                 raise RuntimeError("cannot start two records at the same time!")
 
-            output_filepath = Path("tmp", f"{filename_str_time()}_{self._backend.__class__.__name__}_video").with_suffix(".mp4")
+            output_filepath = Path("tmp", f"{filename_str_time()}_{self._name}_video").with_suffix(".mp4")
             self._output_filepath = output_filepath
             self._capture_started.clear()
 
             thread = StoppableThread(
                 name="SoftVideoRec",
                 target=self._thread_fun,
-                args=(video_framerate, subdevice_index, output_filepath),
+                args=(video_framerate, output_filepath),
                 daemon=True,
             )
             self._thread = thread
@@ -90,23 +92,23 @@ class SoftwareVideoRecorder:
             transposed = ImageOps.exif_transpose(pil_img)
             return transposed.convert("RGB")
 
-    def _thread_fun(self, video_framerate: int, subdevice_index: int | None, output_filepath: Path):
+    def _thread_fun(self, video_framerate: int, output_filepath: Path):
         thread = cast(StoppableThread, current_thread())
 
         logger.info("SoftwareVideoRecorder: start")
 
         try:
-            first_bytes: bytes | None = None
-            while not thread.stopped() and first_bytes is None:
+            first_frame: Frame | None = None
+            while not thread.stopped() and first_frame is None:
                 try:
-                    first_bytes = self._backend.wait_for_lores_image(subdevice_index)
+                    first_frame = self._next_frame(None)
                 except TimeoutError:
                     continue
 
-            if thread.stopped() or first_bytes is None:
+            if thread.stopped() or first_frame is None:
                 return
 
-            first_img = self._decode_frame(first_bytes)
+            first_img = self._decode_frame(first_frame.data)
             width = first_img.width - (first_img.width % 2)
             height = first_img.height - (first_img.height % 2)
             if width < 2 or height < 2:
@@ -128,25 +130,26 @@ class SoftwareVideoRecorder:
                 if appconfig.mediaprocessing.video_compatibility_mode:
                     stream.codec_context.pix_fmt = "yuv420p"
 
-                got_sync_frame = False
-                while not thread.stopped() and not got_sync_frame:
+                sync_frame: Frame | None = None
+                while not thread.stopped() and sync_frame is None:
                     try:
-                        self._backend.wait_for_lores_image(subdevice_index)
-                        got_sync_frame = True
+                        sync_frame = self._next_frame(first_frame.seq)
                     except TimeoutError:
                         continue
 
-                if thread.stopped():
+                if thread.stopped() or sync_frame is None:
                     return
 
-                start_wallclock = time.monotonic()
+                # timestamps of capture, so the video is not affected by the time converting the frames took
+                start_timestamp = sync_frame.timestamp
+                last_seq = sync_frame.seq
                 last_pts = -1
 
                 self._capture_started.set()
 
                 while not thread.stopped():
                     try:
-                        frame_bytes = self._backend.wait_for_lores_image(subdevice_index)
+                        frame = self._next_frame(last_seq)
                     except TimeoutError:
                         logger.debug("SoftwareVideoRecorder: timeout waiting for lores frame, retrying")
                         continue
@@ -154,15 +157,14 @@ class SoftwareVideoRecorder:
                         logger.info("SoftwareVideoRecorder: backend stopped, finish recording")
                         break
 
-                    now = time.monotonic()
+                    last_seq = frame.seq
 
-                    pil_img = self._decode_frame(frame_bytes)
+                    pil_img = self._decode_frame(frame.data)
                     if pil_img.size != (width, height):
                         pil_img = pil_img.crop((0, 0, width, height))
 
                     video_frame: av.VideoFrame = av.VideoFrame.from_image(pil_img)
-                    # Compute wallclock timestamp
-                    pts_seconds = now - start_wallclock
+                    pts_seconds = frame.timestamp - start_timestamp
                     pts = int(pts_seconds / stream.time_base)
                     if pts <= last_pts:
                         pts = last_pts + 1

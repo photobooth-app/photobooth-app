@@ -24,7 +24,7 @@ def _container() -> Generator[Container, None, None]:
     container.reload()
 
     # ensure video backend is running, otherwise tests can fail on slower devices like rpi4
-    block_until_device_is_running(container.acquisition_service._video_backend)
+    block_until_device_is_running(container.acquisition_service.get_camera(appconfig.cameras.backend_video_id))
 
     yield container
     container.stop()

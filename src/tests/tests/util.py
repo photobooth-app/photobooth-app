@@ -1,8 +1,10 @@
 import io
+import itertools
 import logging
 import shutil
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -18,6 +20,11 @@ from photobooth import PATH_CAMERA_ORIGINAL, PATH_PROCESSED
 from photobooth.database.database import engine
 from photobooth.database.models import Mediaitem, ShareLimits
 from photobooth.services.backends.abstractbackend import AbstractBackend
+from photobooth.services.camera.base import Camera
+from photobooth.services.camera.driver import CameraDriver
+from photobooth.services.camera.framehub import Frame
+from photobooth.services.camera.loop import CameraLoop
+from photobooth.services.camera.session import CameraSession
 from photobooth.utils.helper import filename_str_time
 
 logger = logging.getLogger(name=None)
@@ -34,10 +41,35 @@ def wait_until(condition: Callable[[], bool], timeout: float = 2.0) -> bool:
     return True
 
 
-def block_until_device_is_running(backend: AbstractBackend):
+def block_until_device_is_running(backend: AbstractBackend | Camera):
     """Mostly used for testing to ensure the device is up."""
     if not wait_until(backend.is_running, timeout=10):
         raise RuntimeError("abort waiting for startup!")
+
+
+def frame_source(get_jpeg: Callable[[], bytes]) -> Callable[[int | None], Frame]:
+    """what the video recorder reads from, made of a function returning the next jpeg"""
+    seq = itertools.count(1)
+
+    def next_frame(after: int | None) -> Frame:
+        data = get_jpeg()
+        return Frame(data, next(seq), time.monotonic())
+
+    return next_frame
+
+
+@contextmanager
+def running_session(driver: CameraDriver, retry_delay: float = 0.01) -> Generator[tuple[CameraSession, CameraLoop]]:
+    """the driver served by a session like in the acquisition service"""
+    loop = CameraLoop()
+    session = CameraSession(driver, loop)
+    session.RETRY_DELAY = retry_delay
+    session.start()
+    try:
+        yield session, loop
+    finally:
+        session.stop()
+        loop.close()
 
 
 def backdate_last_share(action_id: str, seconds: float):

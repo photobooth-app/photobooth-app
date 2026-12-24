@@ -14,7 +14,7 @@ from photobooth.services.backends.encoder.video import SoftwareVideoRecorder
 from photobooth.services.backends.picamera2 import Picamera2Backend
 from photobooth.services.config.groups.cameras import GroupCameraPicamera2
 
-from ..util import block_until_device_is_running, get_images
+from ..util import block_until_device_is_running, frame_source, get_images
 
 logger = logging.getLogger(name=None)
 
@@ -64,7 +64,7 @@ def test_getImages(backend_picamera2):
 
 def test_get_video_picamera2(backend_picamera2):
     """get lores and hires images from backend and assert"""
-    recorder = SoftwareVideoRecorder(backend_picamera2)
+    recorder = SoftwareVideoRecorder(frame_source(backend_picamera2.wait_for_lores_image), "Picamera2Backend")
     videopath = recorder.start_recording(video_framerate=5)
     time.sleep(2)
     recorder.stop_recording()

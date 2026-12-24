@@ -321,18 +321,6 @@ class GroupCameraV4l2(BaseModelCamera):
     )
 
 
-class GroupCameraDigicamcontrol(BaseModelCamera):
-    model_config = ConfigDict(title="Digicamcontrol")
-
-    backend_type: Literal["Digicamcontrol"] = "Digicamcontrol"
-
-    base_url: str = Field(
-        title="Base URL",
-        default="http://127.0.0.1:5513",
-        description="Base URL used to connect to the host running the digiCamControl software. Usually photobooth-app and digiCamControl run on the same computer and no change is needed.",
-    )
-
-
 class WigglecamNodes(BaseModel):
     model_config = ConfigDict(title="Wigglecam Node")
 
@@ -413,11 +401,8 @@ class GroupCameraOlympus(BaseModelCamera):
 
 BackendsBase = GroupCameraVirtual | GroupCameraPyav | GroupCameraWigglecam
 BackendsLinux = GroupCameraPicamera2 | GroupCameraV4l2 | GroupCameraGphoto2 | GroupCameraOlympus
-BackendsWindows = GroupCameraDigicamcontrol
 BackendsDarwin = GroupCameraGphoto2
-if sys.platform == "win32":
-    BackendsPlatform = BackendsBase | BackendsWindows
-elif sys.platform == "linux":
+if sys.platform == "linux":
     BackendsPlatform = BackendsBase | BackendsLinux
 elif sys.platform == "darwin":
     BackendsPlatform = BackendsBase | BackendsDarwin

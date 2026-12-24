@@ -46,7 +46,7 @@ class JobModelMulticamera(JobModelBase[MulticameraConfigurationSet]):
     def on_enter_capture(self):
         logger.info(f"current capture ({self.captures_taken + 1}/{self.total_captures_to_take}, remaining {self.remaining_captures_to_take - 1})")
 
-        captureset = CaptureSet([Capture(captured_file) for captured_file in self._acquisition_service.wait_for_multicam_files()])
+        captureset = CaptureSet([Capture(captured_file) for captured_file in self._acquisition_service.capture_multicam_blocking()])
 
         # add to tmp collection
         # update model so it knows the latest number of captures and the machine can react accordingly if finished
