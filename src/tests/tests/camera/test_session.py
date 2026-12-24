@@ -347,6 +347,19 @@ def test_stalled_preview_reconnects():
         assert wait_until(lambda: driver.calls.count("open") == 2)
 
 
+def test_other_views_do_not_hide_a_stalled_live_view():
+    """with a camera per view, the others may go on while the one for the live view is gone"""
+    driver = FakeDriver()
+    driver.num_views = 2
+    driver.stall_timeout = 0.1
+    driver.picture = lambda: JpegPicture(JPEG, view=1)
+    with running_session(driver) as (session, loop):
+        session.request_mode(Mode.PREVIEW)
+
+        assert wait_until(lambda: driver.calls.count("open") >= 2)
+        assert session.stats().preview_fps == 0
+
+
 def test_picture_that_cannot_be_converted_reconnects():
     class Broken(Picture):
         def to_jpeg(self) -> bytes:

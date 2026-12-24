@@ -118,7 +118,9 @@ class CameraSession(Camera):
         self._last_error: str | None = None
         self._fault: Exception | None = None
         self._generation = 0  # to tell apart pictures of an earlier connection
+        # both count the view shown as live view, cameras may have more
         self._device_framerate = Framerate()
+        self._preview_framerate = Framerate()
 
     def __str__(self):
         return str(self.driver)
@@ -231,7 +233,7 @@ class CameraSession(Camera):
             mode=self._mode.value if self._mode else "unknown",
             device_fps=self._device_framerate.fps,
             state=self._state.value,
-            preview_fps=self._preview_encoder.framerate.fps if self._state is not State.STOPPED else 0,
+            preview_fps=self._preview_framerate.fps,
             last_error=self._last_error,
         )
 
@@ -462,11 +464,17 @@ class CameraSession(Camera):
 
         picture = await self._call(self.driver.read_preview, 1.0)
         if picture:
+            self._preview_encoder.offer(picture, self._generation)
+
+        if picture and self._is_live_view(picture.view):
             self._last_picture = time.monotonic()
             self._device_framerate.add_frame()
-            self._preview_encoder.offer(picture, self._generation)
         elif time.monotonic() - self._last_picture > self.driver.stall_timeout:
             raise TimeoutError(f"no preview pictures for {self.driver.stall_timeout}s")
+
+    def _is_live_view(self, view: int | None) -> bool:
+        """multiple views may have their own pictures, the one of the video view tells if the camera is fine"""
+        return view is None or view == self.driver.video_view
 
     # called by the preview encoder thread
 
@@ -479,7 +487,9 @@ class CameraSession(Camera):
     def _publish(self, generation: int, view: int | None, jpeg: bytes, timestamp: float):
         if generation == self._generation and self._state is not State.STOPPED:
             self._broken_pictures[view] = 0
-            self._interrupted_since = None  # only a picture that can be shown ends an interruption
+            if self._is_live_view(view):
+                self._interrupted_since = None  # only a picture that can be shown ends an interruption
+                self._preview_framerate.add_frame()
             self._hub.publish(view, jpeg, timestamp)
 
     def _skip_broken_picture(self, generation: int, view: int | None, exc: Exception):

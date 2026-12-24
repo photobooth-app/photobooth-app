@@ -11,7 +11,6 @@ from ...utils.helper import filename_str_time
 from ..backends.utils.rotate_exif import set_exif_orientation
 from ..config.groups.cameras import Orientation
 from .driver import Picture
-from .framerate import Framerate
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +34,6 @@ class PreviewEncoder:
         self._waiting: dict[int | None, tuple[int, Picture]] = {}
         self._condition = threading.Condition()
         self._closed = False
-        self.framerate = Framerate()
 
         self._thread = threading.Thread(name=f"preview_encoder_{name}", target=self._run, daemon=True)
         self._thread.start()
@@ -66,7 +64,6 @@ class PreviewEncoder:
 
             try:
                 jpeg = set_exif_orientation(picture.to_jpeg(), self._orientation)
-                self.framerate.add_frame()
                 self._on_frame(generation, picture, jpeg)
             except Exception as exc:
                 self._on_error(generation, picture, exc)
