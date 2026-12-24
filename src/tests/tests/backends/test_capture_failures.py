@@ -5,7 +5,6 @@ import threading
 import time
 from collections.abc import Callable
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import av
@@ -15,7 +14,7 @@ from PIL import Image
 from photobooth.services.backends.abstractbackend import AbstractBackend, StillRequest
 from photobooth.services.backends.encoder.video import SoftwareVideoRecorder
 from photobooth.services.backends.olympus import OlympusBackend
-from photobooth.services.config.groups.cameras import GroupCameraGphoto2, GroupCameraOlympus
+from photobooth.services.config.groups.cameras import GroupCameraOlympus
 from photobooth.utils.exceptions import BackendNotRunning
 from photobooth.utils.resilientservice import PermanentFault
 
@@ -169,37 +168,6 @@ def test_stop_wakes_up_all_waiting_callers():
 
     for caller in callers:
         assert isinstance(caller.result(), BackendNotRunning)
-
-
-@pytest.mark.parametrize("failure", ["trigger", "no_jpeg", "download"])
-def test_gphoto2_reports_failure(failure: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    gphoto2 = pytest.importorskip("photobooth.services.backends.gphoto2")
-    (tmp_path / "tmp").mkdir()
-    monkeypatch.chdir(tmp_path)
-
-    backend = gphoto2.Gphoto2Backend(GroupCameraGphoto2())
-    backend._mode_machine = MagicMock()
-    backend._mode_machine.active_mode = "standby"
-    backend._camera = MagicMock()
-    events: list[tuple[int, SimpleNamespace | None]] = [(gphoto2.gp.GP_EVENT_CAPTURE_COMPLETE, None)]
-    if failure == "trigger":
-        backend._camera.trigger_capture.side_effect = gphoto2.gp.GPhoto2Error(-1)
-    elif failure == "download":
-        events.insert(0, (gphoto2.gp.GP_EVENT_FILE_ADDED, SimpleNamespace(folder="/", name="image.jpg")))
-        backend._camera.file_get.side_effect = gphoto2.gp.GPhoto2Error(-1)
-    backend._camera.wait_for_event.side_effect = events
-
-    service = threading.Thread(target=backend.run_service, daemon=True)
-    caller = _Caller(backend.wait_for_still_file)
-    service.start()
-    try:
-        exc = caller.result()
-        assert isinstance(exc, RuntimeError)
-        assert ("no jpeg" in str(exc)) is (failure == "no_jpeg")
-        assert list((tmp_path / "tmp").iterdir()) == []
-    finally:
-        backend._stop_event.set()
-        service.join(timeout=2)
 
 
 @pytest.mark.parametrize("failure", ["unreachable", "no_new_image", "superseded"])

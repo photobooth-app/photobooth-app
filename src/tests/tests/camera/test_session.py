@@ -360,6 +360,30 @@ def test_other_views_do_not_hide_a_stalled_live_view():
         assert session.stats().preview_fps == 0
 
 
+def test_photos_can_be_taken_without_streaming():
+    """a camera used for photos only must not start its live view for them"""
+    driver = FakeDriver()
+    driver.stream_for_stills = False
+    with running_session(driver) as (session, loop):
+        session.prepare_still()
+        _capture(session, loop)
+
+        assert wait_until(lambda: driver.calls[-2:] == ["capture", "STANDBY"])
+        time.sleep(0.05)
+        assert driver.reads == 0
+
+
+def test_live_view_goes_on_after_a_photo_without_streaming_for_stills():
+    driver = FakeDriver()
+    driver.stream_for_stills = False
+    with running_session(driver) as (session, loop):
+        first = _frame(session, loop)
+        _capture(session, loop)
+
+        assert _frame(session, loop, after=first.seq).seq > first.seq
+        assert "STANDBY" not in driver.calls[driver.calls.index("capture") :]
+
+
 def test_picture_that_cannot_be_converted_reconnects():
     class Broken(Picture):
         def to_jpeg(self) -> bytes:

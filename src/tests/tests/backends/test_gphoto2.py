@@ -1,27 +1,28 @@
-import io
 import logging
 import os
-import sys
-import time
+from collections.abc import Generator
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import pytest
 from PIL import Image
 
 try:
-    from photobooth.services.backends.gphoto2 import Gphoto2Backend, gp
+    import gphoto2 as gp
+
+    from photobooth.services.backends.gphoto2 import Gphoto2Driver
 except ImportError:
     pytest.skip(reason="gphoto2 not available", allow_module_level=True)
 
 from photobooth.appconfig import appconfig
+from photobooth.services.camera.driver import JpegPicture, Mode
 from photobooth.services.config.groups.cameras import Gphoto2Parameters, GroupCameraGphoto2
-from photobooth.utils.enumerate import dslr_gphoto2 as enumerate_dslr_gphoto2
+from photobooth.utils.exceptions import CaptureFailed
 
-from ..util import block_until_device_is_running
+from ..util import running_session, wait_until
 
 logger = logging.getLogger(name=None)
-
-if not sys.platform == "linux":
-    pytest.skip("platform not linux, test of backend skipped", allow_module_level=True)
 
 
 @pytest.fixture(autouse=True)
@@ -32,115 +33,191 @@ def run_around_tests():
 
 
 @pytest.fixture(scope="module")
-def backend_gphoto2():
-    # ensure virtual camera is available (starting from gphoto2 2.5.0 always true)
-    # assert has_vcam() # on selfhosted-runner currently a problem. TODO: setup new RPI runner
-
-    # its checked whether camera is available, but actually never used the index, because it's assumed
-    # only one DSLR is connected at a time.
-
-    def use_vcam():
-        logger.info(f"python-gphoto2: {gp.__version__}")
-
-        # virtual camera delivers images from following path:
-        os.environ["VCAMERADIR"] = os.path.join(os.path.dirname(__file__), "../../assets")
-        # switch to virtual camera from normal drivers
-        # IOLIBS is set on import of gphoto2:
-        # https://github.com/jim-easterbrook/python-gphoto2/blob/510149d454c9fa1bd03a43f098eea3c52d2e0675/src/swig-gp2_5_31/__init__.py#L15C32-L15C32
-        os.environ["IOLIBS"] = os.environ["IOLIBS"].replace("iolibs", "vusb")
-
-        logger.info(os.environ["VCAMERADIR"])
-        logger.info(os.environ["IOLIBS"])
-
-    def has_vcam():
-        if "IOLIBS" not in os.environ:
-            logger.warning("missing IOLIBS in os.environ! installation is off.")
-            return False
-
-        vusb_dir = os.environ["IOLIBS"].replace("iolibs", "vusb")
-        if not os.path.isdir(vusb_dir):
-            logger.warning(f"missing {vusb_dir=}")
-            return False
-        gp_library_version = gp.gp_library_version(gp.GP_VERSION_SHORT)[0]
-        gp_library_version = tuple(int(x) for x in gp_library_version.split("."))
-        if gp_library_version > (2, 5, 30):
-            return True
-
-        logger.warning(f"{gp_library_version=} too old. usually libgphoto is delivered with pip package, so this should not happen!")
-
-        return False
-
-    # setup
-    if not has_vcam():
+def virtual_camera() -> Generator[None]:
+    """the camera built into libgphoto2: takes photos, but has no live view"""
+    # IOLIBS is set on import of gphoto2
+    vusb_dir = os.environ.get("IOLIBS", "").replace("iolibs", "vusb")
+    if not os.path.isdir(vusb_dir):
         pytest.skip("system installation does not support virtual camera!")
 
-    # use vcam
-    use_vcam()
-
-    avail_cams = enumerate_dslr_gphoto2()
-    if not avail_cams:
-        pytest.skip("no camera found, skipping test")
-
-    backend = Gphoto2Backend(GroupCameraGphoto2())
-    # deliver
-    backend.start()
-    block_until_device_is_running(backend)
-    yield backend
-    backend.stop()
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        monkeypatch.setenv("IOLIBS", vusb_dir)
+        monkeypatch.setenv("VCAMERADIR", os.path.join(os.path.dirname(__file__), "../../assets"))
+        yield
 
 
-## tests
+def test_virtual_camera_takes_photos(virtual_camera):
+    driver = Gphoto2Driver(GroupCameraGphoto2())
+
+    with running_session(driver) as (session, loop):
+        for _ in range(2):
+            path = loop.run(session.capture_still(None), timeout=15)
+            try:
+                assert "gphoto2" in path.name
+                with Image.open(path) as img:
+                    img.verify()
+            finally:
+                path.unlink()
+
+        # a camera for photos only goes to standby again, without streaming
+        assert wait_until(lambda: session.stats().mode == "standby")
 
 
-def test_get_images_gphoto2(backend_gphoto2):
-    # get lores and hires images from backend and assert
+def test_missing_live_view_does_not_disturb_photos(virtual_camera):
+    driver = Gphoto2Driver(GroupCameraGphoto2())
 
-    with pytest.raises(TimeoutError):
-        with Image.open(io.BytesIO(backend_gphoto2.wait_for_lores_image())) as img:
-            img.verify()
+    with running_session(driver) as (session, loop):
+        with pytest.raises(TimeoutError):
+            loop.run(session.next_frame(None, None, 1.0), timeout=15)
 
-    with Image.open(backend_gphoto2.wait_for_still_file()) as img:
-        img.verify()
-
-
-def test_get_gphoto2_switch_modes(backend_gphoto2: Gphoto2Backend):
-    backend_gphoto2._handle_switchmode_still_mode()
-
-    backend_gphoto2.wait_for_still_file()
-
-    backend_gphoto2._handle_switchmode_video_mode()
-    time.sleep(0.2)
-    backend_gphoto2._handle_switchmode_standby()
-    time.sleep(0.2)
-    backend_gphoto2._handle_switchmode_video_mode()
-    time.sleep(0.2)
-
-    # change some values
-    backend_gphoto2._handle_switchmode_still_mode()
-
-    backend_gphoto2.wait_for_still_file()
-
-    # and try illegal values that raise exception
-    backend_gphoto2._config.parameterset_still.append(Gphoto2Parameters(enabled=True, name="iso", value="illegal"))
-    backend_gphoto2._handle_switchmode_still_mode()
-
-    backend_gphoto2.wait_for_still_file()
-
-    backend_gphoto2._handle_switchmode_video_mode()
-    time.sleep(0.2)
-    backend_gphoto2._handle_switchmode_still_mode()
-    time.sleep(0.2)
+        assert driver.stall_timeout == float("inf")
+        assert session.is_running()
+        loop.run(session.capture_still(None), timeout=15).unlink()
 
 
-def test_get_gphoto2_camera_info(backend_gphoto2):
-    logger.info(backend_gphoto2._camera.get_summary())
+def test_virtual_camera_settings(virtual_camera):
+    config = GroupCameraGphoto2()
+    config.parameterset_still.append(Gphoto2Parameters(name="iso", value="illegal"))
+    config.parameterset_still.append(Gphoto2Parameters(name="not there", value="1"))
+    driver = Gphoto2Driver(config)
 
-    config = backend_gphoto2._camera.list_config()
-    for n in range(len(config)):
-        logger.info(f"{config.get_name(n)}, {config.get_value(n)}")
+    driver.open()
+    try:
+        for mode in (Mode.PREVIEW, Mode.STILL, Mode.STANDBY):
+            driver.set_mode(mode)  # settings the camera rejects are ignored
+    finally:
+        driver.close()
+        driver.close()  # closing twice is fine
 
 
-def test_get_gphoto2_info():
-    logger.info(f"python-gphoto2: {gp.__version__}")
-    logger.info(f"libgphoto2: {gp.gp_library_version(gp.GP_VERSION_VERBOSE)}")
-    logger.info(f"libgphoto2_port: {gp.gp_port_library_version(gp.GP_VERSION_VERBOSE)}")
+def test_no_camera_found(monkeypatch: pytest.MonkeyPatch):
+    camera = MagicMock()
+    camera.init.side_effect = gp.GPhoto2Error(gp.GP_ERROR_MODEL_NOT_FOUND)
+    monkeypatch.setattr(gp, "Camera", lambda: camera)
+    driver = Gphoto2Driver(GroupCameraGphoto2())
+
+    with pytest.raises(ConnectionError):
+        driver.open()
+    driver.close()
+
+
+@pytest.mark.parametrize("standby", [True, False])
+def test_camera_without_live_view_support(standby: bool, monkeypatch: pytest.MonkeyPatch):
+    """the live view is never read, neither for photos nor if somebody asks for it"""
+    camera = MagicMock()
+    camera.get_abilities.return_value.operations = gp.GP_OPERATION_CAPTURE_IMAGE
+    camera.wait_for_event.side_effect = _files("image.jpg") * 2
+    camera.file_get.return_value = _camera_file((Path(__file__).parent / "../../assets/input_lores.jpg").read_bytes())
+    monkeypatch.setattr(gp, "Camera", lambda: camera)
+    driver = Gphoto2Driver(GroupCameraGphoto2(camera_standby_when_inactive=standby))
+
+    with running_session(driver) as (session, loop):
+        session.prepare_still()
+        loop.run(session.capture_still(None), timeout=15).unlink()
+        assert wait_until(lambda: session.stats().mode == "standby")
+
+        with pytest.raises(TimeoutError):
+            loop.run(session.next_frame(None, None, 0.5), timeout=15)
+        loop.run(session.capture_still(None), timeout=15).unlink()
+
+        assert driver.stall_timeout == float("inf")
+        assert camera.init.call_count == 1
+
+    camera.capture_preview.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "parameter,widget,expected",
+    [
+        ("text", gp.GP_WIDGET_TEXT, "1"),
+        ("radio", gp.GP_WIDGET_RADIO, "1"),
+        ("toggle", gp.GP_WIDGET_TOGGLE, 1),
+    ],
+)
+def test_settings_are_written_according_to_their_type(parameter: str, widget: int, expected):
+    driver = Gphoto2Driver(GroupCameraGphoto2())
+    driver._camera = MagicMock()
+    child = driver._camera.get_config.return_value.get_child_by_name.return_value
+    child.get_readonly.return_value = False
+    child.get_type.return_value = widget
+    child.get_choices.return_value = ["0", "1"]
+
+    driver._configure([Gphoto2Parameters(name=parameter, value="1"), Gphoto2Parameters(name=parameter, value="0", enabled=False)])
+
+    child.set_value.assert_called_once_with(expected)
+    driver._camera.set_config.assert_called_once()
+
+
+def _driver(**camera_behavior) -> Gphoto2Driver:
+    """with a faked camera, to test what the virtual one cannot do"""
+    driver = Gphoto2Driver(GroupCameraGphoto2())
+    driver.ERROR_PAUSE = 0
+    camera = MagicMock()
+    camera.configure_mock(**camera_behavior)
+    driver._camera = camera
+
+    return driver
+
+
+def _camera_file(data: bytes) -> MagicMock:
+    camera_file = MagicMock()
+    camera_file.get_data_and_size.return_value = data
+
+    return camera_file
+
+
+def _files(*names: str) -> list:
+    events: list = [(gp.GP_EVENT_FILE_ADDED, SimpleNamespace(folder="/", name=name)) for name in names]
+
+    return [(gp.GP_EVENT_UNKNOWN, None), *events, (gp.GP_EVENT_CAPTURE_COMPLETE, None)]
+
+
+def test_live_view_pictures():
+    driver = _driver(**{"capture_preview.return_value": _camera_file(b"frame")})
+
+    picture = driver.read_preview(1.0)
+
+    assert isinstance(picture, JpegPicture)
+    assert picture.data == b"frame"
+
+
+def test_live_view_errors_reconnect_only_if_they_persist():
+    driver = _driver(**{"capture_preview.side_effect": gp.GPhoto2Error(gp.GP_ERROR_CAMERA_BUSY)})
+
+    for _ in range(driver.MAX_PREVIEW_FAILURES):
+        assert driver.read_preview(1.0) is None
+    with pytest.raises(RuntimeError):
+        driver.read_preview(1.0)
+
+
+def test_jpeg_is_picked_if_raw_is_shot_too():
+    driver = _driver(
+        **{"wait_for_event.side_effect": _files("image.nef", "image.JPG"), "file_get.return_value": _camera_file(b"photo")},
+    )
+
+    picture = driver.capture_still(0)
+
+    assert isinstance(picture, JpegPicture)
+    assert picture.data == b"photo"
+    assert driver._camera
+    assert driver._camera.file_get.call_args.args[:2] == ("/", "image.JPG")
+
+
+@pytest.mark.parametrize("failure", ["trigger", "no_jpeg", "download"])
+def test_failed_photo(failure: str):
+    driver = _driver(**{"wait_for_event.side_effect": _files("image.nef" if failure == "no_jpeg" else "image.jpg")})
+    assert driver._camera
+    if failure == "trigger":
+        driver._camera.trigger_capture.side_effect = gp.GPhoto2Error(gp.GP_ERROR)  # e.g. no focus
+    elif failure == "download":
+        driver._camera.file_get.side_effect = gp.GPhoto2Error(gp.GP_ERROR_CAMERA_BUSY)
+
+    with pytest.raises(CaptureFailed, match="raw-only" if failure == "no_jpeg" else "could not"):
+        driver.capture_still(0)
+
+
+def test_lost_camera_during_a_photo_is_connected_again():
+    driver = _driver(**{"trigger_capture.side_effect": gp.GPhoto2Error(gp.GP_ERROR_IO_USB_FIND)})
+
+    with pytest.raises(gp.GPhoto2Error):
+        driver.capture_still(0)

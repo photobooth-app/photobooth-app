@@ -1,61 +1,53 @@
+"""
+A DSLR connected by USB, controlled via libgphoto2. Only one is supported, the first found is used.
+"""
+
 import logging
+import math
 import os
 import time
-from enum import Enum
-from pathlib import Path
-from tempfile import NamedTemporaryFile
 
 import gphoto2 as gp
 
-from ...utils.helper import filename_str_time
+from ...utils.exceptions import CaptureFailed
+from ..camera.driver import CameraDriver, JpegPicture, Mode, Picture
 from ..config.groups.cameras import Gphoto2Parameters, GroupCameraGphoto2
-from .abstractbackend import AbstractBackend, StillRequest
 
 logger = logging.getLogger(__name__)
 
-
-class GpWidgets(Enum):
-    GP_WIDGET_WINDOW = 0
-    GP_WIDGET_SECTION = 1
-    GP_WIDGET_TEXT = 2
-    GP_WIDGET_RANGE = 3
-    GP_WIDGET_TOGGLE = 4
-    GP_WIDGET_RADIO = 5
-    GP_WIDGET_MENU = 6
-    GP_WIDGET_BUTTON = 7
-    GP_WIDGET_DATE = 8
-
-
-# generate dict for clear events clear text names
-# defined events http://www.gphoto.org/doc/api/gphoto2-camera_8h.html#a438ab2ac60ad5d5ced30e4201476800b (docs outdated!)
-class GpEvents(Enum):
-    GP_EVENT_UNKNOWN = 0
-    GP_EVENT_TIMEOUT = 1
-    GP_EVENT_FILE_ADDED = 2
-    GP_EVENT_FOLDER_ADDED = 3
-    GP_EVENT_CAPTURE_COMPLETE = 4
-    GP_EVENT_FILE_CHANGED = 5
+# errors telling that the camera is gone. Others are about the single action, e.g. no focus was found.
+CONNECTION_ERRORS = {
+    gp.GP_ERROR_IO,
+    gp.GP_ERROR_IO_READ,
+    gp.GP_ERROR_IO_WRITE,
+    gp.GP_ERROR_IO_USB_CLEAR_HALT,
+    gp.GP_ERROR_IO_USB_FIND,
+    gp.GP_ERROR_IO_USB_CLAIM,
+    gp.GP_ERROR_TIMEOUT,
+    gp.GP_ERROR_MODEL_NOT_FOUND,
+}
 
 
-# assert to ensure our definition is always the same as in libgphoto
-assert {e.name: e.value for e in GpWidgets} == {name: getattr(gp, name) for name in GpWidgets.__members__}, "GP_WIDGET are inconsistent"
-assert {e.name: e.value for e in GpEvents} == {name: getattr(gp, name) for name in GpEvents.__members__}, "GP_EVENT are inconsistent"
+class Gphoto2Driver(CameraDriver):
+    file_prefix = "gphoto2"
+    # not every camera has a live view, so it runs only if asked for and never just because a photo was taken
+    stream_for_stills = False
+    PREVIEW_FPS = 25  # faster hosts get "Camera Not Ready" from the camera and flood the logs
+    MAX_PREVIEW_FAILURES = 10  # in a row, then the camera is connected again
+    ERROR_PAUSE = 0.5  # seconds after an error, the camera tends to fail again if asked immediately
+    MAX_EVENT_TIME = 10.0  # seconds to read the events of a photo
 
-
-class Gphoto2Backend(AbstractBackend):
     def __init__(self, config: GroupCameraGphoto2):
-        self._config: GroupCameraGphoto2 = config
         super().__init__(
-            config.orientation,
-            num_subdevices=1,
-            idle_timeout=self._config.camera_standby_when_inactive_time if self._config.camera_standby_when_inactive else None,
+            orientation=config.orientation,
+            idle_timeout=config.camera_standby_when_inactive_time if config.camera_standby_when_inactive else None,
         )
+        self._config: GroupCameraGphoto2 = config
 
-        if gp is None:
-            raise ModuleNotFoundError("Backend is not available - either wrong platform or not installed!")
-
-        self._camera = gp.Camera()
-        self._camera_context = gp.Context()
+        self._camera: gp.Camera | None = None
+        self._has_preview = True
+        self._preview_failures = 0
+        self._next_preview = 0.0
 
         logger.info(f"python-gphoto2: {gp.__version__}")
         logger.info(f"libgphoto2: {gp.gp_library_version(gp.GP_VERSION_VERBOSE)}")
@@ -74,262 +66,162 @@ class Gphoto2Backend(AbstractBackend):
             )
         )
 
-    def start(self):
-        super().start()
+    def open(self):
+        self._preview_failures = 0
+        self.stall_timeout = CameraDriver.stall_timeout
 
-    def stop(self):
-        super().stop()
-
-    def _handle_switchmode_init(self):
-        logger.debug("configure camera during device init")
-        self._handle_switchmode(self._config.parameterset_device_init)
-
-    def _handle_switchmode_video_mode(self):
-        logger.debug("configure camera optimized for video")
-        self._handle_switchmode(self._config.parameterset_video)
-
-    def _handle_switchmode_still_mode(self):
-        logger.debug("configure camera optimized for still capture")
-        self._handle_switchmode(self._config.parameterset_still)
-
-    def _handle_switchmode_standby(self):
-        logger.debug("configure camera optimized for standby")
-        self._handle_switchmode(self._config.parameterset_standby)
-
-    def _handle_switchmode(self, parameterset: list[Gphoto2Parameters]) -> None:
-        camera_config = self._camera.get_config()
-
-        for cfg in parameterset:
-            if cfg.enabled:
-                try:
-                    self._update_camera_config(camera_config, cfg.name, cfg.value)
-                except Exception as exc:
-                    logger.warning(f"Error setting config: {exc}. It will be ignored.")
-
-        self._camera.set_config(camera_config)  # ... and write all at once to camera
-
-    def _update_camera_config(self, camera_config, name: str, value_new: str | int | bool | float):
-        assert gp
-
-        if name == "" or value_new == "":
-            raise ValueError(f"setting is missing name '{name}' or value '{value_new}'")
-
-        child = camera_config.get_child_by_name(name)
-        is_readonly = child.get_readonly()
-        typ = child.get_type()
-        name = child.get_name()
-        value_old = child.get_value()
-
-        if is_readonly:
-            raise PermissionError(f"'{name}' is readonly!")
-
-        # update configuration object and properly cast the new value
-        config_type = GpWidgets(typ)
-        if config_type is GpWidgets.GP_WIDGET_TEXT:
-            value_new_casted = str(value_new)
-        elif config_type in (GpWidgets.GP_WIDGET_RADIO, GpWidgets.GP_WIDGET_MENU):
-            # radio/menu widgets allow only specific values, so it allows to validate the user provided data before it's sent
-            # to the camera and breaks everything. The available choices reported by the camera may differ by the selected mode
-            available_choices = [choice for choice in child.get_choices()]
-
-            if value_new not in available_choices:
-                raise ValueError(f"{value_new} is not an option for '{name}' in current mode. Available choices are {available_choices}")
-
-            value_new_casted = str(value_new)
-        elif config_type is GpWidgets.GP_WIDGET_TOGGLE:
-            value_new_casted = 1 if str(value_new).lower() in ("true", "1") else 0
-        else:
-            raise RuntimeError(f"The app does not support the setting's type '{config_type}' for {child.get_name()}")
-
+        self._camera = gp.Camera()  # better use a fresh object
         try:
-            child.set_value(value_new_casted)  # update the python object ...
-            logger.debug(f"Camera setting '{name}' changed from '{value_old}' to '{value_new}' ({value_new_casted})")
-        except Exception as exc:
-            logger.exception(exc)
-            raise RuntimeError(f"Cannot set '{name}' to '{value_new}'! Command ignored. Error: {exc}") from exc
-
-    def setup_resource(self):
-        super().setup_resource()
-        assert gp
-
-        # try open cam. if fails it raises an exception and the supvervisor tries to restart.
-        # better use fresh object.
-        self._camera = gp.Camera()
-        try:
-            self._camera.init()  # if init was success, the backend is ready to deliver, no additional later checks needed.
+            self._camera.init()
         except gp.GPhoto2Error as exc:
-            # logger.error(f"could not get camera information, error {exc}")
             logger.debug("error occured, please check https://photobooth-app.org/help/faq#gphoto2-camera-found-but-no-access for troubleshooting.")
             raise ConnectionError(f"Could not connect to camera, error: {exc}") from exc
 
-    def display_config(self, camera_config):
-        for child in camera_config:
-            # label = f"{child.get_label()} ({child.get_name()}=({child.get_value()}))"
-            if GpWidgets(child.get_type()) == GpWidgets.GP_WIDGET_SECTION:
-                print("\n\n- SECTION: ", end="")
-                print(f"{child.get_label()} ({child.get_name()})")
+        self._has_preview = bool(self._camera.get_abilities().operations & gp.GP_OPERATION_CAPTURE_PREVIEW)
+        if not self._has_preview:
+            self._no_live_view("not supported according to libgphoto2")
 
-                self.display_config(child)
-            else:
-                print(f"{child.get_name()}='{child.get_value()}'   {child.get_label()}   {' (readonly) ' if child.get_readonly() else ''}  ")
-                print(f"type={GpWidgets(child.get_type()).name}")
-                if GpWidgets(child.get_type()) in (GpWidgets.GP_WIDGET_RADIO, GpWidgets.GP_WIDGET_MENU):
-                    print(f"available options {{index, value}} are {[{idx: choice} for idx, choice in enumerate(child.get_choices())]}")
-                print()
+        self._configure(self._config.parameterset_device_init)
 
-    def teardown_resource(self):
-        if self._camera:
-            self._camera.exit()
+    def close(self):
+        camera, self._camera = self._camera, None
+        if camera:
+            camera.exit()
 
-    def run_service(self):
-        assert gp
+    def set_mode(self, mode: Mode):
+        parametersets = {
+            Mode.PREVIEW: self._config.parameterset_video,
+            Mode.STILL: self._config.parameterset_still,
+            Mode.STANDBY: self._config.parameterset_standby,
+        }
+        self._configure(parametersets[mode])
 
-        preview_failcounter = 0
+    def read_preview(self, timeout: float) -> Picture | None:
+        assert self._camera
 
-        while not self._stop_event.is_set():  # repeat until stopped
-            req = self._next_request()
+        if not self._has_preview:
+            time.sleep(self.ERROR_PAUSE)
+            return None
 
-            if req:
-                if isinstance(req, StillRequest):
-                    # capture hq picture
-                    logger.info("taking hq picture")
+        time.sleep(max(0, self._next_preview - time.monotonic()))
+        self._next_preview = time.monotonic() + 1 / self.PREVIEW_FPS
 
-                    # hold a list of captured files during capture. this is needed if JPG+RAW is shot.
-                    # there is no guarantee that the first is the JPG and second the RAW image. Also depending on the capturetarget
-                    # the sequence the images appear can be different. gp.GP_CAPTURE_IMAGE vs gp.GP_CAPTURE_RAW seems not reliable to rely on
-                    captured_files: list[tuple[str, str]] = []
+        try:
+            camera_file = self._camera.capture_preview()
+            data = memoryview(camera_file.get_data_and_size()).tobytes()
+        except gp.GPhoto2Error as exc:
+            self._preview_failed(exc)
+            return None
 
-                    with self._mode_machine.ext_mode_switch_lock:
-                        # we force the camera to still mode and do not allow to change the mode until it is completed.
-                        # otherwise the app could request
-                        self._mode_machine.process_switchmode("still")
+        self._preview_failures = 0
+        self.stall_timeout = CameraDriver.stall_timeout
 
-                        try:
-                            self._camera.trigger_capture()
-                        except gp.GPhoto2Error as exc:
-                            logger.critical(f"error capture! check logs for errors. {exc}")
-                            req.fail(exc)
+        return JpegPicture(data)
 
-                            self._stop_event.wait(0.6)  # wait little before the next command because it might fail fast again
-                            continue
+    def capture_still(self, view: int) -> Picture:
+        assert self._camera
 
-                    # empty the event queue, needed in case of RAW+JPG shooting usually.
-                    # used usually only if capture JPG+RAW enabled (2 files added in one capture)
-                    # if not cleared, the second capture might fail due to pending events in libgphoto2
-                    # also if raw, we might have the JPG added later in these events, not received from .capture above
-                    # https://github.com/jim-easterbrook/python-gphoto2/issues/65#issuecomment-433615025
-                    while True:
-                        evt_typ_cam, evt_data_cam = self._camera.wait_for_event(2000)
-                        evt_typ = GpEvents(evt_typ_cam)
+        try:
+            self._camera.trigger_capture()
+            captured_files = self._wait_for_files()
+        except gp.GPhoto2Error as exc:
+            raise self._capture_error("could not take the photo", exc) from exc
 
-                        if evt_typ in (GpEvents.GP_EVENT_CAPTURE_COMPLETE, GpEvents.GP_EVENT_TIMEOUT):
-                            logger.debug(f"Event '{evt_typ.name}' received, capture is complete, continue to download capture.")
-                            break
-                        elif evt_typ is GpEvents.GP_EVENT_FILE_ADDED:
-                            logger.debug(f"Event '{evt_typ.name}' received', event data is '{evt_data_cam}'")
-                            captured_files.append((evt_data_cam.folder, evt_data_cam.name))
-                        else:
-                            logger.debug(f"Event '{evt_typ.name}' received', event data is '{evt_data_cam}'")
+        # in RAW+JPEG mode there are more files, in no guaranteed order
+        logger.info(f"got {captured_files=}")
+        jpeg = next((file for file in captured_files if os.path.splitext(file[1])[1].lower() in (".jpg", ".jpeg")), None)
+        if not jpeg:
+            time.sleep(self.ERROR_PAUSE)
+            raise CaptureFailed("no jpeg captured, shooting in raw-only mode?")
 
-                    logger.info(f"got {captured_files=}")
+        try:
+            camera_file = self._camera.file_get(jpeg[0], jpeg[1], gp.GP_FILE_TYPE_NORMAL)
+            data = memoryview(camera_file.get_data_and_size()).tobytes()
+        except gp.GPhoto2Error as exc:
+            raise self._capture_error("could not download the photo", exc) from exc
 
-                    # now decide which file to download, we watch out for the jpg
-                    file_to_download = None
-                    for captured_file in captured_files:
-                        _, file_extension = os.path.splitext(captured_file[1])  # get file extension (including .)
-                        if file_extension.lower() in (".jpg", ".jpeg"):
-                            file_to_download = captured_file
+        return JpegPicture(data, view=view)
 
-                            logger.info(f"determined {file_to_download=}")
-                            break
+    def _preview_failed(self, exc: gp.GPhoto2Error):
+        if exc.code == gp.GP_ERROR_NOT_SUPPORTED:
+            self._no_live_view(str(exc))
+        else:
+            self._preview_failures += 1
+            if self._preview_failures > self.MAX_PREVIEW_FAILURES:
+                raise RuntimeError(f"Error communicating with the camera: {exc}") from exc
 
-                    # check if a file was found. if no, maybe capture failed or
-                    if file_to_download is None:
-                        logger.critical("no capture or no jpeg captured! shooting in raw-only mode?")
-                        req.fail(RuntimeError("no jpeg captured, shooting in raw-only mode?"))
+            logger.warning(f"error capturing frame from DSLR: {exc}")
 
-                        self._stop_event.wait(0.6)  # wait little before the next command because it might fail fast again
-                        continue
+        time.sleep(self.ERROR_PAUSE)
 
-                    # read from camera
-                    filepath: Path | None = None
-                    try:
-                        # only capture one pic and return to lores streaming afterwards
-                        with NamedTemporaryFile(
-                            mode="wb",
-                            delete=False,
-                            dir="tmp",
-                            prefix=f"{filename_str_time()}_gphoto2_",
-                            suffix=".jpg",
-                        ) as f:
-                            filepath = Path(f.name)
+    def _no_live_view(self, reason: str):
+        """reconnecting does not help, and photos work without live view"""
+        if self.stall_timeout != math.inf:
+            logger.warning(f"the camera has no live view: {reason}")
+            self.stall_timeout = math.inf
 
-                        camera_file = self._camera.file_get(file_to_download[0], file_to_download[1], gp.GP_FILE_TYPE_NORMAL)
-                        camera_file.save(str(filepath))
+    def _capture_error(self, message: str, exc: gp.GPhoto2Error) -> Exception:
+        """only this photo failed, or the camera needs to be connected again"""
+        time.sleep(self.ERROR_PAUSE)
 
-                    except gp.GPhoto2Error as exc:
-                        if filepath is not None:
-                            filepath.unlink(missing_ok=True)
-                        logger.critical(f"error reading camera file! check logs for errors. {exc}")
-                        req.fail(exc)
+        return exc if exc.code in CONNECTION_ERRORS else CaptureFailed(f"{message}: {exc}")
 
-                        self._stop_event.wait(0.6)  # wait little before the next command because it might fail fast again
-                        continue
-                    except Exception:
-                        if filepath is not None:
-                            filepath.unlink(missing_ok=True)
-                        raise
+    def _wait_for_files(self) -> list[tuple[str, str]]:
+        """
+        Folder and name of the files of the photo. The event queue needs to be emptied, otherwise the next capture might fail.
+        https://github.com/jim-easterbrook/python-gphoto2/issues/65#issuecomment-433615025
+        """
+        assert self._camera
 
-                    with req.condition:
-                        req.result_file = filepath
-                        req.condition.notify_all()
+        files: list[tuple[str, str]] = []
+        deadline = time.monotonic() + self.MAX_EVENT_TIME
 
-                    if not self.is_video_backend and self._config.camera_standby_when_inactive:
-                        self._mode_machine.request_standby_if_not_video_requested()
-                else:
-                    logger.warning(f"this backend does not support {type(req)} requests")
-                    continue
-            else:
-                # lores/preview stream
+        while time.monotonic() < deadline:
+            event_type, event_data = self._camera.wait_for_event(2000)
 
-                self._mode_machine.process_switchmode()
+            if event_type in (gp.GP_EVENT_CAPTURE_COMPLETE, gp.GP_EVENT_TIMEOUT):
+                break
+            if event_type == gp.GP_EVENT_FILE_ADDED:
+                files.append((event_data.folder, event_data.name))
 
-                if self._mode_machine.active_mode != "video":
-                    time.sleep(0.2)
-                    continue
+        return files
 
-                # Pi5 seems too fast for the old fashioned gphoto lib, permanently producing
-                # (ptp_usb_getresp [usb.c:516]) PTP_OC 0x9153 receiving resp failed: Camera Not Ready (0xa102) (port_log.py:20)
-                # in the logs. to avoid that, we just sleep a bit here effectively frame limiting and
-                # giving gphoto2 time to settle and avoid flooded logs.
-                self._framerate.wait_until_fps(25)
+    def _configure(self, parameterset: list[Gphoto2Parameters]):
+        assert self._camera
+        camera_config = self._camera.get_config()
 
+        for parameter in parameterset:
+            if parameter.enabled:
                 try:
-                    camera_file = self._camera.capture_preview()
-                    self._frame_tick()
-                    img_bytes = memoryview(camera_file.get_data_and_size()).tobytes()
-
-                    with self._lores_data[0].condition:
-                        self._lores_data[0].data = img_bytes
-                        self._lores_data[0].condition.notify_all()
-
+                    self._update_setting(camera_config, parameter.name, parameter.value)
                 except Exception as exc:
-                    preview_failcounter += 1
+                    logger.warning(f"Error setting config: {exc}. It will be ignored.")
 
-                    if preview_failcounter <= 10:
-                        logger.warning(f"error capturing frame from DSLR: {exc}")
-                        # abort this loop iteration and continue sleeping...
-                        time.sleep(0.5)  # add another delay to avoid flooding logs
+        self._camera.set_config(camera_config)  # write all at once to camera
 
-                        continue
-                    else:
-                        logger.critical(f"aborting capturing frame, camera disconnected? retry to connect {exc}")
-                        try:
-                            self._camera.exit()
-                        except Exception:
-                            pass  # fail in silence, because things got already wrong. this one is just to try to cleanup, might help or not...
+    def _update_setting(self, camera_config, name: str, value: str):
+        if name == "" or value == "":
+            raise ValueError(f"setting is missing name '{name}' or value '{value}'")
 
-                        # stop device requested by leaving worker loop, so supvervisor can restart
-                        raise RuntimeError(f"Error communicating with the camera: {exc}") from exc
-                else:
-                    preview_failcounter = 0
+        child = camera_config.get_child_by_name(name)
+        if child.get_readonly():
+            raise PermissionError(f"'{name}' is readonly!")
+
+        # cast the new value according to the type of the setting
+        widget_type = child.get_type()
+        if widget_type == gp.GP_WIDGET_TEXT:
+            value_casted = str(value)
+        elif widget_type in (gp.GP_WIDGET_RADIO, gp.GP_WIDGET_MENU):
+            # validate before sending, the choices may differ by the selected mode of the camera
+            choices = list(child.get_choices())
+            if value not in choices:
+                raise ValueError(f"{value} is not an option for '{name}' in current mode. Available choices are {choices}")
+            value_casted = str(value)
+        elif widget_type == gp.GP_WIDGET_TOGGLE:
+            value_casted = 1 if str(value).lower() in ("true", "1") else 0
+        else:
+            raise RuntimeError(f"The app does not support the type of the setting '{name}'")
+
+        value_old = child.get_value()
+        child.set_value(value_casted)
+        logger.debug(f"Camera setting '{name}' changed from '{value_old}' to '{value}'")

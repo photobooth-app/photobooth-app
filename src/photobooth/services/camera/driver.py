@@ -63,6 +63,8 @@ class CameraDriver(ABC):
     capture_timeout: float = 8.0  # how long a caller waits for a photo
     call_timeout: float = 15.0  # a call taking longer is considered to hang
     stall_timeout: float = 10.0  # no preview picture for this long means the camera is lost
+    # stream the preview before and after photos as well, so the next one is quick. False: only if the live view is asked for.
+    stream_for_stills: bool = True
 
     def __init__(self, orientation: Orientation, idle_timeout: float | None):
         self.orientation: Orientation = orientation

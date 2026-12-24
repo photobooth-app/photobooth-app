@@ -251,7 +251,7 @@ class CameraSession(Camera):
 
         request = _Request(view, multicam, asyncio.get_running_loop().create_future())
         self._pending = request
-        self._demand()
+        self._demand(for_still=True)
 
         try:
             # a request timing out or cancelled is not executed anymore
@@ -261,8 +261,10 @@ class CameraSession(Camera):
                 raise CameraUnavailable(f"{self} is not connected: {self._last_error}") from None
             raise TimeoutError(f"timeout waiting for the photo of {self}") from None
 
-    def _demand(self):
-        self._last_demand = time.monotonic()
+    def _demand(self, for_still: bool = False):
+        """wake the camera up, keep streaming the preview for a while"""
+        if not for_still or self.driver.stream_for_stills:
+            self._last_demand = time.monotonic()
         self._wake.set()
 
     def _apply_mode_request(self, mode: Mode):
@@ -274,7 +276,7 @@ class CameraSession(Camera):
 
         if mode is Mode.STILL:
             self._prepare_requested = True
-        self._demand()
+        self._demand(for_still=mode is Mode.STILL)
 
     def _set_state(self, state: State):
         if state in (State.CONNECTING, State.RECONNECTING) and self._interrupted_since is None:
@@ -424,7 +426,7 @@ class CameraSession(Camera):
             self._active = None
             self._prepared_at = None
             self._last_picture = time.monotonic()
-            self._last_demand = time.monotonic()  # stay awake, another photo might follow
+            self._demand(for_still=True)  # another photo might follow
 
         if request.is_open:
             # the camera is free again, converting and writing happens on the side
