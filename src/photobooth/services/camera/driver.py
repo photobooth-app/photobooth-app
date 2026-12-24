@@ -4,8 +4,12 @@ import time
 from abc import ABC, abstractmethod
 from enum import Enum
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ..config.groups.cameras import Orientation
+
+if TYPE_CHECKING:
+    from .base import CameraStats
 
 
 class Mode(Enum):
@@ -98,3 +102,7 @@ class CameraDriver(ABC):
     def capture_multicam(self) -> list[Picture]:
         """Take a photo with all views at once."""
         raise RuntimeError(f"{self} cannot capture multiple views")
+
+    def extend_stats(self, stats: "CameraStats") -> "CameraStats":
+        """Add values only this camera knows. Unlike the other methods it is called from any thread."""
+        return stats

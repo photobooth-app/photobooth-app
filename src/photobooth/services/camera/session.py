@@ -228,7 +228,7 @@ class CameraSession(Camera):
         return self._state is State.RUNNING
 
     def stats(self) -> CameraStats:
-        return CameraStats(
+        stats = CameraStats(
             backend_name=self.name,
             mode=self._mode.value if self._mode else "unknown",
             device_fps=self._device_framerate.fps,
@@ -236,6 +236,8 @@ class CameraSession(Camera):
             preview_fps=self._preview_framerate.fps,
             last_error=self._last_error,
         )
+
+        return self.driver.extend_stats(stats)
 
     # ---------------------------------------------------------
     # everything below runs in the camera loop

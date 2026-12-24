@@ -1,8 +1,12 @@
+"""run on a Raspberry Pi with a camera attached"""
+
+import io
 import logging
 import time
-from unittest.mock import patch
 
+import piexif
 import pytest
+from PIL import Image
 
 from photobooth.utils.helper import is_rpi
 
@@ -11,10 +15,11 @@ if not is_rpi():
 
 from photobooth.appconfig import appconfig
 from photobooth.services.backends.encoder.video import SoftwareVideoRecorder
-from photobooth.services.backends.picamera2 import Picamera2Backend
+from photobooth.services.backends.picamera2 import Picamera2Driver
+from photobooth.services.camera.driver import Mode
 from photobooth.services.config.groups.cameras import GroupCameraPicamera2
 
-from ..util import block_until_device_is_running, frame_source, get_images
+from ..util import running_session, wait_until
 
 logger = logging.getLogger(name=None)
 
@@ -27,47 +32,127 @@ def run_around_tests():
 
 
 @pytest.fixture(scope="module")
-def backend_picamera2():
+def camera():
+    driver = Picamera2Driver(GroupCameraPicamera2(optimized_lowlight_short_exposure=True, orientation="3: 180°"))
 
-    # setup
-    backend = Picamera2Backend(GroupCameraPicamera2(optimized_lowlight_short_exposure=True))
-
-    # deliver
-    backend.start()
-    block_until_device_is_running(backend)
-    yield backend
-    backend.stop()
+    with running_session(driver) as (session, loop):
+        yield driver, session, loop
 
 
-## tests
+def _frame(session, loop, after: int | None = None):
+    return loop.run(session.next_frame(None, after, 5.0), timeout=10)
 
 
-def test_picamera2_switch_modes(backend_picamera2):
-    assert backend_picamera2._picamera2
-
-    with patch.object(backend_picamera2._picamera2, "switch_mode"):
-        backend_picamera2._handle_switchmode_still_mode()
-        backend_picamera2._picamera2.switch_mode.assert_called()
-
-    with patch.object(backend_picamera2._picamera2, "switch_mode"):
-        backend_picamera2._handle_switchmode_video_mode()
-        backend_picamera2._picamera2.switch_mode.assert_called()
-
-    with patch.object(backend_picamera2._picamera2, "switch_mode"):
-        backend_picamera2._handle_switchmode_standby()
-        backend_picamera2._picamera2.switch_mode.assert_not_called()
+def _size_of(path) -> tuple[int, int]:
+    with Image.open(path) as img:
+        img.load()
+        return img.size
 
 
-def test_getImages(backend_picamera2):
-    get_images(backend_picamera2)
+def test_live_view(camera):
+    _, session, loop = camera
+
+    frame = _frame(session, loop)
+    for _ in range(10):
+        frame = _frame(session, loop, after=frame.seq)
+
+    with Image.open(io.BytesIO(frame.data)) as img:
+        assert img.size == (1152, 648)
+    assert wait_until(lambda: session.stats().exposure_time_ms is not None)
 
 
-def test_get_video_picamera2(backend_picamera2):
-    """get lores and hires images from backend and assert"""
-    recorder = SoftwareVideoRecorder(frame_source(backend_picamera2.wait_for_lores_image), "Picamera2Backend")
-    videopath = recorder.start_recording(video_framerate=5)
+def test_photo_without_countdown(camera):
+    _, session, loop = camera
+
+    path = loop.run(session.capture_still(None), timeout=15)
+    try:
+        assert "picamera2" in path.name
+        width, height = _size_of(path)
+        assert width >= 3840 and height >= 2160
+
+        exif = piexif.load(str(path))
+        assert exif["0th"][piexif.ImageIFD.Orientation] == 1  # flipped by the camera already
+        assert piexif.ExifIFD.ExposureTime in exif["Exif"]
+    finally:
+        path.unlink()
+
+    # back to the live view
+    assert wait_until(lambda: session.stats().mode == "video")
+    _frame(session, loop, after=_frame(session, loop).seq)
+
+
+def test_countdown_switches_to_the_photo_configuration(camera):
+    driver, session, loop = camera
+
+    _frame(session, loop)
+    session.prepare_still()
+    assert wait_until(lambda: driver._running is Mode.STILL)
+
+    # the live view goes on during the countdown
+    frame = _frame(session, loop)
+    _frame(session, loop, after=frame.seq)
+
+    loop.run(session.capture_still(None), timeout=15).unlink()
+    assert wait_until(lambda: driver._running is Mode.PREVIEW)
+
+
+def test_autofocus_stays_continuous_after_switching(camera):
+    driver, session, loop = camera
+    if "AfMode" not in driver._camera.camera_controls:
+        pytest.skip("camera has no autofocus")
+
+    loop.run(session.capture_still(None), timeout=15).unlink()
+    _frame(session, loop, after=_frame(session, loop).seq)
+    time.sleep(1.5)
+
+    if "AfState" not in driver._metadata:
+        pytest.skip("the tuning file of the camera has no autofocus algorithm")
+
+    # 0 is idle: autofocus is switched off
+    assert driver._metadata["AfState"] != 0
+
+
+def test_standby_stops_the_camera_and_wakes_up(camera):
+    driver, session, loop = camera
+
+    for _ in range(3):
+        session.request_mode(Mode.STANDBY)
+        assert wait_until(lambda: session.stats().mode == "standby")
+        assert not driver._camera.started
+
+        _frame(session, loop)
+        assert driver._camera.started
+
+    loop.run(session.capture_still(None), timeout=15).unlink()
+
+
+def test_photo_from_standby(camera):
+    _, session, loop = camera
+
+    session.request_mode(Mode.STANDBY)
+    assert wait_until(lambda: session.stats().mode == "standby")
+
+    loop.run(session.capture_still(None), timeout=15).unlink()
+
+
+def test_many_mode_switches(camera):
+    """switching needs big buffers, running out of memory shows up after a while"""
+    _, session, loop = camera
+
+    for _ in range(15):
+        loop.run(session.capture_still(None), timeout=15).unlink()
+        _frame(session, loop)
+
+    assert session.stats().state == "running"
+    assert session.stats().last_error is None
+
+
+def test_video(camera):
+    _, session, loop = camera
+
+    recorder = SoftwareVideoRecorder(lambda after: _frame(session, loop, after), "Picamera2Driver")
+    path = recorder.start_recording(video_framerate=5)
     time.sleep(2)
     recorder.stop_recording()
 
-    logger.info(f"video stored to file {videopath}")
-    assert videopath and videopath.is_file()
+    assert path and path.is_file() and path.stat().st_size > 0

@@ -1,44 +1,33 @@
+"""
+A camera connected to a Raspberry Pi, controlled via picamera2/libcamera.
+
+The live view is encoded by picamera2 (hardware on the Pi 4), photos are only copied
+out of the camera's buffer here and converted to JPEG by the encoder thread of the session.
+"""
+
 import io
 import logging
-from dataclasses import dataclass
-from pathlib import Path
-from tempfile import NamedTemporaryFile
-from threading import Lock
+import threading
+from dataclasses import asdict, dataclass
+from datetime import datetime
 
+import piexif
+import simplejpeg
 from libcamera import Transform, controls  # type: ignore
 from picamera2 import Picamera2  # type: ignore
 from picamera2.allocators import PersistentAllocator  # type: ignore
 from picamera2.encoders import MJPEGEncoder, Quality  # type: ignore
 from picamera2.outputs import FileOutput  # type: ignore
 
-from ...utils.helper import filename_str_time
+from ..camera.base import CameraStats
+from ..camera.driver import CameraDriver, JpegPicture, Mode, Picture
 from ..config.groups.cameras import GroupCameraPicamera2
-from .abstractbackend import AbstractBackend, BackendStats, StillRequest
 
 logger = logging.getLogger("app_picamera2")
 
 
-class PicamLoresData(io.BufferedIOBase):
-    """Lores data class used for streaming.
-    Used in hardware accelerated MJPEGEncoder
-
-    Args:
-        io (_type_): _description_
-    """
-
-    def __init__(self, lores_data):
-        self.lores_data = lores_data
-
-    def write(self, buf) -> int:
-        with self.lores_data[0].condition:
-            self.lores_data[0].data = buf
-            self.lores_data[0].condition.notify_all()
-
-        return len(buf)
-
-
 @dataclass
-class Picamera2Stats(BackendStats):
+class Picamera2Stats(CameraStats):
     exposure_time_ms: float | None = None
     lens_position: float | None = None
     again: float | None = None
@@ -48,57 +37,259 @@ class Picamera2Stats(BackendStats):
     sharpness: int | None = None
 
 
-class Picamera2Backend(AbstractBackend):
-    def __init__(self, config: GroupCameraPicamera2):
-        self._config: GroupCameraPicamera2 = config
+class LatestFrame(io.BufferedIOBase):
+    """the encoder of picamera2 writes here from its own thread"""
 
-        # for picamera there is only 1-4 supported (no 90°/270° rotation as it's not exposed by picamera2)
+    def __init__(self):
+        self._condition = threading.Condition()
+        self._frame: bytes | None = None
+
+    def write(self, buf) -> int:
+        with self._condition:
+            self._frame = bytes(buf)
+            self._condition.notify_all()
+
+        return len(buf)
+
+    def take(self, timeout: float) -> bytes | None:
+        """the newest frame not taken yet"""
+        with self._condition:
+            self._condition.wait_for(lambda: self._frame is not None, timeout)
+            frame, self._frame = self._frame, None
+
+        return frame
+
+
+class Picamera2Picture(Picture):
+    """
+    A photo copied out of the camera's buffer, in one of the RGB formats of the camera.
+
+    Converted like picamera2 does it in capture_file, which is faster than its PIL based helpers,
+    but that one is bound to the camera's buffer.
+    """
+
+    COLORSPACES = {"BGR888": "RGB", "RGB888": "BGR", "XBGR8888": "RGBX", "XRGB8888": "BGRX"}
+
+    def __init__(self, buffer, stream_config: dict, metadata: dict, camera_id: str, quality: int):
+        super().__init__()
+        self._buffer = buffer
+        self._stream_config = stream_config
+        self._metadata = metadata
+        self._camera_id = camera_id
+        self._quality = quality
+
+    def to_jpeg(self) -> bytes:
+        width, height = self._stream_config["size"]
+        pixel_format = self._stream_config["format"]
+        channels = 4 if pixel_format.startswith("X") else 3
+        rows = self._buffer[: height * self._stream_config["stride"]].reshape(height, self._stream_config["stride"])
+        pixels = rows[:, : width * channels].reshape(height, width, channels)
+        if not pixels.flags.c_contiguous:  # rows are padded
+            pixels = pixels.copy()
+
+        jpeg = simplejpeg.encode_jpeg(pixels, self._quality, self.COLORSPACES[pixel_format], "420")
+
+        # insert the EXIF data of the capture after the start of image marker
+        exif = self._exif()
+        return jpeg[:2] + b"\xff\xe1" + (len(exif) + 2).to_bytes(2, "big") + exif + jpeg[2:]
+
+    def _exif(self) -> bytes:
+        now = datetime.now().strftime("%Y:%m:%d %H:%M:%S")
+        image_ifd = {
+            piexif.ImageIFD.Make: "Raspberry Pi",
+            piexif.ImageIFD.Model: self._camera_id,
+            piexif.ImageIFD.Software: "Picamera2",
+            piexif.ImageIFD.DateTime: now,
+        }
+        exif_ifd: dict[int, str | int | tuple[int, int]] = {piexif.ExifIFD.DateTimeOriginal: now}
+        if "ExposureTime" in self._metadata:
+            exif_ifd[piexif.ExifIFD.ExposureTime] = (self._metadata["ExposureTime"], 1_000_000)
+        if "AnalogueGain" in self._metadata:
+            exif_ifd[piexif.ExifIFD.ISOSpeedRatings] = int(self._metadata["AnalogueGain"] * self._metadata.get("DigitalGain", 1) * 100)
+
+        return piexif.dump({"0th": image_ifd, "Exif": exif_ifd})
+
+
+class Picamera2Driver(CameraDriver):
+    file_prefix = "picamera2"
+    FRAME_WAIT = 1.5  # e.g. out of CMA memory after switching the mode, the camera stops delivering
+    CAPTURE_WAIT = 5.0  # seconds to wait for the frame of a photo
+
+    def __init__(self, config: GroupCameraPicamera2):
+        # the picture is flipped by libcamera already, there is nothing left to rotate
         super().__init__(
             orientation="1: 0°",
-            num_subdevices=1,
-            idle_timeout=self._config.camera_standby_when_inactive_time if self._config.camera_standby_when_inactive else None,
+            idle_timeout=config.camera_standby_when_inactive_time if config.camera_standby_when_inactive else None,
         )
+        self._config: GroupCameraPicamera2 = config
 
-        exif_orientation = int(config.orientation[0])
-
-        if exif_orientation == 1:
-            self._transform = Transform()
-        elif exif_orientation == 2:
-            self._transform = Transform(hflip=True)
-        elif exif_orientation == 3:
-            self._transform = Transform(hflip=True, vflip=True)
-        elif exif_orientation == 4:
-            self._transform = Transform(vflip=True)
-        else:
+        # 90°/270° are not exposed by picamera2
+        flips = {"1": {}, "2": {"hflip": True}, "3": {"hflip": True, "vflip": True}, "4": {"vflip": True}}
+        if config.orientation[0] not in flips:
             logger.warning("Picamera2 only supports 0/180° angles, 90/270° are not supported. Fallback no transform.")
-            self._transform = Transform()
+        self._transform = Transform(**flips.get(config.orientation[0], {}))
 
-        # private props
-        self._picamera2: Picamera2 | None = None
-        self._mjpeg_encoder: MJPEGEncoder | None = None  # livestream encoder
-        self._metadata: dict | None = None
-
-        self._still_configuration = None
-        self._video_configuration = None
-        self._switch_configuration_lock = Lock()
+        self._camera: Picamera2 | None = None
+        self._encoder: MJPEGEncoder | None = None
+        self._configurations: dict[Mode, dict] = {}
+        self._running: Mode | None = None  # the configuration the camera runs with, None if stopped
+        self._frames = LatestFrame()
+        self._metadata: dict = {}
 
     def __str__(self):
         return f"{self.__class__.__name__}:{self._config.camera_num}"
 
-    def start(self):
-        super().start()
+    def open(self):
+        tuning = None
+        if self._config.optimized_lowlight_short_exposure:
+            try:
+                tuning = self._get_optimized_short_lowlight_tuning()
+                logger.info("optimized tuningfile for low light loaded")
+            except Exception as exc:
+                logger.warning(f"error getting optimized lowlight tuning: {exc}")
 
-    def stop(self):
-        super().stop()
+        self._camera = Picamera2(camera_num=self._config.camera_num, tuning=tuning, allocator=PersistentAllocator())
 
-    def _load_default_tuning(self):
-        with Picamera2(camera_num=self._config.camera_num) as cam:
-            cp = cam.camera_properties
-            fname = f"{cp['Model']}.json"
+        # used for photos and the live view during the countdown
+        self._configurations[Mode.STILL] = self._camera.create_still_configuration(
+            **self._streams((self._config.CAPTURE_CAM_RESOLUTION_WIDTH, self._config.CAPTURE_CAM_RESOLUTION_HEIGHT)),
+            controls=self._controls(self._config.framerate_still_mode),
+        )
+        # used for the permanent live view
+        self._configurations[Mode.PREVIEW] = self._camera.create_video_configuration(
+            **self._streams((self._config.PREVIEW_CAM_RESOLUTION_WIDTH, self._config.PREVIEW_CAM_RESOLUTION_HEIGHT)),
+            controls=self._controls(self._config.framerate_video_mode),
+        )
+        self._encoder = MJPEGEncoder()
+        self._encoder.frame_skip_count = self._config.frame_skip_count
 
-        return cam.load_tuning_file(fname)
+        logger.info(f"camera_properties: {self._camera.camera_properties}")
+        logger.info(f"camera_controls: {self._camera.camera_controls}")
 
-    def _get_optimized_short_lowlight_tuning(self):
+    def close(self):
+        camera, self._camera = self._camera, None
+        if camera:
+            try:
+                self._stop(camera)
+            finally:
+                camera.close()  # so it can be used by other processes, or be opened again
+
+    def set_mode(self, mode: Mode):
+        if mode is Mode.STANDBY:
+            assert self._camera
+            self._stop(self._camera)
+        else:
+            self._run(mode)
+
+    def prepare_still(self):
+        # switching now saves the time at the moment of the photo, the live view goes on
+        self._run(Mode.STILL)
+
+    def read_preview(self, timeout: float) -> Picture | None:
+        assert self._camera
+
+        # picamera2 keeps the last finished frame for the application, and with it one of the few buffers. Unless every
+        # frame is taken, the camera loses a third of them after switching the mode once. Raises if none arrives.
+        self._metadata = self._camera.capture_metadata(wait=self.FRAME_WAIT)
+
+        # only every frame_skip_count-th frame is encoded, do not wait long for one that does not come
+        frame = self._frames.take(0.02)
+
+        return JpegPicture(frame) if frame else None
+
+    def capture_still(self, view: int) -> Picture:
+        self._run(Mode.STILL)
+        assert self._camera
+
+        request = self._camera.capture_request(wait=self.CAPTURE_WAIT)
+        try:
+            buffer = request.make_buffer("main")  # a copy
+            metadata = request.get_metadata()
+        finally:
+            request.release()
+
+        return Picamera2Picture(
+            buffer, dict(self._camera.camera_config["main"]), metadata, self._camera.camera.id, self._config.original_still_quality
+        )
+
+    def extend_stats(self, stats: CameraStats) -> CameraStats:
+        metadata = self._metadata
+        if not metadata:
+            return stats
+
+        def rounded(name: str, factor: float = 1) -> float | None:
+            value = metadata.get(name)
+            return None if value is None else round(value * factor, 2)
+
+        return Picamera2Stats(
+            **asdict(stats),
+            exposure_time_ms=rounded("ExposureTime", 0.001),
+            lens_position=rounded("LensPosition"),
+            again=rounded("AnalogueGain"),
+            dgain=rounded("DigitalGain"),
+            lux=rounded("Lux"),
+            colour_temperature=metadata.get("ColourTemperature"),
+            sharpness=metadata.get("FocusFoM"),
+        )
+
+    def _run(self, mode: Mode):
+        """run the camera with the configuration of the mode"""
+        assert self._camera and self._encoder
+
+        if mode is self._running:
+            return
+
+        if self._running is None:
+            self._camera.configure(self._configurations[mode])
+            self._camera.start()
+        else:
+            self._camera.stop_encoder()
+            # fails if picamera2 cannot allocate the buffers, the session opens the camera again
+            self._camera.switch_mode(self._configurations[mode])
+
+        self._running = mode
+        self._frames.take(0)  # of the previous configuration
+        self._camera.start_encoder(self._encoder, FileOutput(self._frames), quality=Quality[self._config.videostream_quality])
+
+    def _stop(self, camera: Picamera2):
+        # https://github.com/raspberrypi/picamera2/issues/576
+        if self._running is not None:
+            self._running = None
+            self._metadata = {}
+            camera.stop_encoder()
+            camera.stop()
+
+    def _streams(self, main_size: tuple[int, int]) -> dict:
+        return {
+            "main": {"size": main_size},
+            "lores": {"size": (self._config.LIVEVIEW_RESOLUTION_WIDTH, self._config.LIVEVIEW_RESOLUTION_HEIGHT)},
+            "encode": "lores",
+            "display": "lores",
+            "buffer_count": 3,
+            "transform": self._transform,
+        }
+
+    def _controls(self, framerate: int) -> dict:
+        """part of the configuration, switching the mode resets controls set otherwise"""
+        assert self._camera
+        result: dict = {"FrameRate": framerate}
+
+        if "AfMode" in self._camera.camera_controls:
+            result["AfMode"] = controls.AfModeEnum.Continuous
+        if "AfSpeed" in self._camera.camera_controls:
+            result["AfSpeed"] = controls.AfSpeedEnum.Fast
+        if self._config.optimized_lowlight_short_exposure:
+            result["AeExposureMode"] = controls.AeExposureModeEnum.Short
+
+        return result
+
+    def _load_default_tuning(self) -> dict:
+        with Picamera2(camera_num=self._config.camera_num) as camera:
+            file_name = f"{camera.camera_properties['Model']}.json"
+
+        return Picamera2.load_tuning_file(file_name)
+
+    def _get_optimized_short_lowlight_tuning(self) -> dict:
         """Every camera tuning file usually has at least "normal", "short" and "long" exposure modes.
         We modify the short one and switch to this exposure mode after turning on the camera.
         """
@@ -120,225 +311,3 @@ class Picamera2Backend(AbstractBackend):
             algo["exposure_modes"]["short"] = {"shutter": shutter, "gain": gain}
 
         return tuning
-
-    @staticmethod
-    def _round_none(value, digits):
-        """
-        function that returns None if value is None,
-        otherwise round is applied and returned
-
-        Args:
-            value (_type_): _description_
-            digits (_type_): _description_
-
-        Returns:
-            _type_: _description_
-        """
-        if value is None:
-            return None
-
-        return round(value, digits)
-
-    def _handle_switchmode_init(self):
-        pass
-
-    def _handle_switchmode_video_mode(self):
-        logger.debug("change to preview mode requested")
-        self._switch_mode(self._video_configuration)
-
-    def _handle_switchmode_still_mode(self):
-        logger.debug("change to capture mode requested")
-        self._switch_mode(self._still_configuration)
-
-    def _handle_switchmode_standby(self):
-        pass
-
-    def _switch_mode(self, config):
-        assert self._picamera2
-        logger.debug("switch_mode invoked")
-
-        with self._switch_configuration_lock:
-            # lock config changes as during testing different threads might change modes and stop/switch/start shall be atomic.
-            self._picamera2.stop_encoder()
-
-            try:
-                # in try-catch because switch_mode can fail if picamera cannot allocate buffers.
-                # if this happens, backend signals error and shall be restarted.
-                self._picamera2.switch_mode(config)
-            except Exception as exc:
-                logger.critical(f"error switching mode in picamera due to {exc}", exc_info=exc)
-                raise exc
-            else:
-                self._picamera2.start_encoder(
-                    self._mjpeg_encoder, FileOutput(PicamLoresData(self._lores_data)), quality=Quality[self._config.videostream_quality]
-                )
-
-        logger.debug("switch_mode finished")
-
-    def _init_autofocus(self):
-        """
-        on start set autofocus to continuous if requested by config or
-        auto and trigger regularly
-        """
-        assert self._picamera2
-
-        try:
-            self._picamera2.set_controls({"AfMode": controls.AfModeEnum.Continuous})
-        except RuntimeError as exc:
-            logger.critical(f"control not available on camera - autofocus not working properly {exc}")
-
-        try:
-            self._picamera2.set_controls({"AfSpeed": controls.AfSpeedEnum.Fast})
-        except RuntimeError as exc:
-            logger.info(f"control not available on all cameras - can ignore {exc}")
-
-        logger.debug("autofocus set")
-
-    def _extend_stats(self, base: BackendStats) -> BackendStats:
-        if self._metadata:
-            exposure_time = self._metadata.get("ExposureTime", None)
-            exposure_time_ms_raw = exposure_time / 1000 if exposure_time is not None else None
-
-            return Picamera2Stats(
-                **base.__dict__,
-                exposure_time_ms=self._round_none(exposure_time_ms_raw, 1),
-                lens_position=self._round_none(self._metadata.get("LensPosition", None), 2),
-                again=self._round_none(self._metadata.get("AnalogueGain", None), 1),
-                dgain=self._round_none(self._metadata.get("DigitalGain", None), 1),
-                lux=self._round_none(self._metadata.get("Lux", None), 1),
-                colour_temperature=self._metadata.get("ColourTemperature", None),
-                sharpness=self._metadata.get("FocusFoM", None),
-            )
-
-        return base
-
-    def setup_resource(self):
-        super().setup_resource()
-        if self._picamera2:
-            logger.info("closing camera before starting to ensure it's available")
-            self._picamera2.close()  # need to close camera so it can be used by other processes also (or be started again)
-
-        tuning = None
-        if self._config.optimized_lowlight_short_exposure:
-            try:
-                tuning = self._get_optimized_short_lowlight_tuning()
-                logger.info("optimized tuningfile for low light loaded")
-            except Exception as exc:
-                logger.warning(f"error getting optimized lowlight tuning: {exc}")
-
-        self._picamera2 = Picamera2(camera_num=self._config.camera_num, tuning=tuning, allocator=PersistentAllocator())
-        assert self._picamera2
-
-        # config HQ mode (used for picture capture and live preview on countdown)
-        self._still_configuration = self._picamera2.create_still_configuration(
-            main={"size": (self._config.CAPTURE_CAM_RESOLUTION_WIDTH, self._config.CAPTURE_CAM_RESOLUTION_HEIGHT)},
-            lores={"size": (self._config.LIVEVIEW_RESOLUTION_WIDTH, self._config.LIVEVIEW_RESOLUTION_HEIGHT)},
-            encode="lores",
-            buffer_count=3,
-            display="lores",
-            controls={"FrameRate": self._config.framerate_still_mode},
-            transform=self._transform,
-        )
-
-        # config preview mode (used for permanent live view)
-        self._video_configuration = self._picamera2.create_video_configuration(
-            main={"size": (self._config.PREVIEW_CAM_RESOLUTION_WIDTH, self._config.PREVIEW_CAM_RESOLUTION_HEIGHT)},
-            lores={"size": (self._config.LIVEVIEW_RESOLUTION_WIDTH, self._config.LIVEVIEW_RESOLUTION_HEIGHT)},
-            encode="lores",
-            buffer_count=3,
-            display="lores",
-            controls={"FrameRate": self._config.framerate_video_mode},
-            transform=self._transform,
-        )
-        # capture_file image quality
-        self._picamera2.options["quality"] = self._config.original_still_quality
-
-        logger.info(f"camera_config: {self._picamera2.camera_config}")
-        logger.info(f"camera_controls: {self._picamera2.camera_controls}")
-        logger.info(f"controls: {self._picamera2.controls}")
-        logger.info(f"camera_properties: {self._picamera2.camera_properties}")
-
-        if self._config.optimized_lowlight_short_exposure:
-            self._picamera2.set_controls({"AeExposureMode": controls.AeExposureModeEnum.Short})
-            logger.info(f"selected short exposure mode ({controls.AeExposureModeEnum.Short})")
-
-        logger.info(f"stream quality {Quality[self._config.videostream_quality]=}")
-
-        # configure; camera needs to be stopped before
-        self._picamera2.configure(self._video_configuration)
-
-        # start encoder
-        self._mjpeg_encoder = MJPEGEncoder()
-        assert self._mjpeg_encoder
-        self._mjpeg_encoder.frame_skip_count = self._config.frame_skip_count
-
-        # start camera
-        self._picamera2.start()
-
-        self._init_autofocus()
-
-    def teardown_resource(self):
-        # https://github.com/raspberrypi/picamera2/issues/576
-        if self._picamera2:
-            self._picamera2.stop_encoder()
-            self._picamera2.stop()
-            self._picamera2.close()  # need to close camera so it can be used by other processes also (or be started again)
-
-    def run_service(self):
-        assert self._picamera2
-
-        self._metadata = None
-
-        while not self._stop_event.is_set():  # repeat until stopped
-            self._mode_machine.process_switchmode()
-
-            req = self._next_request()
-
-            if req:
-                if isinstance(req, StillRequest):
-                    logger.warning("force switchmode to capture config right before taking picture")
-                    # ensure cam is in capture quality mode even if there was no countdown
-                    # triggered beforehand usually there is a countdown, but this is to be safe
-                    with self._mode_machine.ext_mode_switch_lock:
-                        self._mode_machine.process_switchmode("still")
-
-                        # capture hq picture
-                        with NamedTemporaryFile(
-                            mode="wb",
-                            delete=False,
-                            dir="tmp",
-                            prefix=f"{filename_str_time()}_picamera2_",
-                            suffix=".jpg",
-                        ) as f:
-                            filepath = Path(f.name)
-                        try:
-                            # https://github.com/raspberrypi/picamera2/issues/1125#issuecomment-2387829290 fixed now, so use simple capture_file again
-                            _ = self._picamera2.capture_file(filepath, wait=1.5)
-                        except Exception:
-                            filepath.unlink(missing_ok=True)
-                            raise
-
-                    with req.condition:
-                        req.result_file = filepath
-                        req.condition.notify_all()
-                else:
-                    logger.warning(f"this backend does not support {type(req)} requests")
-                    continue
-
-            else:
-                # capture metadata blocks until new metadata is avail
-                try:
-                    self._metadata = self._picamera2.capture_metadata(wait=1.5)
-                    # waiting for only 1.5s instead indefinite might cover underlying issues with the camera system but prevents the app from
-                    # stalling
-                    self._frame_tick()
-                except TimeoutError as exc:
-                    # if camera runs out of Cma during switch_config, the camera stops delivering images and so also no metadata.
-                    # the supervisor thread detects that no images come in and would try to restarting the picamera2 backend to recover.
-                    # wait=1.5 was added to avoid stalling the _worker_fun thread raising a timeout after 1.5 seconds without images/metadata latest.
-                    # inform about the error, no need to reraise the issue actually again.
-
-                    # stop device requested by leaving worker loop, so backend can restart
-                    raise RuntimeError(f"camera stopped delivering frames, error {exc}") from exc
-
-        logger.info("_generate_images_fun left")
