@@ -53,7 +53,7 @@ class V4l2RawPicture(Picture):
 class WebcamV4lDriver(CameraDriver):
     file_prefix = "v4l2"
     PREVIEW_FPS = 15  # more frames are not converted
-    STILL_READ_TIMEOUT = 5.0  # seconds to get a valid frame for a photo
+    STILL_READ_TIMEOUT = 5.0  # seconds to get a valid frame for a photo, starting after the flushed ones
 
     def __init__(self, config: GroupCameraV4l2):
         super().__init__(
@@ -130,12 +130,20 @@ class WebcamV4lDriver(CameraDriver):
         # a new stream, so there is no frame from before the capture
         self._stop_stream()
         deadline = time.monotonic() + self.STILL_READ_TIMEOUT
+        last_flushed = -1
 
         try:
             while time.monotonic() < deadline:
                 frame = self._next_frame(1.0)
 
-                if frame is None or self._is_flushed(frame):
+                if frame is None:
+                    continue
+
+                if self._is_flushed(frame):
+                    # the camera delivers, and many frames to flush take a while if it is slow
+                    if frame.frame_nb > last_flushed:
+                        last_flushed = frame.frame_nb
+                        deadline = time.monotonic() + self.STILL_READ_TIMEOUT
                     continue
 
                 if frame.flags & BufferFlag.ERROR:

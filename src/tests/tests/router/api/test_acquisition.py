@@ -250,3 +250,34 @@ async def test_websocket_holds_last_frame_while_camera_is_interrupted():
 
     assert ws.send_bytes.await_args_list == [mock.call(DUMMY_JPEG), mock.call(DUMMY_JPEG)]
     ws.close.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("interrupted", "frames", "delivered"),
+    [
+        ([True, True], [TimeoutError] * 6 + [DUMMY_FRAME], True),
+        ([True, False], [TimeoutError] * 6, False),  # the camera does not come back
+        ([True], [RuntimeError("no such view")] * 3, False),  # waiting does not help
+    ],
+)
+async def test_websocket_opened_while_camera_is_interrupted(interrupted: list[bool], frames: list, delivered: bool):
+    """there is no last frame to show yet, e.g. during a photo that takes long"""
+    from photobooth.routers.api.acquisition import websocket_endpoint
+
+    ws = mock.AsyncMock()
+    ws.query_params = {}
+    ws.receive_text.side_effect = [WebSocketDisconnect()]
+
+    with (
+        patch("photobooth.services.acquisition.AcquisitionService.next_frame", side_effect=frames),
+        patch("photobooth.services.acquisition.AcquisitionService.is_interrupted", side_effect=interrupted),
+    ):
+        await websocket_endpoint(ws)
+
+    if delivered:
+        ws.send_bytes.assert_awaited_once_with(DUMMY_JPEG)
+        ws.close.assert_not_awaited()
+    else:
+        ws.send_bytes.assert_not_awaited()
+        ws.close.assert_awaited_once_with(code=1011, reason="camera failed")

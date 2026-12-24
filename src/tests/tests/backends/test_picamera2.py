@@ -3,6 +3,7 @@
 import io
 import logging
 import time
+from unittest.mock import MagicMock
 
 import piexif
 import pytest
@@ -110,6 +111,38 @@ def test_autofocus_stays_continuous_after_switching(camera):
 
     # 0 is idle: autofocus is switched off
     assert driver._metadata["AfState"] != 0
+
+
+@pytest.mark.parametrize(
+    ("states", "started_ago", "expected_frames"),
+    [
+        ([0, 1, 1, 2, 2], 1.0, 4),  # idle, scanning, focused
+        ([1, 3, 3], 1.0, 2),  # no focus found, waiting longer does not help
+        ([None, None], 0.0, 1),  # the tuning file of the camera has no autofocus algorithm
+        ([1], 10.0, 0),  # there was enough time already, e.g. during the countdown
+    ],
+)
+def test_photo_after_a_start_waits_for_the_autofocus(states: list[int | None], started_ago: float, expected_frames: int):
+    driver = Picamera2Driver(GroupCameraPicamera2())
+    driver._camera = MagicMock(camera_controls={"AfMode": (0, 2, 0)})
+    driver._camera.capture_metadata.side_effect = [{} if state is None else {"AfState": state} for state in states]
+    driver._started_at = time.monotonic() - started_ago
+
+    driver._wait_for_focus()
+
+    assert driver._camera.capture_metadata.call_count == expected_frames
+
+
+def test_waiting_for_the_autofocus_is_limited():
+    driver = Picamera2Driver(GroupCameraPicamera2())
+    driver.FOCUS_WAIT = 0.1
+    driver._camera = MagicMock(camera_controls={"AfMode": (0, 2, 0)})
+    driver._camera.capture_metadata.return_value = {"AfState": 1}
+    driver._started_at = start = time.monotonic()
+
+    driver._wait_for_focus()
+
+    assert 0.1 <= time.monotonic() - start < 1
 
 
 def test_standby_stops_the_camera_and_wakes_up(camera):

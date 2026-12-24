@@ -5,6 +5,7 @@ takes photos and reads the live view. All of that is done here once, drivers onl
 
 import asyncio
 import logging
+import math
 import queue
 import threading
 import time
@@ -85,7 +86,7 @@ class CameraSession(Camera):
     MAX_RETRY_DELAY = 20.0
     STABLE_AFTER = 30.0  # a connection lasting this long starts over with the short delay
     MAX_BROKEN_PICTURES = 5  # in a row, fewer are skipped
-    PREPARE_HOLD = 30.0  # restore the preview if no photo follows prepare_still
+    PREPARE_HOLD = 30.0  # back to the preview or standby if no photo follows prepare_still
     STOP_TIMEOUT = 10.0  # a call into hardware may never return, that must not hang the app
     INTERRUPTION_GRACE = 30.0  # seconds of reconnecting before missing frames count as failure
 
@@ -112,6 +113,7 @@ class CameraSession(Camera):
         self._last_demand: float | None = None
         self._prepare_requested = False
         self._prepared_at: float | None = None
+        self._ready_until = 0.0  # configured for photos instead of standby while nobody asks for the live view
         self._last_picture = 0.0
         self._interrupted_since: float | None = None
         self._broken_pictures: Counter[int | None] = Counter()  # per view, in a row
@@ -148,6 +150,7 @@ class CameraSession(Camera):
         self._hub = FrameHub(self.driver.num_views)
         self._mode = None
         self._last_demand = None
+        self._ready_until = 0.0
         self._interrupted_since = None
         self._set_state(State.CONNECTING)
         self._task = asyncio.create_task(self._run(), name=f"session {self}")
@@ -272,6 +275,7 @@ class CameraSession(Camera):
     def _apply_mode_request(self, mode: Mode):
         if mode is Mode.STANDBY:
             self._last_demand = None
+            self._ready_until = 0.0
             self._prepare_requested = False
             self._wake.set()
             return
@@ -372,10 +376,7 @@ class CameraSession(Camera):
             elif self._preview_wanted():
                 await self._preview()
             else:
-                if self._mode is not Mode.STANDBY:
-                    logger.info(f"{self} goes to standby")
-                await self._switch(Mode.STANDBY)
-                await self._wake.wait()
+                await self._rest()
 
     def _take_request(self) -> _Request | None:
         request, self._pending = self._pending, None
@@ -404,10 +405,32 @@ class CameraSession(Camera):
         logger.debug(f"{self} switched to {mode.name}")
         self._mode = mode
         self._last_picture = time.monotonic()
-        if mode is Mode.STANDBY:
-            self._preview_encoder.clear()
-            self._prepared_at = None
-            self._interrupted_since = None
+
+    def _stay_ready(self, seconds: float):
+        """for the next photo, without limit if the standby is disabled"""
+        self._ready_until = math.inf if self.driver.idle_timeout is None else time.monotonic() + seconds
+
+    async def _rest(self):
+        """nobody asks for the live view: wait in standby, or ready for the next photo"""
+        if self._prepare_requested:
+            self._prepare_requested = False
+            self._stay_ready(self.PREPARE_HOLD)
+
+        remaining = self._ready_until - time.monotonic()
+        mode = Mode.STILL if remaining > 0 else Mode.STANDBY
+        if mode is not self._mode:
+            logger.info(f"{self} goes to standby" if mode is Mode.STANDBY else f"{self} is ready for a photo")
+
+        await self._switch(mode)
+        self._preview_encoder.clear()
+        self._prepared_at = None
+        self._interrupted_since = None
+
+        try:
+            async with asyncio.timeout(remaining if 0 < remaining < math.inf else None):
+                await self._wake.wait()
+        except TimeoutError:
+            pass  # no photo followed
 
     async def _capture(self, request: _Request):
         self._prepare_requested = False
@@ -428,6 +451,7 @@ class CameraSession(Camera):
             self._active = None
             self._prepared_at = None
             self._last_picture = time.monotonic()
+            self._stay_ready(0)
             self._demand(for_still=True)  # another photo might follow
 
         if request.is_open:

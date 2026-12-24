@@ -29,6 +29,7 @@ class Camera(OlympusCamera):
     TIMEOUT = 5.0  # seconds to connect, and between bytes received
 
     def __init__(self, ip: str):
+        ip = ip.strip()  # easily copied along into the settings
         # set before the constructor of the library, it contacts the camera already
         self.URL_PREFIX = f"http://{ip}/"
         self.HEADERS = {**OlympusCamera.HEADERS, "Host": ip}

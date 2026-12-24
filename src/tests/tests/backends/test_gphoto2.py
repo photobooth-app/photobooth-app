@@ -103,8 +103,9 @@ def test_no_camera_found(monkeypatch: pytest.MonkeyPatch):
 
 @pytest.mark.parametrize("standby", [True, False])
 def test_camera_without_live_view_support(standby: bool, monkeypatch: pytest.MonkeyPatch):
-    """the live view is never read, neither for photos nor if somebody asks for it"""
+    """the live view is not started for photos, and tried only once if somebody asks for it"""
     camera = MagicMock()
+    camera.capture_preview.side_effect = gp.GPhoto2Error(gp.GP_ERROR_NOT_SUPPORTED)
     camera.get_abilities.return_value.operations = gp.GP_OPERATION_CAPTURE_IMAGE
     camera.wait_for_event.side_effect = _files("image.jpg") * 2
     camera.file_get.return_value = _camera_file((Path(__file__).parent / "../../assets/input_lores.jpg").read_bytes())
@@ -114,16 +115,28 @@ def test_camera_without_live_view_support(standby: bool, monkeypatch: pytest.Mon
     with running_session(driver) as (session, loop):
         session.prepare_still()
         loop.run(session.capture_still(None), timeout=15).unlink()
-        assert wait_until(lambda: session.stats().mode == "standby")
+        assert wait_until(lambda: session.stats().mode == ("standby" if standby else "still"))
+        camera.capture_preview.assert_not_called()
 
         with pytest.raises(TimeoutError):
-            loop.run(session.next_frame(None, None, 0.5), timeout=15)
+            loop.run(session.next_frame(None, None, 1.2), timeout=15)
         loop.run(session.capture_still(None), timeout=15).unlink()
 
         assert driver.stall_timeout == float("inf")
         assert camera.init.call_count == 1
 
-    camera.capture_preview.assert_not_called()
+    assert camera.capture_preview.call_count == 1
+
+
+def test_live_view_works_even_if_not_listed(monkeypatch: pytest.MonkeyPatch):
+    """libgphoto2 does not list the live view of several Sony cameras"""
+    camera = MagicMock()
+    camera.get_abilities.return_value.operations = gp.GP_OPERATION_CAPTURE_IMAGE
+    camera.capture_preview.return_value = _camera_file((Path(__file__).parent / "../../assets/input_lores.jpg").read_bytes())
+    monkeypatch.setattr(gp, "Camera", lambda: camera)
+
+    with running_session(Gphoto2Driver(GroupCameraGphoto2())) as (session, loop):
+        assert loop.run(session.next_frame(None, None, 5.0), timeout=15).data
 
 
 @pytest.mark.parametrize(
@@ -188,6 +201,26 @@ def test_live_view_errors_reconnect_only_if_they_persist():
         assert driver.read_preview(1.0) is None
     with pytest.raises(RuntimeError):
         driver.read_preview(1.0)
+
+
+@pytest.mark.parametrize(("error", "reconnects"), [(gp.GP_ERROR, False), (gp.GP_ERROR_IO, True)])
+def test_failing_live_view_of_a_camera_not_known_to_have_one(error: int, reconnects: bool):
+    """reconnecting again and again would disturb the photos"""
+    driver = _driver(**{"capture_preview.side_effect": gp.GPhoto2Error(error)})
+    driver._preview_expected = False
+
+    for _ in range(driver.MAX_PREVIEW_FAILURES):
+        assert driver.read_preview(1.0) is None
+
+    if reconnects:
+        with pytest.raises(RuntimeError):
+            driver.read_preview(1.0)
+    else:
+        for _ in range(3):
+            assert driver.read_preview(1.0) is None
+        assert driver.stall_timeout == float("inf")
+        assert driver._camera
+        assert driver._camera.capture_preview.call_count == driver.MAX_PREVIEW_FAILURES + 1
 
 
 def test_jpeg_is_picked_if_raw_is_shot_too():

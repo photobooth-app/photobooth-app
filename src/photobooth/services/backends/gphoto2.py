@@ -46,6 +46,7 @@ class Gphoto2Driver(CameraDriver):
 
         self._camera: gp.Camera | None = None
         self._has_preview = True
+        self._preview_expected = True
         self._preview_failures = 0
         self._next_preview = 0.0
 
@@ -67,6 +68,7 @@ class Gphoto2Driver(CameraDriver):
         )
 
     def open(self):
+        self._has_preview = True
         self._preview_failures = 0
         self.stall_timeout = CameraDriver.stall_timeout
 
@@ -77,9 +79,10 @@ class Gphoto2Driver(CameraDriver):
             logger.debug("error occured, please check https://photobooth-app.org/help/faq#gphoto2-camera-found-but-no-access for troubleshooting.")
             raise ConnectionError(f"Could not connect to camera, error: {exc}") from exc
 
-        self._has_preview = bool(self._camera.get_abilities().operations & gp.GP_OPERATION_CAPTURE_PREVIEW)
-        if not self._has_preview:
-            self._no_live_view("not supported according to libgphoto2")
+        # only a hint: the live view works with some cameras that are not listed to have one, e.g. of Sony
+        self._preview_expected = bool(self._camera.get_abilities().operations & gp.GP_OPERATION_CAPTURE_PREVIEW)
+        if not self._preview_expected:
+            logger.info("the camera is not known to have a live view, trying anyway if asked for")
 
         self._configure(self._config.parameterset_device_init)
 
@@ -113,6 +116,7 @@ class Gphoto2Driver(CameraDriver):
             self._preview_failed(exc)
             return None
 
+        self._preview_expected = True
         self._preview_failures = 0
         self.stall_timeout = CameraDriver.stall_timeout
 
@@ -147,10 +151,12 @@ class Gphoto2Driver(CameraDriver):
             self._no_live_view(str(exc))
         else:
             self._preview_failures += 1
-            if self._preview_failures > self.MAX_PREVIEW_FAILURES:
+            if self._preview_failures <= self.MAX_PREVIEW_FAILURES:
+                logger.warning(f"error capturing frame from DSLR: {exc}")
+            elif self._preview_expected or exc.code in CONNECTION_ERRORS:
                 raise RuntimeError(f"Error communicating with the camera: {exc}") from exc
-
-            logger.warning(f"error capturing frame from DSLR: {exc}")
+            else:
+                self._no_live_view(str(exc))
 
         time.sleep(self.ERROR_PAUSE)
 
@@ -159,6 +165,8 @@ class Gphoto2Driver(CameraDriver):
         if self.stall_timeout != math.inf:
             logger.warning(f"the camera has no live view: {reason}")
             self.stall_timeout = math.inf
+
+        self._has_preview = self._preview_expected  # no need to try again if libgphoto2 does not know of one either
 
     def _capture_error(self, message: str, exc: gp.GPhoto2Error) -> Exception:
         """only this photo failed, or the camera needs to be connected again"""

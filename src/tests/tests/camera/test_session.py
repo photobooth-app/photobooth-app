@@ -370,17 +370,50 @@ def test_other_views_do_not_hide_a_stalled_live_view():
         assert session.stats().preview_fps == 0
 
 
-def test_photos_can_be_taken_without_streaming():
-    """a camera used for photos only must not start its live view for them"""
-    driver = FakeDriver()
+@pytest.mark.parametrize(("idle_timeout", "mode"), [(10, "standby"), (None, "still")])
+def test_photos_can_be_taken_without_streaming(idle_timeout: float | None, mode: str):
+    """a camera used for photos only must not start its live view for them, and goes to standby only if enabled"""
+    driver = FakeDriver(idle_timeout)
     driver.stream_for_stills = False
     with running_session(driver) as (session, loop):
         session.prepare_still()
-        _capture(session, loop)
+        for _ in range(2):
+            _capture(session, loop)
+            assert wait_until(lambda: session.stats().mode == mode)
 
-        assert wait_until(lambda: driver.calls[-2:] == ["capture", "STANDBY"])
         time.sleep(0.05)
+        assert session.stats().mode == mode
+        assert driver.calls[-1] == ("STANDBY" if idle_timeout else "capture")
         assert driver.reads == 0
+
+        session.request_mode(Mode.STANDBY)  # always possible if asked for
+        assert wait_until(lambda: session.stats().mode == "standby")
+
+
+def test_countdown_prepares_a_camera_without_streaming():
+    driver = FakeDriver(idle_timeout=10)
+    driver.stream_for_stills = False
+    with running_session(driver) as (session, _):
+        session.PREPARE_HOLD = 0.2
+        assert wait_until(lambda: session.stats().mode == "standby")
+        session.prepare_still()
+
+        assert wait_until(lambda: session.stats().mode == "still")
+        # no photo follows
+        assert wait_until(lambda: session.stats().mode == "standby")
+        assert "PREVIEW" not in driver.calls
+
+
+def test_camera_ready_for_photos_is_configured_again_after_a_reconnect():
+    driver = FakeDriver()
+    driver.stream_for_stills = False
+    with running_session(driver) as (session, loop):
+        _capture(session, loop)
+        assert wait_until(lambda: session.stats().mode == "still")
+        session.reconnect()
+
+        assert wait_until(lambda: driver.calls[-3:] == ["close", "open", "STILL"])
+        assert session._interrupted_since is None  # the next interruption has its full grace period
 
 
 def test_live_view_goes_on_after_a_photo_without_streaming_for_stills():

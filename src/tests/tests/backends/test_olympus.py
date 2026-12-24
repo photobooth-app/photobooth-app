@@ -180,6 +180,13 @@ def test_failed_commands_reconnect_the_camera(failure: str, fake: FakeOlympus):
         loop.run(session.capture_still(None), timeout=20).unlink()
 
 
+def test_spaces_around_the_address_are_ignored(fake: FakeOlympus):
+    camera = olympus.Camera(f" {fake.address} ")
+
+    assert camera.URL_PREFIX == f"http://{fake.address}/"
+    assert camera.HEADERS["Host"] == fake.address
+
+
 def test_unreachable_camera():
     driver = OlympusDriver(GroupCameraOlympus(device_ip="127.0.0.1:1"))
 

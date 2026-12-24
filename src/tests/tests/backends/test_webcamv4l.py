@@ -128,6 +128,25 @@ def test_still_without_valid_frame_fails(monkeypatch: pytest.MonkeyPatch):
         driver.capture_still(0)
 
 
+def test_flushing_many_frames_is_no_timeout(monkeypatch: pytest.MonkeyPatch):
+    """a slow camera needs longer to deliver all of them than a valid frame may take"""
+    driver = _driver(monkeypatch, _FakeCapture(), flush_number_frames_after_switch=20)
+    driver.STILL_READ_TIMEOUT = 0.05  # a frame every 5 ms
+    driver.set_mode(Mode.STILL)
+
+    assert driver.capture_still(0).to_jpeg().endswith(b"frame 21")
+
+
+def test_camera_not_counting_its_frames_times_out(monkeypatch: pytest.MonkeyPatch):
+    driver = _driver(monkeypatch, _FakeCapture())
+    driver.STILL_READ_TIMEOUT = 0.05
+    monkeypatch.setattr(driver, "_next_frame", lambda timeout: _FakeFrame(frame_nb=0, flags=BufferFlag(0)))
+    driver.set_mode(Mode.STILL)
+
+    with pytest.raises(TimeoutError):
+        driver.capture_still(0)
+
+
 def test_standby_stops_the_stream(monkeypatch: pytest.MonkeyPatch):
     capture = _FakeCapture()
     driver = _driver(monkeypatch, capture)
