@@ -21,9 +21,15 @@ First off, thanks for taking the time to contribute! ❤️ All types of contrib
 
 ## Help Translate the App
 
-We use Crowdin’s automated pre-translation and need your help to proofread and improve it.
+We use Crowdin’s automated pre-translation and need your help to proofread and improve it. The texts are split into three Crowdin projects:
 
-1. Visit the photobooth-app project on Crowdin.  
+| Crowdin project | Texts |
+| --- | --- |
+| [photobooth-frontend](https://crowdin.com/project/photobooth-frontend) | User interface: buttons, menus and dialogs |
+| [photobooth-app](https://crowdin.com/project/photobooth-app) | Titles, descriptions and messages of the configuration |
+| [photobooth-download](https://crowdin.com/project/photobooth-download) | Download page guests open from the QR code (sharepage) |
+
+1. Visit one of these projects on Crowdin.  
 2. Select your language and click **Translate** or **Proofread**.  
 3. Tackle untranslated or machine-translated strings and approve your fixes.  
 4. Once the language reaches 100% translated and proofread, it ships in the next release.  
