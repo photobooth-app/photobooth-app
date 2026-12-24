@@ -665,7 +665,7 @@
   "filter_ai_restyler.provider.description": "Anbieter für den Stilwechsel.",
   "filter_ai_restyler.provider.label": "Anbieter",
   "filter_ai_restyler.provider.title": "Anbieter",
-  "filter_ai_restyler.styles.description": "Wenn du das Plugin deaktivierst oder einen Stil entfernst, behalten Aktionen den gewählten Stil und überspringen ihn, bis er wieder verfügbar ist.",
+  "filter_ai_restyler.styles.description": "Wenn du das Plugin deaktivierst oder einen Stil entfernst, behalten Aktionen den ausgewählten Stil und überspringen ihn, bis er wieder verfügbar ist.",
   "filter_ai_restyler.styles.label": "Stile",
   "filter_ai_restyler.styles.title": "Stile",
   "filter_pilgram2._label": "Pilgram2-Filter",
