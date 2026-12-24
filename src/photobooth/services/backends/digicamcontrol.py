@@ -96,7 +96,7 @@ class DigicamcontrolBackend(AbstractBackend):
             logger.debug("set preview mode successful")
 
     def setup_resource(self):
-        pass
+        super().setup_resource()
 
     def teardown_resource(self):
         # when stopping the backend also stop the livestream by following command.

@@ -213,6 +213,7 @@ class Picamera2Backend(AbstractBackend):
         return base
 
     def setup_resource(self):
+        super().setup_resource()
         if self._picamera2:
             logger.info("closing camera before starting to ensure it's available")
             self._picamera2.close()  # need to close camera so it can be used by other processes also (or be started again)

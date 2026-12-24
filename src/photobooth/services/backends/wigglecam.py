@@ -45,6 +45,7 @@ class WigglecamBackend(AbstractBackend):
         return self._config.index_cam_video
 
     def setup_resource(self):
+        super().setup_resource()
         expected_device_ids = self.expected_device_ids()
 
         if self._config.index_cam_stills not in expected_device_ids:

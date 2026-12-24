@@ -83,6 +83,7 @@ class VirtualCameraBackend(AbstractBackend):
                 time.sleep(1.0 / target_fps)
 
     def setup_resource(self):
+        super().setup_resource()
         with MetricsTimer(f"ensure unpacked demo video exists at {self.asset_extracted_folder}"):
             self.ensure_extracted(self.asset_file, self.asset_extracted_folder)
 

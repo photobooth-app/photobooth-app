@@ -137,6 +137,7 @@ class WebcamV4lBackend(AbstractBackend):
             return Device(device_text)
 
     def setup_resource(self):
+        super().setup_resource()
         self._device = self._get_device(self._config.device_identifier)
         self._device.open()
         self._capture = VideoCapture(self._device)

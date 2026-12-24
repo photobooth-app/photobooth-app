@@ -149,6 +149,7 @@ class Gphoto2Backend(AbstractBackend):
             raise RuntimeError(f"Cannot set '{name}' to '{value_new}'! Command ignored. Error: {exc}") from exc
 
     def setup_resource(self):
+        super().setup_resource()
         assert gp
 
         # try open cam. if fails it raises an exception and the supvervisor tries to restart.

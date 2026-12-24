@@ -77,7 +77,7 @@ class WebcamPyavBackend(AbstractBackend):
         pass
 
     def setup_resource(self):
-        pass
+        super().setup_resource()
 
     def teardown_resource(self):
         pass

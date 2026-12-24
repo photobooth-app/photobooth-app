@@ -391,9 +391,6 @@ class AbstractBackend(ResilientService, ABC):
             # neither stopped nor recovering, but failed permanently
             self._reject_requests(RuntimeError(f"{self} failed permanently"))
 
-    def _before_setup(self):
-        self._mode_machine.reinitialize()
-
     def _report_crash(self, exc: Exception):
         super()._report_crash(exc)
 
@@ -509,7 +506,9 @@ class AbstractBackend(ResilientService, ABC):
 
     @abstractmethod
     def setup_resource(self):
-        pass
+        """subclasses need to call super().setup_resource()"""
+        # setup runs on start and on each recovery, so init and mode settings have to be applied again.
+        self._mode_machine.reinitialize()
 
     @abstractmethod
     def teardown_resource(self):

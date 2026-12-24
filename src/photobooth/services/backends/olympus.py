@@ -443,6 +443,7 @@ class OlympusBackend(AbstractBackend):
     # Resource lifecycle (managed by ResilientService)
     # ------------------------------------------------------------------
     def setup_resource(self):
+        super().setup_resource()
         self._frame_queue = queue.SimpleQueue()
         if not self._receiver_orphaned:
             self._receiver = LiveViewReceiver(self._frame_queue)

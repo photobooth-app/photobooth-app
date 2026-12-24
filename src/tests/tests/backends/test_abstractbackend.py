@@ -27,7 +27,7 @@ class _DummyBackend(AbstractBackend):
         super().stop()
 
     def setup_resource(self):
-        pass
+        super().setup_resource()
 
     def teardown_resource(self):
         pass
