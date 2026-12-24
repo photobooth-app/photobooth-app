@@ -131,11 +131,9 @@ class WebcamPyavBackend(AbstractBackend):
 
                     continue
 
-                except av.error.ArgumentError as exc:
-                    # could be raised during decoding when the camera disconnects - this is not a permanent error then.
-                    raise RuntimeError(f"Error decoding camera frame! Error: {exc}") from exc
                 except Exception as exc:
-                    raise PermanentFault("Error decoding camera frame! Check the camera settings (device name, fps, resolution, ...)") from exc
+                    # not a PermanentFault: the camera may be unplugged or deliver a broken frame, so reopen it.
+                    raise RuntimeError(f"Error reading from camera! Check the camera settings (device name, fps, resolution, ...) {exc}") from exc
         finally:
             demuxer.close()
 
@@ -148,12 +146,9 @@ class WebcamPyavBackend(AbstractBackend):
         try:
             return packet.decode()[0]
 
-        except av.error.ArgumentError as exc:
-            # could be raised during decoding when the camera disconnects - this is not a permanent error then.
-            raise RuntimeError(f"Error decoding camera frame! Error: {exc}") from exc
         except Exception as exc:
             del packet
-            raise PermanentFault("Error decoding camera frame! Ensure the settings are correct (device name, fps, resolution, ...)") from exc
+            raise RuntimeError(f"Error decoding camera frame! Ensure the settings are correct (device name, fps, resolution, ...) {exc}") from exc
 
     @staticmethod
     def _target_preview_dimensions(width: int, height: int, reduce_factor: int) -> tuple[int, int]:

@@ -1,5 +1,7 @@
+import errno
 import io
 import logging
+import threading
 import weakref
 from collections.abc import Generator, Iterator
 from contextlib import closing
@@ -59,6 +61,89 @@ def test_frame_generator_closes_demuxer():
     assert demuxer.closed
     assert demuxer.packet_ref is not None
     assert demuxer.packet_ref() is None
+
+
+CAMERA_ERRORS = [
+    av.error.InvalidDataError(1094995529, "Invalid data found when processing input"),  # damaged mjpeg frame
+    av.error.OSError(errno.ENODEV, "No such device"),  # camera unplugged
+    av.error.ArgumentError(errno.EINVAL, "Invalid argument"),
+]
+
+
+@pytest.mark.parametrize("error", CAMERA_ERRORS)
+def test_read_error_is_recoverable(error: Exception):
+    def demux(input_stream):
+        raise error
+        yield
+
+    backend = WebcamPyavBackend(GroupCameraPyav())
+    packets = backend.frame_generator(cast(InputContainer, SimpleNamespace(demux=demux)), cast(av.VideoStream, object()))
+
+    # a RuntimeError restarts the backend, a PermanentFault would stop it for good
+    with pytest.raises(RuntimeError), closing(packets):
+        next(packets)
+
+
+@pytest.mark.parametrize("error", CAMERA_ERRORS)
+def test_decode_error_is_recoverable(error: Exception):
+    backend = WebcamPyavBackend(GroupCameraPyav())
+    packet = MagicMock()
+    packet.decode.side_effect = error
+
+    with pytest.raises(RuntimeError):
+        backend.decode_frame(packet)
+
+
+def test_rejected_frame_reopens_camera(monkeypatch: pytest.MonkeyPatch):
+    backend = WebcamPyavBackend(GroupCameraPyav(camera_standby_when_inactive=False))
+    backend._retry_delay = 0.01
+    backend._mode_machine.request_video()
+
+    fake_stream = SimpleNamespace(
+        codec_context=SimpleNamespace(
+            thread_type=None,
+            thread_count=None,
+            codec=SimpleNamespace(name="mjpeg"),
+            color_range=ColorRange.JPEG,
+            width=320,
+            height=240,
+            flush_buffers=MagicMock(),
+        )
+    )
+
+    class _RejectedPacket:
+        def decode(self):
+            raise CAMERA_ERRORS[0]
+
+    class _FakeDevice:
+        streams = SimpleNamespace(video=[fake_stream])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def demux(self, input_stream):
+            while True:
+                yield _RejectedPacket()
+
+    opened: list[bool] = []
+    reopened = threading.Event()
+
+    def fake_open(*args, **kwargs):
+        opened.append(True)
+        if len(opened) > 1:
+            reopened.set()
+        return _FakeDevice()
+
+    monkeypatch.setattr(av, "open", fake_open)
+
+    backend.start()
+    try:
+        assert reopened.wait(timeout=5), "camera was not opened again after a rejected frame"
+    finally:
+        backend.stop()
 
 
 @pytest.fixture(scope="module")

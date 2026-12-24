@@ -56,6 +56,9 @@ class QuietCrashReporter(CrashReporter):
 
 
 class ResilientService(ABC):
+    # max seconds to wait for the thread to end. A call into hardware may never return, that must not hang the app.
+    STOP_TIMEOUT: float = 10
+
     def __init__(
         self,
         retry_delay: int | float = 2,
@@ -176,8 +179,10 @@ class ResilientService(ABC):
             # the classes should therefore define a reasonable name and maybe additional information add there
             logger.debug(f"{self}-resilient service starting")
 
-            if self._thread and self._thread.is_alive():
-                self._thread.join(timeout=5)
+            if self._thread and self._thread.is_alive() and not self._stop_thread():
+                # clearing the stop event now would revive the blocked thread next to a new one
+                logger.error(f"{self}-resilient service not started because its previous thread is still blocked")
+                return
 
             self._stop_event.clear()
             self._thread = threading.Thread(name=self.__class__.__name__, target=self._run, daemon=True)
@@ -192,9 +197,7 @@ class ResilientService(ABC):
 
             logger.debug(f"{self}-resilient service shutting down")
 
-            assert self._thread
-            self._stop_event.set()
-            self._thread.join()
+            self._stop_thread()
             self._started = False
 
     def recover(self):
@@ -205,13 +208,26 @@ class ResilientService(ABC):
                 logger.warning("can only recover if service started previously")
                 return
 
-            if self._thread:
-                self._stop_event.set()
-                self._thread.join()
+            if self._thread and not self._stop_thread():
+                logger.error(f"{self}-resilient service cannot recover because its thread is still blocked")
+                self._started = False
+                return
 
             self._stop_event.clear()
             self._thread = threading.Thread(name=self.__class__.__name__, target=self._run, daemon=True)
             self._thread.start()
+
+    def _stop_thread(self) -> bool:
+        """Signal the thread to stop and wait for it. Returns False if it is still alive after STOP_TIMEOUT."""
+        assert self._thread
+        self._stop_event.set()
+        self._thread.join(timeout=self.STOP_TIMEOUT)
+
+        if not self._thread.is_alive():
+            return True
+
+        logger.critical(f"{self}-resilient service did not stop within {self.STOP_TIMEOUT}s, leaving the blocked thread behind")
+        return False
 
     def is_started(self):
         # resource is only foreseen to start, Thread(run) might not have been called once yet, same for setup_resource.
