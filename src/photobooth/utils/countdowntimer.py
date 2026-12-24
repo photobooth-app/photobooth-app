@@ -31,5 +31,14 @@ class CountdownTimer:
             self._duration = 0.0
             self._done_event.set()
 
+    def cancel(self):
+        """end a running countdown right away, waiting callers return."""
+        with self._lock:
+            if self._timer:
+                self._timer.cancel()
+            self._running = False
+            self._duration = 0.0
+            self._done_event.set()
+
     def wait_countdown_finished(self):
         self._done_event.wait()

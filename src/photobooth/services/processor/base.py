@@ -120,27 +120,32 @@ class JobModelBase(ABC, Generic[T]):
     def on_exit_approval(self, event: Event):
         """eval user / automated input got from transition"""
 
-        def remove_files(capture_set: CaptureSet):
-            for capture in capture_set.captures:
-                try:
-                    capture.filepath.unlink()
-                except Exception as exc:
-                    logger.warning(f"error removing file {exc}")
-
         if event == self._status_sm.next:
             logger.info("approved captureset")
 
         if event == self._status_sm.reject:
             logger.info("rejected captureset, remove last captureset")
             captureset = self._capture_sets.pop()
-            remove_files(captureset)
+            self._remove_files(captureset)
 
         if event == self._status_sm.abort:
             logger.info("abort job, remove all capturesets")
-            for captureset in self._capture_sets:
-                remove_files(captureset)
+            self.discard_captures()
 
-            self._capture_sets.clear()
+    @staticmethod
+    def _remove_files(capture_set: CaptureSet):
+        for capture in capture_set.captures:
+            try:
+                capture.filepath.unlink()
+            except Exception as exc:
+                logger.warning(f"error removing file {exc}")
+
+    def discard_captures(self):
+        """delete the files of all captures taken so far, used for aborted jobs."""
+        for captureset in self._capture_sets:
+            self._remove_files(captureset)
+
+        self._capture_sets.clear()
 
     @abstractmethod
     def on_enter_completed(self):
@@ -207,6 +212,9 @@ class JobModelBase(ABC, Generic[T]):
 
     def wait_countdown_finished(self):
         self._countdown_timer.wait_countdown_finished()
+
+    def cancel_countdown(self):
+        self._countdown_timer.cancel()
 
     def _move_capture_to_original(self, capture_to_process: Path, show_in_gallery: bool) -> Path:
         original_filenamepath = Path(f"{filename_str_time()}{'' if show_in_gallery else '_hidden'}").with_suffix(capture_to_process.suffix)

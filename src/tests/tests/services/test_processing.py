@@ -293,6 +293,69 @@ def test_video_abort_deletes_temp_recording(_container: Container):
     assert not recorded_path.exists()
 
 
+def test_stop_during_countdown_aborts_job(_container: Container, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(appconfig.actions.image[0].jobcontrol, "countdown_capture", 20)
+    number_of_images_before = _container.mediacollection_service.count()
+    service = _container.processing_service
+
+    service.trigger_action(appconfig.actions.image[0].id)
+    time.sleep(0.5)  # countdown running
+
+    try:
+        start = time.monotonic()
+        service.stop()
+
+        assert time.monotonic() - start < 5
+        assert not service.is_occupied()
+        assert _container.mediacollection_service.count() == number_of_images_before
+    finally:
+        service.start()
+
+
+def test_stop_during_approval_aborts_job_and_removes_captures(_container: Container, monkeypatch: pytest.MonkeyPatch):
+    action = appconfig.actions.collage[0]
+    monkeypatch.setattr(action.jobcontrol, "ask_approval_each_capture", True)
+    monkeypatch.setattr(action.jobcontrol, "approve_autoconfirm_timeout", 20)
+    number_of_images_before = _container.mediacollection_service.count()
+    service = _container.processing_service
+
+    service.trigger_action(action.id)
+    wait_for_user_input_requested()
+    jobmodel = service._workflow_jobmodel
+    assert jobmodel is not None
+    captured_path = jobmodel._capture_sets[0].captures[0].filepath
+
+    try:
+        service.stop()
+
+        assert not service.is_occupied()
+        assert not captured_path.exists()
+        assert _container.mediacollection_service.count() == number_of_images_before
+    finally:
+        service.start()
+
+
+def test_stop_while_recording_aborts_video(_container: Container, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(appconfig.actions.video[0].processing, "video_duration", 20)
+    number_of_images_before = _container.mediacollection_service.count()
+    service = _container.processing_service
+
+    service.trigger_action(appconfig.actions.video[0].id)
+    wait_for_user_input_requested()
+    jobmodel = service._workflow_jobmodel
+    assert jobmodel is not None
+    recorded_path = jobmodel._capture_sets[0].captures[0].filepath
+
+    try:
+        service.stop()
+
+        assert not service.is_occupied()
+        assert not recorded_path.exists()
+        assert _container.mediacollection_service.count() == number_of_images_before
+    finally:
+        service.start()
+
+
 def test_multicamera(_container: Container):
     fileformat_should = appconfig.mediaprocessing.fileformat_multicamera
     number_of_images_before = _container.mediacollection_service.count()

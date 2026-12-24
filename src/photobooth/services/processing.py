@@ -108,6 +108,8 @@ class FrontendNotifierEventHooks:
 
 
 class ProcessingService(BaseService):
+    _STOP_JOB_TIMEOUT = 30  # seconds to wait for a running job when the service is stopped
+
     def __init__(
         self,
         acquisition_service: AcquisitionService,
@@ -129,13 +131,41 @@ class ProcessingService(BaseService):
         self._external_cmd_queue: Queue[userEvents] = Queue(maxsize=1)
         self._external_cmd_required: threadingEvent = threadingEvent()
 
+        # set while the service is stopped, so jobs abort instead of waiting or taking more captures
+        self._stop_requested: threadingEvent = threadingEvent()
+
     def start(self):
         super().start()
+        self._stop_requested.clear()
         super().started()
 
     def stop(self):
         super().stop()
+        self._abort_running_job()
         super().stopped()
+
+    def _abort_running_job(self):
+        """abort a running job and wait until it is finished, so other services can be stopped safely afterwards."""
+        self._stop_requested.set()
+
+        thread = self._process_thread
+        if thread is None or not thread.is_alive():
+            return
+
+        logger.info("the service is stopped, abort the running job")
+
+        # wake up the job, whether it waits for the countdown or for user input
+        if jobmodel := self._workflow_jobmodel:
+            jobmodel.cancel_countdown()
+
+        try:
+            self.abort_process()
+        except UserInputNotRequestedError:
+            pass
+
+        thread.join(timeout=self._STOP_JOB_TIMEOUT)
+        if thread.is_alive():
+            logger.warning(f"the job did not finish within {self._STOP_JOB_TIMEOUT}s")
 
     def is_occupied(self) -> bool:
         return self._job_lock.locked()
@@ -152,6 +182,10 @@ class ProcessingService(BaseService):
         self._external_cmd_required.set()
 
         try:
+            # checked after requesting input, so a stop() at any time either is seen here or sends abort to the queue
+            if self._stop_requested.is_set():
+                return "abort"
+
             event = self._external_cmd_queue.get(block=True, timeout=timeout)
             logger.debug(f"user chose {event}")
         except Empty:
@@ -177,14 +211,22 @@ class ProcessingService(BaseService):
                     assert isinstance(self._workflow_jobmodel._configuration_set.jobcontrol, MultiImageJobControl)
 
                     event = self._request_user_input(timeout=self._workflow_jobmodel._configuration_set.jobcontrol.approve_autoconfirm_timeout)
-                    self._workflow_jobmodel._status_sm.send(event)
 
                 elif current_state == ProcessingMachine.capture and isinstance(self._workflow_jobmodel, JobModelVideo):
                     event = self._request_user_input(timeout=self._workflow_jobmodel._configuration_set.processing.video_duration)
                     event = event if event != "reject" else "next"  # force next if reject because reject is not an allowed transition
-                    self._workflow_jobmodel._status_sm.send(event)
                 else:
-                    self._workflow_jobmodel._status_sm.send("next")
+                    if current_state == ProcessingMachine.counting:
+                        self._workflow_jobmodel.wait_countdown_finished()  # cut short if the service is stopped
+
+                    # if stopping, do not take (more) captures. A job that has all its captures is finished, so no photo is lost.
+                    stop_here = self._stop_requested.is_set() and current_state in (ProcessingMachine.start, ProcessingMachine.counting)
+                    event = "abort" if stop_here else "next"
+
+                self._workflow_jobmodel._status_sm.send(event)
+
+                if event == "abort":
+                    self._workflow_jobmodel.discard_captures()
 
         except Exception as exc:
             logger.error(f"the job failed, error: {exc}", exc_info=exc)
