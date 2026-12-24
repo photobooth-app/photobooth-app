@@ -18,7 +18,6 @@ from .base import BaseService
 from .camera.base import Camera, UnavailableCamera
 from .camera.driver import CameraDriver, Mode
 from .camera.framehub import Frame
-from .camera.legacy import LegacyCamera
 from .camera.loop import CameraLoop
 from .camera.session import CameraSession
 from .config.config_id import ConfigId
@@ -67,7 +66,7 @@ class AcquisitionService(BaseService):
             if not cfg.enabled:
                 continue
 
-            camera = self._load_camera(cfg.backend_config, is_video_camera=cfg.id == self._video_id)
+            camera = self._load_camera(cfg.backend_config)
             try:
                 camera.start()
             except Exception as exc:  # one broken camera must not take down the others
@@ -101,17 +100,12 @@ class AcquisitionService(BaseService):
 
         super().stopped()
 
-    def _load_camera(self, backend_config, is_video_camera: bool) -> Camera:
+    def _load_camera(self, backend_config) -> Camera:
         assert self._loop
         name = backend_config.backend_type
 
         try:
-            device = self._import_backend(name)(backend_config)
-            if isinstance(device, CameraDriver):
-                return CameraSession(device, self._loop)
-
-            device.is_video_backend = is_video_camera
-            return LegacyCamera(device)
+            return CameraSession(self._import_backend(name)(backend_config), self._loop)
         except Exception as exc:
             logger.critical(f"could not load camera backend {name}: {exc}", exc_info=exc)
             return UnavailableCamera(name, exc)
@@ -136,7 +130,7 @@ class AcquisitionService(BaseService):
         Returns:
             _type_: _description_
         """
-        return {camera_id: dataclasses.asdict(camera.stats()) for camera_id, camera in self._cameras.items()}  # ty: ignore[invalid-argument-type]
+        return {camera_id: dataclasses.asdict(camera.stats()) for camera_id, camera in self._cameras.items()}
 
     def thrill_still(self):
         """called by job processor when a countdown for stills is started"""
@@ -268,11 +262,11 @@ class AcquisitionService(BaseService):
         self._recorder.stop_recording()
 
     @staticmethod
-    def _import_backend(backend: str):
-        # dynamic import of backend: a CameraDriver if ported already, an AbstractBackend otherwise
+    def _import_backend(backend: str) -> Callable[..., CameraDriver]:
+        # dynamic import of the backend's driver
 
         module_path = f".backends.{backend.lower()}"
         pkg = ".".join(__name__.split(".")[:-1])  # to allow relative imports
 
         module = import_module(module_path, package=pkg)
-        return getattr(module, f"{backend}Driver", None) or getattr(module, f"{backend}Backend")
+        return getattr(module, f"{backend}Driver")

@@ -19,7 +19,6 @@ from sqlalchemy.orm import Session
 from photobooth import PATH_CAMERA_ORIGINAL, PATH_PROCESSED
 from photobooth.database.database import engine
 from photobooth.database.models import Mediaitem, ShareLimits
-from photobooth.services.backends.abstractbackend import AbstractBackend
 from photobooth.services.camera.base import Camera
 from photobooth.services.camera.driver import CameraDriver
 from photobooth.services.camera.framehub import Frame
@@ -41,9 +40,9 @@ def wait_until(condition: Callable[[], bool], timeout: float = 2.0) -> bool:
     return True
 
 
-def block_until_device_is_running(backend: AbstractBackend | Camera):
+def block_until_device_is_running(camera: Camera):
     """Mostly used for testing to ensure the device is up."""
-    if not wait_until(backend.is_running, timeout=10):
+    if not wait_until(camera.is_running, timeout=10):
         raise RuntimeError("abort waiting for startup!")
 
 
@@ -77,27 +76,6 @@ def backdate_last_share(action_id: str, seconds: float):
     with Session(engine) as session, session.begin():
         limits = session.get_one(ShareLimits, action_id)
         limits.last_used_at -= timedelta(seconds=seconds)
-
-
-def get_images(backend: AbstractBackend, multicam_is_error: bool = False):
-    try:
-        with Image.open(backend.wait_for_still_file()) as img:
-            img.verify()
-    except Exception as exc:
-        raise AssertionError(f"backend did not return valid image bytes, {exc}") from exc
-
-    try:
-        with Image.open(io.BytesIO(backend.wait_for_lores_image())) as img:
-            img.verify()
-    except Exception as exc:
-        raise AssertionError(f"backend did not return valid image bytes, {exc}") from exc
-    try:
-        for path in backend.wait_for_multicam_files():
-            with Image.open(path) as img:
-                img.verify()
-    except Exception as exc:
-        if multicam_is_error:
-            raise AssertionError(f"backend did not return valid image bytes, {exc}") from exc
 
 
 def is_same(img1: Image.Image, img2: Image.Image):

@@ -157,6 +157,16 @@ def test_reconnects_after_error(error: Exception):
         assert session.stats().last_error
 
 
+def test_reconnected_camera_is_configured_again():
+    driver = FakeDriver()
+    with running_session(driver) as (session, loop):
+        _frame(session, loop)
+        driver.preview_errors = [RuntimeError("camera unplugged")]
+
+        assert wait_until(lambda: driver.calls.count("open") == 2)
+        assert wait_until(lambda: "PREVIEW" in driver.calls[driver.calls.index("close") :])
+
+
 def test_reconnects_until_the_camera_is_back():
     driver = FakeDriver()
     driver.open_errors = [RuntimeError("not there")] * 3

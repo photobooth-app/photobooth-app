@@ -59,8 +59,8 @@ class Camera(ABC):
     def is_running(self) -> bool: ...
 
     @abstractmethod
-    def stats(self) -> object:
-        """a dataclass instance"""
+    def stats(self) -> CameraStats:
+        """cameras may return a subclass with values of their own"""
 
 
 class UnavailableCamera(Camera):

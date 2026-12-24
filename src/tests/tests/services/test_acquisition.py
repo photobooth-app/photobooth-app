@@ -11,6 +11,7 @@ from PIL import Image
 
 from photobooth.appconfig import appconfig
 from photobooth.services.acquisition import AcquisitionService
+from photobooth.services.camera.base import Camera, CameraStats
 from photobooth.services.camera.session import CameraSession
 from photobooth.utils.exceptions import CameraUnavailable
 from tests.tests.util import block_until_device_is_running, wait_until
@@ -159,18 +160,19 @@ def test_running_backends_keep_their_assigned_roles(monkeypatch):
     cameras.backend_video_id = preview.id
     monkeypatch.setattr(appconfig, "cameras", cameras)
     service = AcquisitionService()
-    first, second = mock.MagicMock(), mock.MagicMock()
+    first, second = mock.MagicMock(spec=Camera), mock.MagicMock(spec=Camera)
+    first.name = second.name = "VirtualCamera"
     with (
-        patch.object(service, "_import_backend", return_value=mock.Mock(side_effect=[first, second])),
+        patch.object(service, "_load_camera", side_effect=[first, second]),
         patch("photobooth.services.acquisition.SoftwareVideoRecorder"),
     ):
         service.start()
     try:
         cameras.backend_video_id = still.id  # Saved without applying.
         service.next_frame_blocking()
-        second.wait_for_lores_image.assert_called_once_with(index_subdevice=None)
+        second.next_frame.assert_awaited_once_with(None, None, service.FRAME_TIMEOUT)
         service.next_frame_blocking(still.id, 1)
-        first.wait_for_lores_image.assert_called_once_with(index_subdevice=1)
+        first.next_frame.assert_awaited_once_with(1, None, service.FRAME_TIMEOUT)
         with pytest.raises(KeyError):
             service.get_camera(disabled.id)
     finally:
@@ -178,8 +180,6 @@ def test_running_backends_keep_their_assigned_roles(monkeypatch):
 
 
 def test_stats_keeps_multiple_backends_of_same_type(monkeypatch):
-    from photobooth.services.backends.abstractbackend import BackendStats
-
     cameras = appconfig.cameras.model_copy(deep=True)
     first_cfg = cameras.group_backends[0]
     second_cfg = first_cfg.model_copy(update={"id": "Virtual1"})
@@ -187,14 +187,13 @@ def test_stats_keeps_multiple_backends_of_same_type(monkeypatch):
     monkeypatch.setattr(appconfig, "cameras", cameras)
 
     service = AcquisitionService()
-    first, second = mock.MagicMock(), mock.MagicMock()
-    first.__str__.return_value = "VirtualCameraBackend"
-    second.__str__.return_value = "VirtualCameraBackend"
-    first.get_stats.return_value = BackendStats("VirtualCameraBackend", "video", 15)
-    second.get_stats.return_value = BackendStats("VirtualCameraBackend", "standby", 0)
+    first, second = mock.MagicMock(spec=Camera), mock.MagicMock(spec=Camera)
+    first.name = second.name = "VirtualCamera"
+    first.stats.return_value = CameraStats("VirtualCamera", "video", 15)
+    second.stats.return_value = CameraStats("VirtualCamera", "standby", 0)
 
     with (
-        patch.object(service, "_import_backend", return_value=mock.Mock(side_effect=[first, second])),
+        patch.object(service, "_load_camera", side_effect=[first, second]),
         patch("photobooth.services.acquisition.SoftwareVideoRecorder"),
     ):
         service.start()
