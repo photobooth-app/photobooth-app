@@ -8,7 +8,6 @@ out of the camera's buffer here and converted to JPEG by the encoder thread of t
 import io
 import logging
 import threading
-import time
 from dataclasses import asdict, dataclass
 from datetime import datetime
 
@@ -115,8 +114,6 @@ class Picamera2Driver(CameraDriver):
     file_prefix = "picamera2"
     FRAME_WAIT = 1.5  # e.g. out of CMA memory after switching the mode, the camera stops delivering
     CAPTURE_WAIT = 5.0  # seconds to wait for the frame of a photo
-    FOCUS_WAIT = 2.5  # seconds the autofocus gets after the camera was started
-    FOCUS_MIN = 0.5  # seconds until its state is reliable, the one from before the standby may still be reported
 
     def __init__(self, config: GroupCameraPicamera2):
         # the picture is flipped by libcamera already, there is nothing left to rotate
@@ -136,7 +133,6 @@ class Picamera2Driver(CameraDriver):
         self._encoder: MJPEGEncoder | None = None
         self._configurations: dict[Mode, dict] = {}
         self._running: Mode | None = None  # the configuration the camera runs with, None if stopped
-        self._started_at = 0.0
         self._frames = LatestFrame()
         self._metadata: dict = {}
 
@@ -204,7 +200,6 @@ class Picamera2Driver(CameraDriver):
     def capture_still(self, view: int) -> Picture:
         self._run(Mode.STILL)
         assert self._camera
-        self._wait_for_focus()
 
         request = self._camera.capture_request(wait=self.CAPTURE_WAIT)
         try:
@@ -247,7 +242,6 @@ class Picamera2Driver(CameraDriver):
         if self._running is None:
             self._camera.configure(self._configurations[mode])
             self._camera.start()
-            self._started_at = time.monotonic()
         else:
             self._camera.stop_encoder()
             # fails if picamera2 cannot allocate the buffers, the session opens the camera again
@@ -256,24 +250,6 @@ class Picamera2Driver(CameraDriver):
         self._running = mode
         self._frames.take(0)  # of the previous configuration
         self._camera.start_encoder(self._encoder, FileOutput(self._frames), quality=Quality[self._config.videostream_quality])
-
-    def _wait_for_focus(self):
-        """
-        The autofocus runs continuously, but starts over after a standby.
-        Usually it is done during the countdown already, only a photo right after the start needs to wait.
-        """
-        assert self._camera
-        if "AfMode" not in self._camera.camera_controls:
-            return
-
-        while (running := time.monotonic() - self._started_at) < self.FOCUS_WAIT:
-            state = self._camera.capture_metadata(wait=self.FRAME_WAIT).get("AfState")
-            if state is None:  # the tuning file of the camera has no autofocus algorithm
-                return
-            if running > self.FOCUS_MIN and state in (controls.AfStateEnum.Focused, controls.AfStateEnum.Failed):
-                return
-
-        logger.debug("the autofocus did not finish in time, taking the photo anyway")
 
     def _stop(self, camera: Picamera2):
         # https://github.com/raspberrypi/picamera2/issues/576
