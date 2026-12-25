@@ -9,6 +9,7 @@ How the web server behaves, read from its source (CameraControl.Core/Classes/Web
     - "/liveview.jpg" is the last picture of the live view, also long after it stopped. It is empty if there never was one.
     - "lastcaptured" is "-" from the trigger until the photo is stored, "?" if there was none yet, otherwise the name of the file.
     - the folder for a photo is read once it arrived from the camera (MainWindow.xaml.cs, PhotoCaptured), not when it was taken.
+      It is the one of the user's session, so it is set back after each photo.
     - only IPv4: with "localhost" every request tries IPv6 first and takes 2 seconds longer.
 """
 
@@ -112,6 +113,8 @@ class DigicamcontrolDriver(CameraDriver):
         self._waiting_since = 0.0  # for a new picture
         # folder of a photo given up on that may still arrive, and the time.monotonic it will not anymore
         self._pending_photo: tuple[Path, float] | None = None
+        self._user_folder = ""  # where digiCamControl stored photos before we changed it
+        self._folder_changed = False  # digiCamControl points to a folder of ours
 
     @classmethod
     def discover(cls) -> list[DiscoveredCamera]:
@@ -135,8 +138,11 @@ class DigicamcontrolDriver(CameraDriver):
 
         logger.info(f"cameras connected to digiCamControl: {self._check_camera()}")
         self._remove_late_files()
+        if not self._pending_photo:  # in case it could not be done earlier
+            self._restore_user_folder()
 
     def close(self):
+        self._restore_user_folder()  # even if a photo is still on its way, it goes to the user then
         client, self._client = self._client, None
         streaming, self._streaming = self._streaming, False
         if client:
@@ -157,6 +163,7 @@ class DigicamcontrolDriver(CameraDriver):
     def read_preview(self, timeout: float) -> Picture | None:
         assert self._client
 
+        self._settle_pending_photo()
         if self.stall_timeout == math.inf:  # given up
             time.sleep(self.POLL_INTERVAL)
             return None
@@ -225,6 +232,7 @@ class DigicamcontrolDriver(CameraDriver):
             return self._take_photo(folder)
         finally:
             if not self._pending_photo:  # otherwise it would be stored there
+                self._restore_user_folder()
                 shutil.rmtree(folder, ignore_errors=True)
 
     def _remove_late_files(self):
@@ -235,8 +243,45 @@ class DigicamcontrolDriver(CameraDriver):
             if folder.name != pending:
                 shutil.rmtree(folder, ignore_errors=True)
 
+    def _remember_user_folder(self):
+        """never one of ours, which digiCamControl still has if the app was killed during a photo"""
+        assert self._client
+        folder = Path(self._client.command("get", "session.folder"))
+        if folder.is_absolute() and not folder.name.startswith(f"{self.file_prefix}_"):  # an error would be a message
+            self._user_folder = str(folder)
+
+    def _restore_user_folder(self):
+        """
+        Otherwise photos taken by hand would be stored in our folder and removed with it.
+        A RAW arriving from now on is stored in the folder of the user as well.
+        """
+        if not (self._client and self._folder_changed and self._user_folder):
+            return
+
+        try:
+            response = self._client.command("set", "session.folder", self._user_folder)
+        except (requests.RequestException, ConnectionError) as exc:
+            response = str(exc)
+
+        if response == "OK":
+            self._folder_changed = False
+        else:
+            logger.warning(f"cannot set the folder of digiCamControl back to {self._user_folder}: {response}")
+
+    def _settle_pending_photo(self):
+        """a photo given up on arrived meanwhile or will not anymore, so our folder is not needed any longer"""
+        if not self._pending_photo:
+            return
+
+        folder, lost_after = self._pending_photo
+        if self._jpeg_in(folder) or time.monotonic() >= lost_after:
+            self._pending_photo = None
+            self._restore_user_folder()
+
     def _take_photo(self, folder: Path) -> bytes:
         assert self._client
+        self._remember_user_folder()
+        self._folder_changed = True
         response = self._client.command("set", "session.folder", str(folder))
         if response != "OK":
             raise CaptureFailed(f"digiCamControl did not accept the folder {folder}: {response}")

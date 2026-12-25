@@ -185,11 +185,81 @@ def test_late_raw_is_removed_before_the_next_photo(fake: FakeDigicamcontrol):
 
     driver.capture_still(0)
     assert wait_until(lambda: fake.last_captured == "DSC_0001.NEF")
-    assert list(Path(TMP_PATH).glob("digicamcontrol_*/*.NEF"))
-
-    fake.files = [("DSC_0002.JPG", jpeg("blue"))]
-    driver.capture_still(0)
+    assert (fake.user_folder / "DSC_0001.NEF").exists()  # the folder was set back before it arrived
     assert not _photo_folders()
+
+
+def test_folder_of_the_user_is_set_again_after_each_photo(fake: FakeDigicamcontrol):
+    driver = _opened(fake)
+
+    driver.capture_still(0)
+    assert fake.folder == fake.user_folder
+
+    fake.capture_error = "Unable to focus"
+    with pytest.raises(CaptureFailed):
+        driver.capture_still(0)
+    assert fake.folder == fake.user_folder
+
+    fake.capture_error = ""
+    fake.folder = changed = fake.user_folder / "another session"  # by the user, between two photos
+    driver.capture_still(0)
+    assert fake.folder == changed
+
+
+def test_folder_stays_until_a_late_photo_arrived(fake: FakeDigicamcontrol):
+    driver = _opened(fake)
+    driver.set_mode(Mode.PREVIEW)
+    driver.PHOTO_TIMEOUT = 0.3
+    fake.transfer_time = 1.0
+
+    with pytest.raises(CaptureFailed, match="stored no photo"):
+        driver.capture_still(0)
+    driver.read_preview(1)
+    assert fake.folder != fake.user_folder  # the photo is stored where the folder points once it arrives
+
+    assert wait_until(lambda: driver.read_preview(1) is not None and fake.folder == fake.user_folder)
+
+
+def test_closing_sets_the_folder_back_while_a_photo_is_on_its_way(fake: FakeDigicamcontrol):
+    driver = _opened(fake)
+    driver.PHOTO_TIMEOUT = 0.3
+    fake.transfer_time = 1.0
+    with pytest.raises(CaptureFailed, match="stored no photo"):
+        driver.capture_still(0)
+
+    driver.close()
+
+    assert fake.folder == fake.user_folder
+
+
+def test_folder_of_an_earlier_run_is_not_taken_for_the_users(fake: FakeDigicamcontrol):
+    fake.folder = left_behind = Path(TMP_PATH, "digicamcontrol_killed").resolve()
+    driver = _opened(fake)
+
+    driver.capture_still(0)
+
+    assert fake.folder != left_behind  # there is nothing to set it back to
+
+
+def test_folder_that_cannot_be_set_back_does_not_fail_the_photo(fake: FakeDigicamcontrol, caplog: pytest.LogCaptureFixture):
+    fake.refused_folder = fake.user_folder
+    driver = _opened(fake)
+
+    assert driver.capture_still(0)
+    assert "cannot set the folder of digiCamControl back" in caplog.text
+
+    fake.refused_folder = None
+    driver.close()  # tried again
+    assert fake.folder == fake.user_folder
+
+
+def test_closing_without_server_after_a_photo():
+    with FakeDigicamcontrol() as fake:
+        fake.refused_folder = fake.user_folder  # so there is still something to do when closing
+        driver = _opened(fake)
+        driver.capture_still(0)
+
+    driver.close()
 
 
 @pytest.mark.parametrize(

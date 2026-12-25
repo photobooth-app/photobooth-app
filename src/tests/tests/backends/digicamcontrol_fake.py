@@ -4,6 +4,7 @@ Written after its source code (WebServerModule.cs, CommandLineProcessor.cs), not
 """
 
 import io
+import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24,7 +25,10 @@ class FakeDigicamcontrol:
 
     def __init__(self):
         self.requests: list[str] = []  # slc and CMD, e.g. "capture" or "LiveViewWnd_Show"
-        self.folder: Path | None = None
+        self._user_folder = tempfile.TemporaryDirectory()
+        self.user_folder = Path(self._user_folder.name)  # where the user's session stores its photos
+        self.folder = self.user_folder
+        self.refused_folder: Path | None = None  # setting it is answered with an error
         self.last_captured = "?"
         self.live_view_picture = b""  # kept when the live view stops, as the real one does
         self.window_open = False
@@ -71,6 +75,7 @@ class FakeDigicamcontrol:
         self._server.server_close()
         for transfer in self._transfers:  # a file still on its way must not show up during the next test
             transfer.join()
+        self._user_folder.cleanup()
 
     def answer(self, path: str, query: dict[str, str]) -> bytes:
         if path == "/liveview.jpg":
@@ -102,7 +107,11 @@ class FakeDigicamcontrol:
             return "".join(f"{serial}\n" for serial in self.cameras)
         if (command, param1) == ("get", "lastcaptured"):
             return self.last_captured
+        if (command, param1) == ("get", "session.folder"):
+            return str(self.folder)
         if (command, param1) == ("set", "session.folder"):
+            if Path(param2) == self.refused_folder:
+                return "Could not set the folder"
             self.folder = Path(param2)
             return ""
         if command == "capture":
@@ -123,7 +132,6 @@ class FakeDigicamcontrol:
             time.sleep(transfer_time)
             # like the real one, the folder is read once the file arrived from the camera, not when it was taken
             folder = self.folder
-            assert folder
             folder.mkdir(exist_ok=True)
             (folder / name).write_bytes(data)
             self.last_captured = name
