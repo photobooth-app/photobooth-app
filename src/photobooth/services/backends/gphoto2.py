@@ -11,6 +11,7 @@ import gphoto2 as gp
 
 from ...utils.exceptions import CaptureFailed
 from ..camera.driver import CameraDriver, DiscoveredCamera, JpegPicture, Mode, Picture
+from ..camera.framerate import Framerate
 from ..config.groups.cameras import Gphoto2Parameters, GroupCameraGphoto2
 
 logger = logging.getLogger(__name__)
@@ -39,7 +40,6 @@ class Gphoto2Driver(CameraDriver):
     file_prefix = "gphoto2"
     # not every camera has a live view, so it runs only if asked for and never just because a photo was taken
     stream_for_stills = False
-    PREVIEW_FPS = 25  # faster hosts get "Camera Not Ready" from the camera and flood the logs
     MAX_PREVIEW_FAILURES = 10  # in a row, then the camera is connected again
     ERROR_PAUSE = 0.5  # seconds after an error, the camera tends to fail again if asked immediately
     MAX_EVENT_TIME = 10.0  # seconds to read the events of a photo
@@ -55,7 +55,7 @@ class Gphoto2Driver(CameraDriver):
         self._has_preview = True
         self._preview_expected = True
         self._preview_failures = 0
-        self._next_preview = 0.0
+        self._framerate = Framerate()
 
         logger.info(f"python-gphoto2: {gp.__version__}")
         logger.info(f"libgphoto2: {gp.gp_library_version(gp.GP_VERSION_VERBOSE)}")
@@ -138,8 +138,10 @@ class Gphoto2Driver(CameraDriver):
             time.sleep(self.ERROR_PAUSE)
             return None
 
-        time.sleep(max(0, self._next_preview - time.monotonic()))
-        self._next_preview = time.monotonic() + 1 / self.PREVIEW_FPS
+        # The camera delivers a picture whenever asked. Fast hosts like the Pi 5 ask too often,
+        # then it answers "Camera Not Ready" and floods the logs.
+        self._framerate.wait_until_fps(self._config.framerate)
+        self._framerate.add_frame()
 
         try:
             camera_file = self._camera.capture_preview()

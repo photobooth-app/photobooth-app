@@ -113,6 +113,8 @@
   "app.GroupCameraGphoto2.camera_standby_when_inactive.title": "Standby When Inactive",
   "app.GroupCameraGphoto2.camera_standby_when_inactive_time.description": "Seconds without a live preview request after which the camera goes into standby.",
   "app.GroupCameraGphoto2.camera_standby_when_inactive_time.title": "Standby Delay (s)",
+  "app.GroupCameraGphoto2.framerate.description": "How many live preview pictures per second are requested from the camera at most. Lower it to reduce the load, or if the camera reports 'Camera Not Ready' in the logs. Videos use the same pictures, so they get choppy at low values.",
+  "app.GroupCameraGphoto2.framerate.title": "Frame Rate",
   "app.GroupCameraGphoto2.orientation.description": "Choose the orientation of the camera. 0° is the default and changes nothing. The orientation is set in the EXIF data, so transformations are applied losslessly.",
   "app.GroupCameraGphoto2.orientation.title": "Orientation",
   "app.GroupCameraGphoto2.parameterset_device_init.title": "Parameters on Startup",

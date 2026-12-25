@@ -257,6 +257,31 @@ def test_live_view_pictures():
     assert picture.data == b"frame"
 
 
+@pytest.mark.parametrize(("camera_ms", "interval_ms"), [(30, 100), (150, 150)])
+def test_live_view_is_requested_at_the_configured_framerate(camera_ms: int, interval_ms: int, monkeypatch: pytest.MonkeyPatch):
+    now = 1_000_000_000  # ns
+    requested: list[int] = []
+
+    def sleep(seconds: float):
+        nonlocal now
+        now += round(seconds * 1e9)
+
+    def capture_preview():
+        requested.append(now)
+        sleep(camera_ms / 1000)
+        return _camera_file(b"frame")
+
+    monkeypatch.setattr("photobooth.services.camera.framerate.time", SimpleNamespace(monotonic_ns=lambda: now, sleep=sleep))
+    driver = _driver(**{"capture_preview.side_effect": capture_preview})
+    driver._config.framerate = 10
+
+    for _ in range(4):
+        assert driver.read_preview(1.0)
+
+    # a slow camera is not slowed down any further
+    assert [(b - a) / 1e6 for a, b in zip(requested, requested[1:], strict=False)] == pytest.approx([interval_ms] * 3)
+
+
 def test_live_view_errors_reconnect_only_if_they_persist():
     driver = _driver(**{"capture_preview.side_effect": gp.GPhoto2Error(gp.GP_ERROR_CAMERA_BUSY)})
 

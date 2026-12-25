@@ -187,6 +187,14 @@ class GroupCameraGphoto2(BaseModelCamera):
         description="Only needed to choose between several connected cameras. If empty, the first camera found is used.",
         json_schema_extra={"list_api": "/api/admin/enumerate/cameras/Gphoto2"},
     )
+    framerate: int = Field(
+        title="Frame Rate",
+        default=25,
+        ge=5,
+        le=25,
+        description="How many live preview pictures per second are requested from the camera at most. Lower it to reduce the load, or if the camera reports 'Camera Not Ready' in the logs. Videos use the same pictures, so they get choppy at low values.",
+        json_schema_extra={"ui_schema_extra": {"slider": True}, "computeIntense": True},
+    )
     parameterset_device_init: list[Gphoto2Parameters] = Field(
         title="Parameters on Startup",
         default=[
