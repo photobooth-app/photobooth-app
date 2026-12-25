@@ -1,12 +1,16 @@
 import logging
 import time
-from queue import Queue
-from unittest.mock import MagicMock
+from functools import partial
+from unittest.mock import MagicMock, call
 
 import pytest
+import serial
 
 from photobooth.plugins.wled import wled as wled_module
 from photobooth.plugins.wled.wled import Wled, WledConfig, WledPreset
+from photobooth.utils.backoff import Backoff
+
+from ..util import wait_until
 
 logger = logging.getLogger(name=None)
 
@@ -68,30 +72,37 @@ def test_device_init_closes_serial_on_timeout_and_non_wled(monkeypatch: pytest.M
         ws.device_init()
 
     fake_serial.close.assert_called_once()
-    assert ws._serial is None
 
     fake_serial2 = MagicMock()
     fake_serial2.readline.return_value = b"OTHER_SERIAL_DEVICE\n"
     monkeypatch.setattr(wled_module.serial, "Serial", MagicMock(return_value=fake_serial2))
-    assert ws.device_init() is False
+    with pytest.raises(OSError, match="could not initialize"):
+        ws.device_init()
     fake_serial2.close.assert_called_once()
-    assert ws._serial is None
 
 
-def test_teardown_clears_queue_and_serial():
+def test_reconnects_after_the_module_was_unplugged(monkeypatch: pytest.MonkeyPatch):
+    unplugged, replugged = MagicMock(), MagicMock()
+    unplugged.readline.return_value = replugged.readline.return_value = b"WLED 20250101\n"
+    unplugged.write.side_effect = [None, serial.SerialException("unplugged")]  # identify works, the first preset fails
+    monkeypatch.setattr(wled_module.serial, "Serial", MagicMock(side_effect=[unplugged, replugged]))
+    monkeypatch.setattr("photobooth.utils.resilientthread.Backoff", partial(Backoff, initial=0.01))
+
     ws = Wled()
-    fake_serial = MagicMock()
-    ws._serial = fake_serial
-    ws._queue = Queue(maxsize=3)
+    ws._config.common.enabled = True
+    ws._config.common.serial_port = "/dev/fake"
+    ws.start()
+    try:
+        standby = call(b'{"ps": 1}')
+        assert wait_until(lambda: standby in replugged.write.call_args_list)
+        unplugged.close.assert_called_once()
+        replugged.close.assert_not_called()
+    finally:
+        ws.stop()
 
-    ws.teardown_resource()
-
+    replugged.close.assert_called_once()
     assert ws._queue is None
-    assert ws._serial is None
-    fake_serial.cancel_read.assert_called_once()
-    fake_serial.close.assert_called_once()
-    # subsequent presets after teardown should be ignored silently
-    ws.send_preset(WledPreset.STANDBY)
+    ws.send_preset(WledPreset.STANDBY)  # ignored silently
 
 
 def test_stop_does_not_wait_long_for_next_preset(monkeypatch: pytest.MonkeyPatch):

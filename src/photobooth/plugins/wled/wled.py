@@ -2,13 +2,14 @@ import json
 import logging
 import threading
 import time
+from contextlib import closing
 from enum import Enum
 from queue import Empty, Full, Queue
 
 import serial
 from statemachine import Event, State
 
-from ...utils.resilientservice import ResilientService
+from ...utils.resilientthread import ResilientThread
 from .. import hookimpl
 from ..base_plugin import BasePlugin
 from .config import WledConfig
@@ -29,13 +30,13 @@ class WledPreset(Enum):
     THRILL_MULTICAM = 22
 
 
-class Wled(ResilientService, BasePlugin[WledConfig]):
+class Wled(BasePlugin[WledConfig]):
     def __init__(self):
         super().__init__()
 
         self._config: WledConfig = WledConfig()
 
-        self._serial: serial.Serial | None = None
+        self._thread: ResilientThread | None = None
         self._service_ready: threading.Event = threading.Event()
 
         # None means there is no wled service running that could process external triggers.
@@ -46,49 +47,30 @@ class Wled(ResilientService, BasePlugin[WledConfig]):
 
     @hookimpl
     def start(self):
-        """To start the resilient service"""
+        """To start the service"""
 
         if not self._config.common.enabled:
             logger.info("WledService disabled")
             return
 
-        # check for empty port fails here in start. that means resilientservice is not started
+        # check for empty port fails here in start. that means the service is not started
         # and there are no log messages permanently about the false config.
         # but maybe it's better to log this cyclic to show the user there is a mistake in the config?
         if not self._config.common.serial_port:
             logger.warning("WLED plugin enabled but given serial port is empty. Define a valid port!")
             return
 
-        super().start()
+        if not self._thread:
+            self._thread = ResilientThread(name=str(self), target=self._connect_and_serve)
+            self._thread.start()
 
     @hookimpl
     def stop(self):
-        """To stop the resilient service"""
+        """To stop the service"""
 
-        super().stop()
-
-    def setup_resource(self):
-        if not self.device_init():
-            raise OSError("the wled module could not initialize properly, checks logs and module.")
-
-        # add very little time to give wled module and serial connection everything is settled
-        self._stop_event.wait(0.2)
-
-        # on run always reset to start with a clear queue
-        self._queue = Queue(maxsize=3)
-
-        self.send_preset(WledPreset.STANDBY)
-
-    def teardown_resource(self):
-        self._service_ready.clear()
-
-        self._queue = None
-
-        if self._serial:
-            logger.info("cancel read if any and close port to WLED module")
-            self._serial.cancel_read()
-            self._serial.close()
-            self._serial = None
+        if self._thread:
+            self._thread.stop()
+            self._thread = None
 
     def wait_until_ready(self, timeout: float = 5) -> bool:
         return self._service_ready.wait(timeout=timeout)
@@ -137,16 +119,18 @@ class Wled(ResilientService, BasePlugin[WledConfig]):
     def send_preset(self, preset: WledPreset):
         # print(f"\n\n{preset.value} {preset.name}\n")
 
-        if not self._queue:
+        queue = self._queue  # read once, the service thread removes it if the module is lost
+        if queue is None:
             # no queue, request ignored.
             return
 
         try:
-            self._queue.put_nowait(preset)
+            queue.put_nowait(preset)
         except Full:
             logger.warning("the queue to send wled presets is full, maybe the service died?")
 
-    def device_init(self) -> bool:
+    def device_init(self) -> serial.Serial:
+        """open the port and make sure a WLED module answers on it"""
         try:
             ser = serial.Serial(
                 port=self._config.common.serial_port,
@@ -163,7 +147,6 @@ class Wled(ResilientService, BasePlugin[WledConfig]):
             logger.critical(f"failed to open WLED module, ESP flashed and correct serial port set in config? {exc}")
             raise RuntimeError(f"WLED module connection failed, error {exc}") from exc
 
-        wled_detected = False
         try:
             # ask WLED module for version (format: WLED YYYYMMDD)
             try:
@@ -187,31 +170,44 @@ class Wled(ResilientService, BasePlugin[WledConfig]):
                 raise RuntimeError("failed to identify WLED device, maybe wrong port chosen?") from exc
 
             logger.info(f"WLED detected: {'yes' if wled_detected else 'no'}, version response: {wled_response}")
+
+            if not wled_detected:
+                raise OSError("the wled module could not initialize properly, checks logs and module.")
         except Exception:
             ser.close()
             raise
 
-        if not wled_detected:
-            ser.close()
-            return False
+        return ser
 
-        self._serial = ser
-        return True
+    def _connect_and_serve(self, thread: ResilientThread):
+        with closing(self.device_init()) as port:
+            thread.connected()
+            self._serve(port, thread)
 
-    def run_service(self):
-        assert self._serial
-        assert self._queue
+    def _serve(self, port: serial.Serial, thread: ResilientThread):
+        # add very little time to give wled module and serial connection everything is settled
+        thread.wait(0.2)
 
-        self._service_ready.set()
+        # on run always reset to start with a clear queue
+        queue = self._queue = Queue(maxsize=3)
 
-        while not self._stop_event.is_set():
-            try:
-                preset = self._queue.get(timeout=0.2)
-            except Empty:
-                continue
+        try:
+            self.send_preset(WledPreset.STANDBY)
+            self._service_ready.set()
 
-            self._serial.write(json.dumps({"ps": preset.value}).encode())
+            while not thread.stopped():
+                try:
+                    preset = queue.get(timeout=0.2)
+                except Empty:
+                    continue
 
-            # add a small delay after every write so wled can settle and on fast changes the LED effect is at least
-            # visible for a short time.
-            time.sleep(0.25)
+                port.write(json.dumps({"ps": preset.value}).encode())
+
+                # add a small delay after every write so wled can settle and on fast changes the LED effect is at least
+                # visible for a short time.
+                time.sleep(0.25)
+        finally:
+            # a thread left behind must not take away the queue of its successor
+            if self._queue is queue:
+                self._service_ready.clear()
+                self._queue = None

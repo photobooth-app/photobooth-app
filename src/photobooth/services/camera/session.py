@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from ...utils.backoff import Backoff
 from ...utils.exceptions import BackendNotRunning, CameraBusy, CameraConfigError, CameraUnavailable, CaptureFailed
 from .base import Camera, CameraStats
 from .driver import CameraDriver, Mode, Picture
@@ -96,6 +97,7 @@ class CameraSession(Camera):
 
         self._loop = loop
         # created on start
+        self.backoff: Backoff
         self._host: DriverHost
         self._hub: FrameHub
         self._still_encoder: StillEncoder
@@ -148,6 +150,7 @@ class CameraSession(Camera):
 
     async def _start(self):
         self._hub = FrameHub(self.driver.num_views)
+        self.backoff = Backoff(self.RETRY_DELAY, self.MAX_RETRY_DELAY, self.STABLE_AFTER)
         self._mode = None
         self._last_demand = None
         self._ready_until = 0.0
@@ -296,14 +299,11 @@ class CameraSession(Camera):
         self._pending = None
 
     async def _run(self):
-        attempt = 0
-
         while True:
-            connected_since: float | None = None
             try:
                 self._set_state(State.CONNECTING)
                 await self._call(self.driver.open)
-                connected_since = time.monotonic()
+                self.backoff.connected()
                 self._state = State.RUNNING
                 self._mode = None
                 await self._serve()
@@ -324,15 +324,11 @@ class CameraSession(Camera):
             self._broken_pictures.clear()
             self._fault = None
             self._mode = None
-            # before closing, which may take long as well
-            if connected_since is not None and time.monotonic() - connected_since > self.STABLE_AFTER:
-                attempt = 0
+            # before closing, which may take long and must not count as time of a working connection
+            delay = self.backoff.next_delay()
             await self._close_driver()
 
-            attempt += 1
-            delay = min(self.RETRY_DELAY * 2 ** (attempt - 1), self.MAX_RETRY_DELAY)
-
-            logger.warning(f"{self} failed (attempt {attempt}), trying again in {delay}s")
+            logger.warning(f"{self} failed (attempt {self.backoff.attempts}), trying again in {delay}s")
             await asyncio.sleep(delay)
 
     async def _close_driver(self):

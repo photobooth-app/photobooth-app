@@ -16,45 +16,49 @@ import httpx2
 from rclone_api.api import RcloneApi
 
 from ...services.mediacollection.database import Database
-from ...utils.resilientservice import QuietCrashReporter, ResilientService
-from ...utils.stoppablethread import StoppableThread
+from ...utils.resilientthread import ResilientThread
 
 logger = logging.getLogger(__name__)
 
 API_PHP = "api.php"
 
 
-class ShareOnDemandService(ResilientService):
+class ShareOnDemandService:
     def __init__(self, rclone: RcloneApi, remote_name: str, remote_subdir: str, baseurl: str, apikey: str):
 
         # objects
 
         self._mediacollection_db: Database = Database()
-        self._worker_thread: StoppableThread | None = None
+        self._thread: ResilientThread | None = None
 
         self.rclone: RcloneApi = rclone
         self.remote_name: str = remote_name
         self.remote_subdir: str = remote_subdir
         self.baseurl: str = baseurl
         self.apikey: str = apikey
-        self.poll_every: int = 1
+        self.poll_every: float = 1
 
         self.shareservice_api_php_url = baseurl.rstrip("/") + "/" + API_PHP
         self.operational_flag = Event()
-
-        super().__init__(crash_reporter=QuietCrashReporter(self.__class__.__name__))
 
     def __str__(self):
         return f"{self.__class__.__name__}"
 
     def start(self):
+        if self._thread:
+            return
+
         self.operational_flag.clear()
-        super().start()
+        self._thread = ResilientThread(name=self.__class__.__name__, target=self._publish_and_poll)
+        self._thread.start()
         logger.debug(f"{self.__class__.__name__} started using endpoint baseurl {self.baseurl}.")
 
     def stop(self):
         self.operational_flag.clear()
-        super().stop()
+
+        if self._thread:
+            self._thread.stop()
+            self._thread = None
 
     def _is_online(self) -> bool:
         try:
@@ -112,9 +116,7 @@ class ShareOnDemandService(ResilientService):
 
         return download_portal_url + quote(mediaitem_url, safe="")
 
-    def setup_resource(self):
-        """setup the resource right before run_service logic"""
-
+    def _publish_and_poll(self, thread: ResilientThread):
         logger.info("starting ShareOnDemand worker_thread")
 
         if not self._is_online():
@@ -123,107 +125,105 @@ class ShareOnDemandService(ResilientService):
         self._copy_frontend_to_remote()
 
         self.operational_flag.set()
+        thread.connected()
 
-    def teardown_resource(self):
-        """tear down the resource right after run_service logic and in case of crashes"""
-
-    def run_service(self):
-        """service logic to be run when the service is started"""
-
-        # outer while loop: connect to uploadqueue-stream
-        while not self._stop_event.is_set():
-            queue_response = None
-
-            try:
-                queue_response = httpx2.post(
-                    self.shareservice_api_php_url,
-                    data={"action": "getpendingjob", "apikey": self.apikey},
-                    timeout=httpx2.Timeout(5),
-                )
-
-                queue_response.raise_for_status()
-
-                decoded_queue = queue_response.json()
-
-                # logger.debug(f"server message: {decoded_queue}")
-
-            except json.JSONDecodeError:
-                logger.error(
-                    f"webserver response from webserver malformed. please check qr shareservice url, "
-                    f"webserver setup and webserver's logs."
-                    f"URL trying to connect is {self.shareservice_api_php_url}, response is: "
-                    f"{queue_response.text if queue_response else 'unknown'}"
-                )
-                raise
-            except httpx2.TimeoutException as exc:
-                logger.warning(f"timeout connecting to service: {exc}")
-                raise
-            except httpx2.HTTPStatusError as exc:
-                logger.error(f"server error code {exc.response.status_code} for req URL {exc.request.url}: {exc.response.text}")
-
-                raise
-
-            except Exception as exc:
-                logger.error(f"unknown error occured: {exc}")
-                raise
-
-            upload_id: str | None = decoded_queue.get("id", None)
-            if upload_id:
-                # valid job check whether pending and upload
-                logger.debug(f"got upload job, id {upload_id}")
-
-                # ACK senden
-                httpx2.post(
-                    self.shareservice_api_php_url,
-                    data={"action": "accept", "apikey": self.apikey, "id": upload_id},
-                    timeout=5,
-                )
-
-                # set the file to be uploaded
-                request_upload_file = {}
-                file_handle = None
-                try:
-                    mediaitem_id = UUID(upload_id.split("_", maxsplit=1)[0])
-                    mediaitem_to_upload = self._mediacollection_db.get_item(mediaitem_id)
-                    logger.info(f"Uploading {mediaitem_to_upload}")
-
-                    file_handle = open(mediaitem_to_upload.processed, "rb")
-                    request_upload_file = {"upload_file": file_handle}
-                except Exception as exc:
-                    logger.error(f"Mediaitem not found, error: {exc}. Sending upload request to api.php anyway to signal failure")
-
-                ## send request
-                start_time = time.time()
-                r_upload = None
-
-                try:
-                    r_upload = httpx2.post(
-                        self.shareservice_api_php_url,
-                        files=request_upload_file,
-                        data={"action": "upload", "apikey": self.apikey, "id": upload_id},
-                        timeout=9,
-                        # follow_redirects=False,
-                    )
-                    r_upload.raise_for_status()
-
-                except httpx2.HTTPStatusError as exc:
-                    logger.warning(f"upload failed {exc.response.status_code}: {exc.response.text}")
-                    # try again?
-                except Exception as exc:
-                    logger.warning(f"upload failed, err: {exc}")
-                    # try again?
-                else:
-                    logger.debug(f"upload took {round((time.time() - start_time), 2)}s, answer from server: {r_upload.text}")
-                finally:
-                    if file_handle is not None:
-                        file_handle.close()
-
-            elif decoded_queue.get("ping", None):
-                pass
-
-            else:
-                logger.error(f"invalid queue message, ignore: {decoded_queue}")
-
-            self._stop_event.wait(self.poll_every)
+        # any error leaves the loop: the frontend is published again before polling goes on
+        while not thread.stopped():
+            self._handle_next_job()
+            thread.wait(self.poll_every)
 
         logger.info("leaving shareservice workerthread")
+
+    def _handle_next_job(self):
+        """ask the server for a requested file and upload it. Raises if the server cannot be reached."""
+        queue_response = None
+
+        try:
+            queue_response = httpx2.post(
+                self.shareservice_api_php_url,
+                data={"action": "getpendingjob", "apikey": self.apikey},
+                timeout=httpx2.Timeout(5),
+            )
+
+            queue_response.raise_for_status()
+
+            decoded_queue = queue_response.json()
+
+            # logger.debug(f"server message: {decoded_queue}")
+
+        except json.JSONDecodeError:
+            logger.error(
+                f"webserver response from webserver malformed. please check qr shareservice url, "
+                f"webserver setup and webserver's logs."
+                f"URL trying to connect is {self.shareservice_api_php_url}, response is: "
+                f"{queue_response.text if queue_response else 'unknown'}"
+            )
+            raise
+        except httpx2.TimeoutException as exc:
+            logger.warning(f"timeout connecting to service: {exc}")
+            raise
+        except httpx2.HTTPStatusError as exc:
+            logger.error(f"server error code {exc.response.status_code} for req URL {exc.request.url}: {exc.response.text}")
+
+            raise
+
+        except Exception as exc:
+            logger.error(f"unknown error occured: {exc}")
+            raise
+
+        upload_id: str | None = decoded_queue.get("id", None)
+        if upload_id:
+            # valid job check whether pending and upload
+            logger.debug(f"got upload job, id {upload_id}")
+
+            # ACK senden
+            httpx2.post(
+                self.shareservice_api_php_url,
+                data={"action": "accept", "apikey": self.apikey, "id": upload_id},
+                timeout=5,
+            )
+
+            # set the file to be uploaded
+            request_upload_file = {}
+            file_handle = None
+            try:
+                mediaitem_id = UUID(upload_id.split("_", maxsplit=1)[0])
+                mediaitem_to_upload = self._mediacollection_db.get_item(mediaitem_id)
+                logger.info(f"Uploading {mediaitem_to_upload}")
+
+                file_handle = open(mediaitem_to_upload.processed, "rb")
+                request_upload_file = {"upload_file": file_handle}
+            except Exception as exc:
+                logger.error(f"Mediaitem not found, error: {exc}. Sending upload request to api.php anyway to signal failure")
+
+            ## send request
+            start_time = time.time()
+            r_upload = None
+
+            try:
+                r_upload = httpx2.post(
+                    self.shareservice_api_php_url,
+                    files=request_upload_file,
+                    data={"action": "upload", "apikey": self.apikey, "id": upload_id},
+                    timeout=9,
+                    # follow_redirects=False,
+                )
+                r_upload.raise_for_status()
+
+            except httpx2.HTTPStatusError as exc:
+                logger.warning(f"upload failed {exc.response.status_code}: {exc.response.text}")
+                # try again?
+            except Exception as exc:
+                logger.warning(f"upload failed, err: {exc}")
+                # try again?
+            else:
+                logger.debug(f"upload took {round((time.time() - start_time), 2)}s, answer from server: {r_upload.text}")
+            finally:
+                if file_handle is not None:
+                    file_handle.close()
+
+        elif decoded_queue.get("ping", None):
+            pass
+
+        else:
+            logger.error(f"invalid queue message, ignore: {decoded_queue}")

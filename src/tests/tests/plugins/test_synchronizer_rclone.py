@@ -1,10 +1,12 @@
 import time
+from functools import partial
 from pathlib import Path, PureWindowsPath
 from threading import Event
 from typing import cast
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
+import httpx2
 import pytest
 
 from photobooth.plugins.synchronizer.config import OndemandShareConfig, RemoteConfig, ShareConfig, SynchronizerConfig
@@ -13,6 +15,7 @@ from photobooth.plugins.synchronizer.regular_synchronizer import ThreadedRegular
 from photobooth.plugins.synchronizer.shareondemand import ShareOnDemandService
 from photobooth.plugins.synchronizer.synchronizer import Synchronizer
 from photobooth.plugins.synchronizer.types import CopyOperation, DeleteOperation, TaskDelete
+from photobooth.utils.backoff import Backoff
 
 
 @pytest.fixture(scope="function")
@@ -125,14 +128,43 @@ def test_shareondemand_revision_changes_url_and_upload_id(tmp_path: Path):
     def post(_url, *, data, **_kwargs):
         if data["action"] == "getpendingjob":
             return queue_response
-        if data["action"] == "upload":
-            service._stop_event.set()
         return MagicMock()
 
     with patch("photobooth.plugins.synchronizer.shareondemand.httpx2.post", side_effect=post):
-        service.run_service()
+        service._handle_next_job()
 
     service._mediacollection_db.get_item.assert_called_once_with(identifier)
+
+
+def test_shareondemand_publishes_again_and_keeps_polling_after_an_error():
+    rclone = MagicMock()
+    service = ShareOnDemandService(rclone, "remote:", "sub", "https://example.test/share", "key")
+    service.poll_every = 0.01
+    polls: list[str] = []
+    recovered = Event()
+
+    def post(_url, *, data, **_kwargs):
+        polls.append(data["action"])
+        if len(polls) == 1:
+            raise httpx2.ConnectError("network down")
+        recovered.set()
+        response = MagicMock()
+        response.json.return_value = {"ping": True}
+        return response
+
+    module = "photobooth.plugins.synchronizer.shareondemand"
+    with (
+        patch(f"{module}.httpx2.post", side_effect=post),
+        patch("photobooth.utils.resilientthread.Backoff", partial(Backoff, initial=0.01)),
+        patch.object(service, "_is_online", return_value=True),
+    ):
+        service.start()
+        try:
+            assert recovered.wait(3)
+        finally:
+            service.stop()
+
+    assert rclone.copyfile.call_count == 4  # api.php and index.html, twice
 
 
 def test_shareondemand_default_apikey_entropy():

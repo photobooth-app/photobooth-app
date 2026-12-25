@@ -227,7 +227,7 @@ def test_backoff_starts_over_after_a_working_connection():
     driver = FakeDriver()
     driver.open_errors = [RuntimeError("not there")] * 3
     with patch("photobooth.services.camera.session.asyncio.sleep", record), running_session(driver, retry_delay=4) as (session, loop):
-        session.STABLE_AFTER = 0.1
+        session.backoff.stable_after = 0.1
         _frame(session, loop)
         time.sleep(0.2)
 
@@ -466,7 +466,7 @@ def test_only_broken_pictures_are_no_expected_interruption():
 
     driver = FakeDriver()
     with running_session(driver, retry_delay=0.1) as (session, loop):
-        session.MAX_RETRY_DELAY = 0.1
+        session.backoff.maximum = 0.1
         session.INTERRUPTION_GRACE = 0.3
         _frame(session, loop)
         driver.picture = Broken
