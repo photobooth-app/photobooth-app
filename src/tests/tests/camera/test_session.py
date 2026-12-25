@@ -194,25 +194,26 @@ def test_backoff_doubles_up_to_the_maximum():
 
 
 def test_backoff_keeps_growing_if_failing_takes_long():
-    """the time it takes a camera to fail does not count as working connection"""
+    """the time it takes to close a lost camera does not count as working connection"""
     clock = [1000.0]
     delays: list[float] = []
     sleep = asyncio.sleep
 
     class SlowlyFailing(FakeDriver):
-        def open(self):
-            clock[0] += 30
-            super().open()
+        def close(self):
+            clock[0] += 60  # longer than a connection needs to be considered stable
+            super().close()
 
     async def record(delay, *args, **kwargs):
         delays.append(delay)
         await sleep(0)
 
     driver = SlowlyFailing()
-    driver.open_errors = [RuntimeError("not there")] * 5
-    with patch("photobooth.services.camera.session.time", SimpleNamespace(monotonic=lambda: clock[0])):
+    driver.preview_errors = [RuntimeError("cable pulled")] * 5
+    with patch("photobooth.utils.backoff.time", SimpleNamespace(monotonic=lambda: clock[0])):
         with patch("photobooth.services.camera.session.asyncio.sleep", record), running_session(driver, retry_delay=4) as (session, _):
-            assert wait_until(session.is_running)
+            session.request_mode(Mode.PREVIEW)
+            assert wait_until(lambda: len(delays) >= 5)
 
     assert delays[:5] == [4, 8, 16, 20, 20]
 
