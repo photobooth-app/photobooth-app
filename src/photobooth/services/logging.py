@@ -154,6 +154,7 @@ class LoggingService(BaseService):
             "PIL",
             "multipart",
             "requests",
+            "charset_normalizer",
             "urllib3",
             "urllib3_future",
             "pynng",

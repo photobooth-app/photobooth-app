@@ -75,6 +75,8 @@ class DigicamcontrolClient:
     def _get(self, path: str, timeout: float | None = None) -> requests.Response:
         response = self._session.get(f"{self._base_url}{path}", timeout=timeout or self._timeout)
         response.raise_for_status()
+        # if not told, requests guesses the encoding from every answer and logs that each time
+        response.encoding = response.encoding or "utf-8"
 
         return response
 
@@ -127,9 +129,7 @@ class DigicamcontrolDriver(CameraDriver):
         self._client = DigicamcontrolClient(self._config.base_url)
 
         logger.info(f"cameras connected to digiCamControl: {self._check_camera()}")
-
-        for folder in Path(TMP_PATH).glob(f"{self.file_prefix}_*/"):  # files that arrived too late
-            shutil.rmtree(folder, ignore_errors=True)
+        self._remove_late_files()
 
     def close(self):
         client, self._client = self._client, None
@@ -180,6 +180,8 @@ class DigicamcontrolDriver(CameraDriver):
         return None
 
     def capture_still(self, view: int) -> Picture:
+        self._remove_late_files()
+
         # a folder for each photo: whatever is stored there belongs to this photo and not to an earlier one.
         # Not made by tempfile, on Windows only the current user could write to it.
         folder = Path(TMP_PATH, f"{self.file_prefix}_{uuid4().hex}").resolve()
@@ -192,6 +194,11 @@ class DigicamcontrolDriver(CameraDriver):
         finally:
             shutil.rmtree(folder, ignore_errors=True)
             self._waiting_since = time.monotonic()  # there is no live view during a photo
+
+    def _remove_late_files(self):
+        """A file stored after its photo was returned, e.g. the RAW of RAW+JPEG, brings the folder back."""
+        for folder in Path(TMP_PATH).glob(f"{self.file_prefix}_*/"):
+            shutil.rmtree(folder, ignore_errors=True)
 
     def _take_photo(self, folder: Path) -> bytes:
         assert self._client

@@ -157,6 +157,15 @@ def test_camera_without_live_view_still_takes_photos(fake: FakeDigicamcontrol):
     assert driver.stall_timeout < math.inf
 
 
+def test_answers_are_read_without_guessing_the_encoding(fake: FakeDigicamcontrol, caplog: pytest.LogCaptureFixture):
+    client = DigicamcontrolClient(fake.url)
+    with caplog.at_level(logging.DEBUG, logger="charset_normalizer"):
+        assert client.cameras() == ["1234567"]
+    client.close()
+
+    assert not [record for record in caplog.records if record.name == "charset_normalizer"]
+
+
 @pytest.mark.parametrize("raw_first", [True, False])
 def test_raw_and_jpeg(fake: FakeDigicamcontrol, raw_first: bool):
     photo = jpeg("red", (320, 240))
@@ -167,6 +176,20 @@ def test_raw_and_jpeg(fake: FakeDigicamcontrol, raw_first: bool):
 
     assert isinstance(picture, JpegPicture)
     assert picture.data == photo
+
+
+def test_late_raw_is_removed_before_the_next_photo(fake: FakeDigicamcontrol):
+    fake.files = [("DSC_0001.JPG", jpeg("red")), ("DSC_0001.NEF", b"raw")]
+    fake.transfer_time = 0.3  # the photo is returned before the RAW arrives
+    driver = _opened(fake)
+
+    driver.capture_still(0)
+    assert wait_until(lambda: fake.last_captured == "DSC_0001.NEF")
+    assert list(Path(TMP_PATH).glob("digicamcontrol_*/*.NEF"))
+
+    fake.files = [("DSC_0002.JPG", jpeg("blue"))]
+    driver.capture_still(0)
+    assert not _photo_folders()
 
 
 @pytest.mark.parametrize(

@@ -41,6 +41,7 @@ class FakeDigicamcontrol:
         self.window_command_time = 0.0
 
         self._frames = 0
+        self._transfers: list[threading.Thread] = []
         fake = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -68,6 +69,8 @@ class FakeDigicamcontrol:
     def __exit__(self, *args):
         self._server.shutdown()
         self._server.server_close()
+        for transfer in self._transfers:  # a file still on its way must not show up during the next test
+            transfer.join()
 
     def answer(self, path: str, query: dict[str, str]) -> bytes:
         if path == "/liveview.jpg":
@@ -108,7 +111,9 @@ class FakeDigicamcontrol:
             if self.capture_error:
                 return self.capture_error
             if self.cameras:
-                threading.Thread(target=self._transfer, args=(self.folder, self.files), daemon=True).start()
+                transfer = threading.Thread(target=self._transfer, args=(self.folder, self.files), daemon=True)
+                self._transfers.append(transfer)
+                transfer.start()
             return ""
 
         return f"Unknow parameter {command}"
