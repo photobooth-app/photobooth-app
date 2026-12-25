@@ -511,6 +511,44 @@ def test_failed_camera_is_no_expected_interruption():
         assert not session.is_interrupted()
 
 
+class SlowOpen(FakeDriver):
+    """connecting takes longer than a call should"""
+
+    call_timeout = 0.2
+
+    def __init__(self):
+        super().__init__()
+        self.release_open = threading.Event()
+
+    def open(self):
+        self.release_open.wait(5)
+        super().open()
+
+
+def test_camera_slow_to_connect_is_used():
+    driver = SlowOpen()
+    with running_session(driver) as (session, loop):
+        assert wait_until(lambda: session.stats().state == State.HUNG.value)
+        driver.release_open.set()
+
+        _frame(session, loop)
+        assert _capture(session, loop)
+        assert driver.calls.count("open") == 1
+        assert "close" not in driver.calls
+
+
+def test_camera_failing_late_to_connect_is_connected_again():
+    driver = SlowOpen()
+    driver.open_errors = [RuntimeError("no such device")]
+    with running_session(driver) as (session, loop):
+        assert wait_until(lambda: session.stats().state == State.HUNG.value)
+        driver.release_open.set()
+
+        _frame(session, loop)
+        assert driver.calls.count("open") == 2
+        assert "no such device" in str(session.stats().last_error)
+
+
 def test_hanging_close_keeps_the_state():
     release = threading.Event()
 

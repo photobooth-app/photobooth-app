@@ -357,7 +357,9 @@ class CameraSession(Camera):
             self._fail_requests(error)
             await asyncio.wait([future])  # no other call is possible before this one returned
             self._state = state
-            raise error
+            # a camera slow to connect works nevertheless, after any other call it is better to start over
+            if fn != self.driver.open:
+                raise error
 
         return future.result()
 
