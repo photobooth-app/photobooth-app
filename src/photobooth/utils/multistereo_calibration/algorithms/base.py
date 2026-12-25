@@ -57,6 +57,10 @@ class CalibrationBase(Generic[T]):
         # ensure dir exists
         dir.mkdir(parents=True, exist_ok=True)
 
+        # cameras that are not there anymore would be loaded as well
+        for file in dir.glob(self._filename("*")):
+            file.unlink()
+
         for cam_idx, calib_data in enumerate(self._caldataalign):
             calib_data.to_file(dir / self._filename(cam_idx))
 

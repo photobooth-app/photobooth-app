@@ -152,3 +152,17 @@ def test_compute_common_crop_rounds_inward():
 
     # Inward rounding crops to (1, 1, 99, 99) -> 98x98 with no black warped border pixels
     assert [img.size for img in aligned] == [(98, 98), (98, 98)]
+
+
+def test_calibration_util_save_with_fewer_cameras(tmp_path: Path):
+    """The files of cameras that are not there anymore must not stay, otherwise the number of images never fits again."""
+    calibrator = SimpleCalibrationUtil()
+    calibrator.identity_all(4, 100, 80)
+    calibrator.save_calibration_data(tmp_path)
+    calibrator.identity_all(3, 100, 80)
+    calibrator.save_calibration_data(tmp_path)
+
+    loaded = SimpleCalibrationUtil()
+    loaded.load_calibration_data(tmp_path)
+
+    assert len(loaded.align_all([Image.new("RGB", (100, 80)) for _ in range(3)], crop=True)) == 3
