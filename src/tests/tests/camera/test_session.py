@@ -1,6 +1,7 @@
 """CameraSession holds everything all cameras have in common, so it is tested once here with a fake driver."""
 
 import asyncio
+import errno
 import io
 import threading
 import time
@@ -732,3 +733,32 @@ def test_service_stop_ends_waiting_calls(_service_with_fake):
     assert isinstance(errors[0], BackendNotRunning)
     with pytest.raises(BackendNotRunning):
         service.next_frame_blocking()
+
+
+@pytest.mark.parametrize(
+    ("error", "photos"),
+    [
+        (OSError(errno.ENOSPC, "No space left on device"), 1),  # another photo could not be written either
+        (PermissionError(errno.EACCES, "Permission denied"), 1),
+        (ValueError("damaged"), 3),
+        (OSError("image file is truncated"), 3),  # how PIL tells about damaged data
+    ],
+)
+def test_only_damaged_pictures_are_taken_again(_service_with_fake, error: Exception, photos: int):
+    service, driver = _service_with_fake
+
+    class Failing(JpegPicture):
+        def save(self, path):
+            raise error
+
+    def capture_still(view: int) -> Picture:
+        driver.calls.append("capture")
+        return Failing(JPEG, view=view)
+
+    driver.capture_still = capture_still
+
+    with pytest.raises(RuntimeError) as failure:
+        service.capture_still_blocking()
+
+    assert isinstance(failure.value, CaptureFailed) == (photos > 1)
+    assert driver.calls.count("capture") == photos

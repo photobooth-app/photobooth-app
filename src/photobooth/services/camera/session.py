@@ -468,8 +468,13 @@ class CameraSession(Camera):
         errors = [result for result in results if isinstance(result, BaseException)]
 
         if errors:
-            logger.error(f"{self} cannot convert the photo: {errors[0]!r}")
-            request.fail(CaptureFailed(f"cannot convert the photo: {errors[0]!r}"))
+            # errors of the file system, e.g. a full disk, have an error number. Another photo could not be written either,
+            # anything else is about the data of this one, so taking it again may help.
+            unwritable = next((error for error in errors if isinstance(error, OSError) and error.errno is not None), None)
+            error = unwritable or errors[0]
+            logger.error(f"{self} cannot save the photo: {error!r}")
+            failure = RuntimeError if unwritable else CaptureFailed
+            request.fail(failure(f"cannot save the photo: {error!r}"))
 
         if request.is_open:
             request.future.set_result(paths)
