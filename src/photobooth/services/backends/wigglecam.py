@@ -51,10 +51,10 @@ class FrameTimes:
             self._latest[frame.device_id] = (frame, received)
             self._clock_offsets.setdefault(frame.device_id, deque(maxlen=8)).append(frame.sent - received)
 
-    def missing_nodes(self, now: int) -> list[int]:
+    def missing_nodes(self, now: int, max_age: int = MAX_AGE) -> list[int]:
         """nodes that do not deliver frames, now is a time.monotonic_ns"""
         with self._lock:
-            return [i for i in range(self._num_nodes) if i not in self._latest or now - self._latest[i][1] > self.MAX_AGE]
+            return [i for i in range(self._num_nodes) if i not in self._latest or now - self._latest[i][1] > max_age]
 
     def capture_after(self, now: int) -> int:
         """The nodes shall use the first frame that starts after the returned point in time. It is exposed after now, which is
@@ -136,7 +136,15 @@ class WigglecamDriver(CameraDriver):
             self._lores = self._subscriber(PORT_LORES, 1.0)
 
     def read_preview(self, timeout: float) -> Picture | None:
-        assert self._lores
+        assert self._lores and self._frames
+
+        # A node that lost power or network does not close its connections, so nng keeps waiting on them and only new sockets
+        # reach it again. The session notices that for the node of the live view, this is for the others. A node that did
+        # disconnect is left to nng, which connects it again while the live view goes on.
+        silent = self._frame_times.missing_nodes(time.monotonic_ns(), int(self.stall_timeout * 1e9))
+        if silent and len(self._frames.pipes) == self.num_views:
+            raise RuntimeError(f"the nodes {silent} seem connected but sent no frames for {self.stall_timeout:.0f}s")
+
         self._lores.recv_timeout = int(timeout * 1000)
 
         try:

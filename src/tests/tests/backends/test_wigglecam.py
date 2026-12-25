@@ -4,6 +4,7 @@ import sys
 import time
 import uuid
 from collections.abc import Generator
+from contextlib import nullcontext
 from unittest.mock import MagicMock
 
 import piexif
@@ -169,8 +170,29 @@ def test_unusable_preview_message_is_skipped(received):
     driver = WigglecamDriver(_config())
     driver._lores = MagicMock()
     driver._lores.recv.side_effect = [received]
+    driver._frames = MagicMock(pipes=[])
 
     assert driver.read_preview(1.0) is None
+
+
+@pytest.mark.parametrize(
+    ("connections", "expected"),
+    [
+        (2, pytest.raises(RuntimeError, match=r"nodes \[1\] seem connected")),  # pulled plug, only new sockets help
+        (1, nullcontext()),  # disconnected, nng connects the node again
+    ],
+)
+def test_silent_node(connections: int, expected):
+    driver = WigglecamDriver(_config())
+    driver._lores = MagicMock()
+    driver._lores.recv.side_effect = [pynng.exceptions.Timeout("timeout", 0)]
+    driver._frames = MagicMock(pipes=[MagicMock()] * connections)
+    now = time.monotonic_ns()
+    driver._frame_times.add(_frame(0, 0, 0), received=now)
+    driver._frame_times.add(_frame(1, 0, 0), received=now - int(2 * driver.stall_timeout * 1e9))
+
+    with expected:
+        assert driver.read_preview(1.0) is None
 
 
 MS = 1_000_000
