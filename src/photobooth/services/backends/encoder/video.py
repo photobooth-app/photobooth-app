@@ -12,7 +12,7 @@ import av.logging
 from PIL import Image, ImageOps
 
 from ....appconfig import appconfig
-from ....utils.exceptions import BackendNotRunning
+from ....utils.exceptions import RecordingFailed
 from ....utils.helper import filename_str_time
 from ....utils.stoppablethread import StoppableThread
 from ...camera.framehub import Frame
@@ -21,6 +21,10 @@ logger = logging.getLogger(__name__)
 
 # enables logging to the app's logging system, if not called, there is just nothing output at all and issues are hidden.
 av.logging.set_level(av.logging.INFO)
+
+
+class _RecorderThread(StoppableThread):
+    error: Exception | None = None  # why the video is of no use, raised when the recording is stopped
 
 
 class SoftwareVideoRecorder:
@@ -33,13 +37,14 @@ class SoftwareVideoRecorder:
     """
 
     ABORT_JOIN_TIMEOUT = 3.0  # max seconds to wait for the thread to end if the recording did not start
+    STOP_JOIN_TIMEOUT = 20.0  # finishing the file takes a moment, but a call never returning must not hang the job
 
     def __init__(self, next_frame: Callable[[int | None], Frame], name: str):
         """next_frame(after) returns a frame newer than the seq given, or the next one if None."""
         self._next_frame = next_frame
         self._name = name
 
-        self._thread: StoppableThread | None = None
+        self._thread: _RecorderThread | None = None
         self._output_filepath: Path | None = None
         self._lock = Lock()
         self._capture_started = Event()
@@ -56,7 +61,7 @@ class SoftwareVideoRecorder:
             self._output_filepath = output_filepath
             self._capture_started.clear()
 
-            thread = StoppableThread(
+            thread = _RecorderThread(
                 name="SoftVideoRec",
                 target=self._thread_fun,
                 args=(video_framerate, output_filepath),
@@ -73,18 +78,27 @@ class SoftwareVideoRecorder:
                 self._thread = None
                 self._output_filepath = None
                 output_filepath.unlink(missing_ok=True)
-                raise RuntimeError("the recording function did not start within timeout (2 seconds)")
+                raise RuntimeError("the recording function did not start within timeout (2 seconds)") from thread.error
 
         return output_filepath
 
     def stop_recording(self):
+        """Stop and finish the video. Raises RecordingFailed if the video is of no use."""
         with self._lock:
-            if self._thread:
-                self._thread.stop()
-                self._thread.join()
-
+            thread, self._thread = self._thread, None
             self._capture_started.clear()
-            self._thread = None
+
+            if thread is None:
+                return
+
+            thread.stop()
+            thread.join(timeout=self.STOP_JOIN_TIMEOUT)
+
+            if thread.is_alive():
+                raise RecordingFailed(f"the recorder did not finish the video within {self.STOP_JOIN_TIMEOUT}s")
+
+            if thread.error:
+                raise RecordingFailed(f"recording the video failed: {thread.error!r}") from thread.error
 
     @staticmethod
     def _decode_frame(frame_bytes: bytes) -> Image.Image:
@@ -93,7 +107,7 @@ class SoftwareVideoRecorder:
             return transposed.convert("RGB")
 
     def _thread_fun(self, video_framerate: int, output_filepath: Path):
-        thread = cast(StoppableThread, current_thread())
+        thread = cast(_RecorderThread, current_thread())
 
         logger.info("SoftwareVideoRecorder: start")
 
@@ -148,15 +162,8 @@ class SoftwareVideoRecorder:
                 self._capture_started.set()
 
                 while not thread.stopped():
-                    try:
-                        frame = self._next_frame(last_seq)
-                    except TimeoutError:
-                        logger.debug("SoftwareVideoRecorder: timeout waiting for lores frame, retrying")
-                        continue
-                    except BackendNotRunning:
-                        logger.info("SoftwareVideoRecorder: backend stopped, finish recording")
-                        break
-
+                    # no picture within the timeout or a stopped camera end the recording: the video would be of no use
+                    frame = self._next_frame(last_seq)
                     last_seq = frame.seq
 
                     pil_img = self._decode_frame(frame.data)
@@ -180,6 +187,6 @@ class SoftwareVideoRecorder:
                     container.mux(packet)
 
             logger.info("SoftwareVideoRecorder: finished")
-        finally:
-            if self._thread is thread:
-                self._thread = None
+        except Exception as exc:
+            thread.error = exc
+            logger.error(f"SoftwareVideoRecorder: recording failed: {exc!r}", exc_info=exc)

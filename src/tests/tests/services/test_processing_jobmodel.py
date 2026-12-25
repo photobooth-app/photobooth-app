@@ -3,15 +3,18 @@ import time
 from collections.abc import Generator
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
+from photobooth.appconfig import appconfig
 from photobooth.services.acquisition import AcquisitionService
 from photobooth.services.config.groups.actions import SingleImageConfigurationSet, SingleImageJobControl, SingleImageProcessing
 from photobooth.services.processor import base as processor_base
 from photobooth.services.processor.image import JobModelImage
 from photobooth.services.processor.models import Capture, CaptureSet
+from photobooth.services.processor.video import JobModelVideo
+from photobooth.utils.exceptions import RecordingFailed
 
 logger = logging.getLogger(name=None)
 
@@ -193,3 +196,16 @@ def test_jobmodel_start_count_bigger_offset(_acqs: AcquisitionService):
     actual_blocking_time = (end_time - start_time) - expected_blocking_time
 
     assert abs(actual_blocking_time) < (0.1)  # 0.1 is acceptable tolerance for any inaccuracies
+
+
+def test_abort_of_a_failed_recording_removes_the_file(tmp_path: Path):
+    acquisition_service = MagicMock()
+    acquisition_service.stop_recording.side_effect = RecordingFailed("incomplete")
+    job = JobModelVideo(appconfig.actions.video[0], acquisition_service)
+    recorded = tmp_path / "video.mp4"
+    recorded.touch()
+    job._capture_sets.append(CaptureSet([Capture(recorded)]))
+
+    job.on_exit_capture(job._status_sm.abort)  # aborting must not fail
+
+    assert not recorded.exists()

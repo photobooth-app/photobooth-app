@@ -10,9 +10,9 @@ import pytest
 from PIL import Image
 
 from photobooth.services.backends.encoder.video import SoftwareVideoRecorder
-from photobooth.utils.exceptions import BackendNotRunning
+from photobooth.utils.exceptions import BackendNotRunning, RecordingFailed
 
-from ..util import frame_source, wait_until
+from ..util import frame_source
 
 
 def _make_jpeg_bytes(size: tuple[int, int], orientation: int = 1) -> bytes:
@@ -65,8 +65,8 @@ def test_software_video_recorder_exif_transpose_odd_dims_and_timeout_recovery():
     def frames():
         nonlocal calls
         calls += 1
-        if calls == 3:
-            raise TimeoutError("transient drop")
+        if calls == 1:
+            raise TimeoutError("camera waking up")
         time.sleep(0.01)
         return jpeg
 
@@ -86,25 +86,77 @@ def test_software_video_recorder_exif_transpose_odd_dims_and_timeout_recovery():
         out_path.unlink(missing_ok=True)
 
 
-def test_recording_is_finished_properly_if_camera_stops(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
-    (tmp_path / "tmp").mkdir()
-    monkeypatch.chdir(tmp_path)
-    buffer = io.BytesIO()
-    Image.new("RGB", (32, 32)).save(buffer, format="JPEG")
-    frames = 0
-
-    def get_jpeg():
-        nonlocal frames
-        frames += 1
-        if frames > 10:
-            raise BackendNotRunning("stopped")
-        time.sleep(0.01)
-        return buffer.getvalue()
-
-    recorder = SoftwareVideoRecorder(frame_source(get_jpeg), "MockCamera")
-    file = recorder.start_recording(25)
-    assert wait_until(lambda: recorder._thread is None)
+def _record(recorder: SoftwareVideoRecorder, seconds: float):
+    recorder.start_recording(video_framerate=15)
+    time.sleep(seconds)
     recorder.stop_recording()
 
-    with av.open(file) as video:
-        assert len(list(video.decode(video=0))) == 8  # 2 of 10 are used to get in sync
+
+@pytest.fixture
+def _in_tmp_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    (tmp_path / "tmp").mkdir()
+    monkeypatch.chdir(tmp_path)
+
+
+@pytest.mark.usefixtures("_in_tmp_path")
+@pytest.mark.parametrize("dropout", [TimeoutError, BackendNotRunning])
+def test_recording_fails_if_the_camera_drops_out(dropout: type[Exception]):
+    jpeg = _make_jpeg_bytes((64, 48))
+    calls = 0
+
+    def get_jpeg():
+        nonlocal calls
+        calls += 1
+        if calls == 5:
+            raise dropout("camera lost")  # only once: a camera coming back does not save the video
+        time.sleep(0.02)
+        return jpeg
+
+    recorder = SoftwareVideoRecorder(frame_source(get_jpeg), "MockCamera")
+
+    with pytest.raises(RecordingFailed, match=dropout.__name__):
+        _record(recorder, 0.2)
+
+
+@pytest.mark.usefixtures("_in_tmp_path")
+def test_error_of_the_recorder_thread_fails_the_recording():
+    pictures = [_make_jpeg_bytes((64, 48))] * 5 + [b"broken"]
+
+    def get_jpeg():
+        time.sleep(0.02)
+        return pictures.pop(0)
+
+    recorder = SoftwareVideoRecorder(frame_source(get_jpeg), "MockCamera")
+
+    with pytest.raises(RecordingFailed, match="UnidentifiedImageError"):
+        _record(recorder, 0.3)
+
+
+@pytest.mark.usefixtures("_in_tmp_path")
+def test_hanging_recorder_fails_the_recording_and_the_next_one_works(monkeypatch: pytest.MonkeyPatch):
+    jpeg = _make_jpeg_bytes((64, 48))
+    hang, unblock = threading.Event(), threading.Event()
+
+    def get_jpeg():
+        if hang.is_set():
+            unblock.wait(timeout=5)
+        time.sleep(0.02)
+        return jpeg
+
+    recorder = SoftwareVideoRecorder(frame_source(get_jpeg), "MockCamera")
+    monkeypatch.setattr(recorder, "STOP_JOIN_TIMEOUT", 0.1)
+
+    recorder.start_recording(video_framerate=15)
+    hung_thread = recorder._thread
+    hang.set()
+    time.sleep(0.1)
+    try:
+        with pytest.raises(RecordingFailed, match="did not finish"):
+            recorder.stop_recording()
+
+        hang.clear()
+        _record(recorder, 0.2)
+    finally:
+        unblock.set()
+        assert hung_thread
+        hung_thread.join(timeout=5)

@@ -30,6 +30,10 @@ class BackendNotRunning(Exception):
     pass
 
 
+class RecordingFailed(RuntimeError):
+    """The video is of no use: the camera dropped out or the recording failed."""
+
+
 class CameraError(RuntimeError):
     pass
 

@@ -356,6 +356,35 @@ def test_stop_while_recording_aborts_video(_container: Container, monkeypatch: p
         service.start()
 
 
+def test_video_fails_if_camera_is_lost_while_recording(_container: Container, monkeypatch: pytest.MonkeyPatch):
+    number_of_images_before = _container.mediacollection_service.count()
+    next_frame = _container.acquisition_service.next_frame_blocking
+    lost_at = None
+
+    def camera_lost_shortly_after_start(**kwargs):
+        nonlocal lost_at
+        lost_at = lost_at or time.monotonic() + 0.3
+        if time.monotonic() < lost_at:
+            return next_frame(**kwargs)
+
+        time.sleep(0.1)
+        raise TimeoutError("camera lost")
+
+    monkeypatch.setattr(_container.acquisition_service, "next_frame_blocking", camera_lost_shortly_after_start)
+
+    _container.processing_service.trigger_action(appconfig.actions.video[0].id)
+    wait_for_user_input_requested()
+    jobmodel = _container.processing_service._workflow_jobmodel
+    assert jobmodel is not None
+    recorded_path = jobmodel._capture_sets[0].captures[0].filepath
+
+    _container.processing_service.wait_until_job_finished()
+
+    assert _container.mediacollection_service.count() == number_of_images_before
+    assert not recorded_path.exists()
+    assert not _container.processing_service.is_occupied()
+
+
 def test_multicamera(_container: Container):
     fileformat_should = appconfig.mediaprocessing.fileformat_multicamera
     number_of_images_before = _container.mediacollection_service.count()

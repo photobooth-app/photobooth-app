@@ -7,6 +7,7 @@ from statemachine import Event
 
 from ... import PATH_CAMERA_ORIGINAL, PATH_PROCESSED
 from ...database.models import Mediaitem
+from ...utils.exceptions import RecordingFailed
 from ...utils.helper import filename_str_time
 from ..acquisition import AcquisitionService
 from ..config.groups.actions import VideoConfigurationSet
@@ -54,17 +55,19 @@ class JobModelVideo(JobModelBase[VideoConfigurationSet]):
         self._capture_sets.append(captureset)
 
     def on_exit_capture(self, event: Event | None = None):
-        self._acquisition_service.stop_recording()  # blocks until video is written...
+        aborted = event == self._status_sm.abort
 
-        if event == self._status_sm.abort:
+        try:
+            self._acquisition_service.stop_recording()  # blocks until video is written...
+        except RecordingFailed as exc:
+            if not aborted:
+                self.discard_captures()
+                raise  # the job fails
+            logger.warning(f"the aborted recording failed anyway: {exc}")
+
+        if aborted:
             logger.info("abort video job, remove recorded temp files")
-            for captureset in self._capture_sets:
-                for capture in captureset.captures:
-                    try:
-                        capture.filepath.unlink(missing_ok=True)
-                    except Exception as exc:
-                        logger.warning(f"error removing aborted video file {exc}")
-            self._capture_sets.clear()
+            self.discard_captures()
             return
 
         logger.info(f"captureset {self._capture_sets} successful")
