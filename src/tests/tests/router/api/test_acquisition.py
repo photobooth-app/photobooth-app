@@ -235,20 +235,21 @@ def test_stream_selects_backend_by_id(mock_stream, client: TestClient):
 
 
 @pytest.mark.asyncio
-async def test_websocket_holds_last_frame_while_camera_is_interrupted():
+async def test_websocket_sends_no_outdated_frame_while_camera_is_interrupted():
     from photobooth.routers.api.acquisition import websocket_endpoint
 
+    new_frame = Frame(b"new", seq=2, timestamp=1.0)
     ws = mock.AsyncMock()
     ws.query_params = {}
     ws.receive_text.side_effect = ["ready", WebSocketDisconnect()]
 
     with (
-        patch("photobooth.services.acquisition.AcquisitionService.next_frame", side_effect=[DUMMY_FRAME, TimeoutError, TimeoutError, TimeoutError]),
+        patch("photobooth.services.acquisition.AcquisitionService.next_frame", side_effect=[DUMMY_FRAME, *[TimeoutError] * 6, new_frame]),
         patch("photobooth.services.acquisition.AcquisitionService.is_interrupted", return_value=True),
     ):
         await websocket_endpoint(ws)
 
-    assert ws.send_bytes.await_args_list == [mock.call(DUMMY_JPEG), mock.call(DUMMY_JPEG)]
+    assert ws.send_bytes.await_args_list == [mock.call(DUMMY_JPEG), mock.call(b"new")]
     ws.close.assert_not_awaited()
 
 

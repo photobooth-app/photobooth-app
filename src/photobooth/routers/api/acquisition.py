@@ -73,14 +73,11 @@ async def websocket_endpoint(websocket: WebSocket, backend_id: ConfigId | None =
                     logger.error(exc)
                     continue  # retry, but likely to fail and then exhaust the retry loop crit
 
-            # a still capture, mode switch or reconnect stops the live view for a while. keep the stream alive instead of
-            # closing the connection, the stream continues as soon as the camera delivers frames again.
-            interrupted = container.acquisition_service.is_interrupted(backend_id)
-            if interrupted and last_frame:
-                return last_frame.data  # still shown meanwhile
-
-            # opened during the interruption: there is nothing to show yet, so wait on. Other errors return immediately, no need to repeat them.
-            interrupted = interrupted and timed_out
+            # A still capture, mode switch or reconnect stops the live view for a while. Wait on instead of closing the connection,
+            # the stream continues as soon as the camera delivers frames again. The last frame is not sent again meanwhile, the client
+            # hides the live view if no frames arrive and would show the outdated one for a moment.
+            # Other errors return immediately, no need to repeat them.
+            interrupted = timed_out and container.acquisition_service.is_interrupted(backend_id)
 
         logger.error("failed to get frame after max retries, closing stream")
         sse_service.dispatch_event(SseEventTranslateableFrontendNotification(color="negative", message_key="acquisition.stream_error"))
