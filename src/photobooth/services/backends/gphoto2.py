@@ -36,13 +36,18 @@ def _connected_cameras() -> list[tuple[str, str]]:
     return [(cameras.get_name(index), cameras.get_value(index)) for index in range(cameras.count())]
 
 
+def _jpeg_of(files: list[tuple[str, str]]) -> tuple[str, str] | None:
+    return next((file for file in files if os.path.splitext(file[1])[1].lower() in (".jpg", ".jpeg")), None)
+
+
 class Gphoto2Driver(CameraDriver):
     file_prefix = "gphoto2"
     # not every camera has a live view, so it runs only if asked for and never just because a photo was taken
     stream_for_stills = False
     MAX_PREVIEW_FAILURES = 10  # in a row, then the camera is connected again
     ERROR_PAUSE = 0.5  # seconds after an error, the camera tends to fail again if asked immediately
-    MAX_EVENT_TIME = 10.0  # seconds to read the events of a photo
+    PHOTO_TIMEOUT = 6.0  # seconds from the trigger until the camera reports the photo. Shorter than capture_timeout, to tell the reason
+    MAX_DROP_TIME = 0.5  # seconds to get rid of older events, some cameras report something all the time
 
     def __init__(self, config: GroupCameraGphoto2):
         super().__init__(
@@ -160,6 +165,7 @@ class Gphoto2Driver(CameraDriver):
         assert self._camera
 
         try:
+            self._drop_old_events()
             self._camera.trigger_capture()
             captured_files = self._wait_for_files()
         except gp.GPhoto2Error as exc:
@@ -167,10 +173,12 @@ class Gphoto2Driver(CameraDriver):
 
         # in RAW+JPEG mode there are more files, in no guaranteed order
         logger.info(f"got {captured_files=}")
-        jpeg = next((file for file in captured_files if os.path.splitext(file[1])[1].lower() in (".jpg", ".jpeg")), None)
+        jpeg = _jpeg_of(captured_files)
         if not jpeg:
             time.sleep(self.ERROR_PAUSE)
-            raise CaptureFailed("no jpeg captured, shooting in raw-only mode?")
+            if captured_files:
+                raise CaptureFailed("no jpeg captured, shooting in raw-only mode?")
+            raise CaptureFailed(f"the camera delivered no photo within {self.PHOTO_TIMEOUT}s, maybe it found no focus")
 
         try:
             camera_file = self._camera.file_get(jpeg[0], jpeg[1], gp.GP_FILE_TYPE_NORMAL)
@@ -208,6 +216,19 @@ class Gphoto2Driver(CameraDriver):
 
         return exc if exc.code in CONNECTION_ERRORS else CaptureFailed(f"{message}: {exc}")
 
+    def _drop_old_events(self):
+        """A file the camera reported after we stopped waiting for it would be taken for the next photo."""
+        assert self._camera
+        deadline = time.monotonic() + self.MAX_DROP_TIME
+
+        while time.monotonic() < deadline:
+            event_type, event_data = self._camera.wait_for_event(10)
+
+            if event_type == gp.GP_EVENT_TIMEOUT:
+                return
+            if event_type == gp.GP_EVENT_FILE_ADDED:
+                logger.warning(f"ignoring {event_data.folder}/{event_data.name}, it is from before this photo")
+
     def _wait_for_files(self) -> list[tuple[str, str]]:
         """
         Folder and name of the files of the photo. The event queue needs to be emptied, otherwise the next capture might fail.
@@ -216,15 +237,19 @@ class Gphoto2Driver(CameraDriver):
         assert self._camera
 
         files: list[tuple[str, str]] = []
-        deadline = time.monotonic() + self.MAX_EVENT_TIME
+        deadline = time.monotonic() + self.PHOTO_TIMEOUT
 
-        while time.monotonic() < deadline:
-            event_type, event_data = self._camera.wait_for_event(2000)
+        while (remaining := deadline - time.monotonic()) > 0:
+            event_type, event_data = self._camera.wait_for_event(math.ceil(min(remaining, 2.0) * 1000))
 
-            if event_type in (gp.GP_EVENT_CAPTURE_COMPLETE, gp.GP_EVENT_TIMEOUT):
-                break
             if event_type == gp.GP_EVENT_FILE_ADDED:
                 files.append((event_data.folder, event_data.name))
+            elif event_type == gp.GP_EVENT_CAPTURE_COMPLETE:
+                break
+            # not every camera tells that it is done, 2s of silence after the JPEG do. Before the JPEG, silence only means
+            # it is busy, e.g. with a long exposure or storing the RAW.
+            elif event_type == gp.GP_EVENT_TIMEOUT and _jpeg_of(files):
+                break
 
         return files
 

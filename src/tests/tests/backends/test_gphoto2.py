@@ -229,6 +229,7 @@ def _driver(**camera_behavior) -> Gphoto2Driver:
     driver = Gphoto2Driver(GroupCameraGphoto2())
     driver.ERROR_PAUSE = 0
     camera = MagicMock()
+    camera.wait_for_event.return_value = (gp.GP_EVENT_TIMEOUT, None)
     camera.configure_mock(**camera_behavior)
     driver._camera = camera
 
@@ -242,10 +243,50 @@ def _camera_file(data: bytes) -> MagicMock:
     return camera_file
 
 
-def _files(*names: str) -> list:
-    events: list = [(gp.GP_EVENT_FILE_ADDED, SimpleNamespace(folder="/", name=name)) for name in names]
+SILENCE = (gp.GP_EVENT_TIMEOUT, None)
 
-    return [(gp.GP_EVENT_UNKNOWN, None), *events, (gp.GP_EVENT_CAPTURE_COMPLETE, None)]
+
+def _added(name: str) -> tuple:
+    return (gp.GP_EVENT_FILE_ADDED, SimpleNamespace(folder="/", name=name))
+
+
+def _files(*names: str) -> list:
+    """the events of a photo: nothing left over from before, then the files"""
+    return [SILENCE, (gp.GP_EVENT_UNKNOWN, None), *map(_added, names), (gp.GP_EVENT_CAPTURE_COMPLETE, None)]
+
+
+@pytest.mark.parametrize(
+    "events",
+    [
+        pytest.param([SILENCE, SILENCE, SILENCE, _added("image.jpg"), SILENCE], id="silent during a long exposure"),
+        pytest.param([SILENCE, _added("image.nef"), SILENCE, _added("image.jpg"), SILENCE], id="jpeg long after the raw"),
+        pytest.param(
+            [_added("earlier.jpg"), (gp.GP_EVENT_CAPTURE_COMPLETE, None), SILENCE, _added("image.jpg"), SILENCE],
+            id="photo of an earlier attempt left over",
+        ),
+    ],
+)
+def test_the_photo_of_this_trigger_is_taken(events: list):
+    driver = _driver(**{"wait_for_event.side_effect": events, "file_get.return_value": _camera_file(b"photo")})
+
+    picture = driver.capture_still(0)
+
+    assert isinstance(picture, JpegPicture)
+    assert driver._camera
+    assert driver._camera.file_get.call_args.args[:2] == ("/", "image.jpg")
+    driver._camera.trigger_capture.assert_called_once()
+
+
+@pytest.mark.parametrize("event", [SILENCE, (gp.GP_EVENT_UNKNOWN, None)], ids=["silent camera", "camera reporting all the time"])
+def test_camera_delivering_no_photo(event: tuple):
+    driver = _driver(**{"wait_for_event.return_value": event})
+    driver.PHOTO_TIMEOUT = driver.MAX_DROP_TIME = 0.05
+
+    with pytest.raises(CaptureFailed, match="no photo"):
+        driver.capture_still(0)
+
+    assert driver._camera
+    driver._camera.trigger_capture.assert_called_once()
 
 
 def test_live_view_pictures():
