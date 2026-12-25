@@ -69,6 +69,7 @@ def decode_packet(data: bytes, stream: StreamFormat) -> av.VideoFrame:
             decoder.pix_fmt = stream.pix_fmt
             decoder.codec_tag = stream.codec_tag
             decoder.extradata = stream.extradata
+            decoder.color_range = stream.color_range  # MJPEG tells its range itself
 
     try:
         # for the rawvideo types and the mjpeg type, the camera packets consist of always 1 frame.

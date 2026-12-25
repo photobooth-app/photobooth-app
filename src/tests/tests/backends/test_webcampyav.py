@@ -177,6 +177,21 @@ def test_pictures_are_converted(stream: StreamFormat, data: bytes):
             assert img.size == size
 
 
+@pytest.mark.parametrize(
+    ("color_range", "grays"),
+    [(ColorRange.JPEG, (16, 235)), (ColorRange.MPEG, (0, 255)), (ColorRange.UNSPECIFIED, (0, 255))],  # JPEG is the full range
+)
+def test_raw_pictures_keep_the_color_range(color_range: ColorRange, grays: tuple[int, int]):
+    stream = StreamFormat("rawvideo", 64, 48, "yuyv422", color_range, codec_tag="YUY2")
+
+    for luma, gray in zip((16, 235), grays, strict=True):
+        data = bytes([luma, 128]) * (64 * 48)
+
+        for picture in (PyavPreviewPicture(data, stream, reduce_factor=1), PyavRawStillPicture(data, stream)):
+            with Image.open(io.BytesIO(picture.to_jpeg())) as img:
+                assert img.convert("L").getpixel((32, 24)) == pytest.approx(gray, abs=3)
+
+
 def _raw_red_above_blue(layout: str) -> bytes:
     """64x48, the upper half is red, the lower half is blue"""
     rgb = np.zeros((48, 64, 3), dtype=np.uint8)
