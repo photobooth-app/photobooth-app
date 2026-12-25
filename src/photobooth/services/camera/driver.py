@@ -2,6 +2,7 @@
 
 import time
 from abc import ABC, abstractmethod
+from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -16,6 +17,12 @@ class Mode(Enum):
     PREVIEW = "video"
     STILL = "still"
     STANDBY = "standby"
+
+
+@dataclass(frozen=True)
+class DiscoveredCamera:
+    value: str  # what to enter in the settings to use the camera
+    label: str  # how people recognize it
 
 
 def device_timestamp(seconds: float) -> float:
@@ -77,6 +84,16 @@ class CameraDriver(ABC):
 
     def __str__(self):
         return self.__class__.__name__
+
+    @classmethod
+    def discover(cls) -> list[DiscoveredCamera]:
+        """
+        The connected cameras this driver can use, to suggest them in the settings and to choose one for the tests.
+
+        Unlike the other methods it is called from any thread, also while a camera is in use, which has to be found as well.
+        So only ask what is connected: do not start a stream, claim a device or change a setting.
+        """
+        return []
 
     @abstractmethod
     def open(self):

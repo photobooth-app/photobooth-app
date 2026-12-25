@@ -20,7 +20,7 @@ from picamera2.encoders import MJPEGEncoder, Quality  # type: ignore
 from picamera2.outputs import FileOutput  # type: ignore
 
 from ..camera.base import CameraStats
-from ..camera.driver import CameraDriver, JpegPicture, Mode, Picture
+from ..camera.driver import CameraDriver, DiscoveredCamera, JpegPicture, Mode, Picture
 from ..config.groups.cameras import GroupCameraPicamera2
 
 logger = logging.getLogger("app_picamera2")
@@ -138,6 +138,14 @@ class Picamera2Driver(CameraDriver):
 
     def __str__(self):
         return f"{self.__class__.__name__}:{self._config.camera_num}"
+
+    @classmethod
+    def discover(cls) -> list[DiscoveredCamera]:
+        return [
+            DiscoveredCamera(value=str(camera["Num"]), label=f"{camera['Model']} ({camera['Num']})")
+            for camera in Picamera2.global_camera_info()
+            if "/usb" not in camera["Id"]  # libcamera knows webcams too, but there are better backends for them
+        ]
 
     def open(self):
         tuning = None

@@ -6,13 +6,13 @@ import asyncio
 import dataclasses
 import logging
 from collections.abc import Awaitable, Callable
-from importlib import import_module
 from pathlib import Path
-from typing import TypeVar
+from typing import TypeVar, cast
 
 from ..appconfig import appconfig
 from ..plugins import pm as pluggy_pm
 from ..utils.exceptions import BackendNotRunning, CaptureFailed
+from .backends import load_driver
 from .backends.encoder.video import SoftwareVideoRecorder
 from .base import BaseService
 from .camera.base import Camera, UnavailableCamera
@@ -105,7 +105,8 @@ class AcquisitionService(BaseService):
         name = backend_config.backend_type
 
         try:
-            return CameraSession(self._import_backend(name)(backend_config), self._loop)
+            driver = cast(Callable[..., CameraDriver], load_driver(name))
+            return CameraSession(driver(backend_config), self._loop)
         except Exception as exc:
             logger.critical(f"could not load camera backend {name}: {exc}", exc_info=exc)
             return UnavailableCamera(name, exc)
@@ -260,13 +261,3 @@ class AcquisitionService(BaseService):
         pluggy_pm.hook.acq_after_shot()
 
         self._recorder.stop_recording()
-
-    @staticmethod
-    def _import_backend(backend: str) -> Callable[..., CameraDriver]:
-        # dynamic import of the backend's driver
-
-        module_path = f".backends.{backend.lower()}"
-        pkg = ".".join(__name__.split(".")[:-1])  # to allow relative imports
-
-        module = import_module(module_path, package=pkg)
-        return getattr(module, f"{backend}Driver")

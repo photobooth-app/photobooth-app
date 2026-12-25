@@ -13,6 +13,7 @@ import pytest
 from PIL import Image
 
 from photobooth.appconfig import appconfig
+from photobooth.services import acquisition
 from photobooth.services.acquisition import AcquisitionService
 from photobooth.services.camera.driver import CameraDriver, JpegPicture, Mode, Picture
 from photobooth.services.camera.session import CameraSession, State
@@ -607,7 +608,7 @@ def _service_with_fake(monkeypatch: pytest.MonkeyPatch):
     appconfig.cameras.retry_capture = 3
     driver = FakeDriver()
     service = AcquisitionService()
-    monkeypatch.setattr(service, "_import_backend", lambda name: lambda config: driver)
+    monkeypatch.setattr(acquisition, "load_driver", lambda name: lambda config: driver)
     service.start()
     yield service, driver
     service.stop()

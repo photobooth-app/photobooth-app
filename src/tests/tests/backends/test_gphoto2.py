@@ -75,6 +75,22 @@ def test_missing_live_view_does_not_disturb_photos(virtual_camera):
         loop.run(session.capture_still(None), timeout=15).unlink()
 
 
+def test_discover_while_taking_photos(virtual_camera):
+    """a camera in use is found as well, and does not mind"""
+    [camera] = Gphoto2Driver.discover()
+    driver = Gphoto2Driver(GroupCameraGphoto2(camera_model=camera.value))
+
+    with running_session(driver) as (session, loop):
+        photo = loop.submit(session.capture_still(None))
+        searches = 0
+        while not photo.done():
+            assert Gphoto2Driver.discover() == [camera]
+            searches += 1
+
+        assert searches
+        photo.result(timeout=0).unlink()
+
+
 def test_virtual_camera_settings(virtual_camera):
     config = GroupCameraGphoto2()
     config.parameterset_still.append(Gphoto2Parameters(name="iso", value="illegal"))
@@ -99,6 +115,53 @@ def test_no_camera_found(monkeypatch: pytest.MonkeyPatch):
     with pytest.raises(ConnectionError):
         driver.open()
     driver.close()
+
+
+def _connect(monkeypatch: pytest.MonkeyPatch, *cameras: tuple[str, str]) -> MagicMock:
+    """fake the cameras found by libgphoto2, returns the one the driver uses"""
+    found = MagicMock()
+    found.count.return_value = len(cameras)
+    found.get_name.side_effect = lambda index: cameras[index][0]
+    found.get_value.side_effect = lambda index: cameras[index][1]
+    camera = MagicMock()
+    camera_class = MagicMock(return_value=camera)
+    camera_class.autodetect.return_value = found
+    ports, abilities = MagicMock(), MagicMock()
+    ports.return_value.lookup_path.side_effect = ports.return_value.__getitem__.side_effect = lambda value: value
+    abilities.return_value.lookup_model.side_effect = abilities.return_value.__getitem__.side_effect = lambda value: value
+    monkeypatch.setattr(gp, "Camera", camera_class)
+    monkeypatch.setattr(gp, "PortInfoList", ports)
+    monkeypatch.setattr(gp, "CameraAbilitiesList", abilities)
+
+    return camera
+
+
+def test_configured_model_is_used(monkeypatch: pytest.MonkeyPatch):
+    camera = _connect(monkeypatch, ("Canon", "usb:001,004"), ("Nikon", "usb:001,007"))
+
+    Gphoto2Driver(GroupCameraGphoto2(camera_model="Nikon")).open()
+
+    camera.set_port_info.assert_called_once_with("usb:001,007")
+    camera.set_abilities.assert_called_once_with("Nikon")
+    camera.init.assert_called_once()
+
+
+def test_first_camera_is_used_if_no_model_is_configured(monkeypatch: pytest.MonkeyPatch):
+    camera = _connect(monkeypatch, ("Canon", "usb:001,004"))
+
+    Gphoto2Driver(GroupCameraGphoto2()).open()
+
+    camera.set_port_info.assert_not_called()
+    camera.init.assert_called_once()
+
+
+def test_other_camera_is_not_used_instead(monkeypatch: pytest.MonkeyPatch):
+    camera = _connect(monkeypatch, ("Canon", "usb:001,004"))
+
+    with pytest.raises(ConnectionError, match="Nikon.*Canon"):
+        Gphoto2Driver(GroupCameraGphoto2(camera_model="Nikon")).open()
+
+    camera.init.assert_not_called()
 
 
 @pytest.mark.parametrize("standby", [True, False])

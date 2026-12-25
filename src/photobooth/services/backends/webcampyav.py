@@ -1,5 +1,8 @@
 import io
+import json
 import logging
+import re
+import subprocess
 import sys
 import threading
 import time
@@ -17,7 +20,7 @@ from av.video.reformatter import ColorRange, Interpolation, VideoReformatter
 from simplejpeg import encode_jpeg_yuv_planes
 
 from ...utils.exceptions import CameraConfigError
-from ..camera.driver import CameraDriver, JpegPicture, Mode, Picture, device_timestamp
+from ..camera.driver import CameraDriver, DiscoveredCamera, JpegPicture, Mode, Picture, device_timestamp
 from ..config.groups.cameras import GroupCameraPyav
 
 logger = logging.getLogger(__name__)
@@ -142,6 +145,32 @@ class PyavRawStillPicture(Picture):
         return image_bytesio.getvalue()
 
 
+# The names are asked from the system. PyAV could list the devices as well, but loads the driver of each camera
+# on Windows, and changes the log level of the whole app meanwhile on Mac.
+
+
+def _camera_names_windows() -> list[str]:
+    pwsh = r"""
+    $cameras = @(Get-PnpDevice -Class "Camera" -Status OK |
+        Select-Object -ExpandProperty FriendlyName)
+
+    [pscustomobject]@{
+        devices = @($cameras | Sort-Object -Unique)
+    } | ConvertTo-Json -Compress
+    """
+    result = subprocess.run(["powershell", "-NoProfile", "-Command", pwsh], capture_output=True, text=True, check=True)
+
+    return json.loads(result.stdout)["devices"]
+
+
+def _camera_names_darwin() -> list[str]:
+    result = subprocess.run(["system_profiler", "SPCameraDataType"], capture_output=True, text=True)
+
+    # Match lines with exactly 4 spaces, ending with a colon, with no additional colons inside
+    names: list[str] = re.findall(r"^\s{4}([^\n:]+):\s*$", result.stdout, re.MULTILINE)
+    return [name.strip() for name in names]
+
+
 class WebcamPyavDriver(CameraDriver):
     file_prefix = "pyav"
 
@@ -164,8 +193,26 @@ class WebcamPyavDriver(CameraDriver):
     def __str__(self):
         return f"{self.__class__.__name__}:{self._config.device_identifier}"
 
-    def _device_name_platform(self):
-        return f"video={self._config.device_identifier}" if sys.platform == "win32" else f"{self._config.device_identifier}"
+    @classmethod
+    def discover(cls) -> list[DiscoveredCamera]:
+        if sys.platform == "linux":
+            from .webcamv4l import WebcamV4lDriver
+
+            return WebcamV4lDriver.discover()
+
+        names = _camera_names_windows() if sys.platform == "win32" else _camera_names_darwin()
+
+        return [DiscoveredCamera(value=name, label=name) for name in names]
+
+    def _device_name_platform(self) -> str:
+        device = self._config.device_identifier
+
+        if sys.platform == "win32":
+            return f"video={device}"
+        if sys.platform == "linux" and device.isdecimal():
+            return f"/dev/video{device}"
+
+        return device
 
     def open(self):
         # the device is opened only while streaming, so standby releases it.

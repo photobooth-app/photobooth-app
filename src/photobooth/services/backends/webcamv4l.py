@@ -2,16 +2,17 @@ import logging
 import select
 import time
 from collections.abc import Generator
+from pathlib import Path
 from typing import cast
 
 import cv2
 import numpy
 import simplejpeg
-from linuxpy.video.device import BufferFlag, Device, Frame, PixelFormat, VideoCapture
+from linuxpy.video.device import BufferFlag, Capability, Device, Frame, PixelFormat, VideoCapture, iter_video_files
 from linuxpy.video.raw import v4l2_fourcc
 
 from ...utils.exceptions import CameraConfigError
-from ..camera.driver import CameraDriver, JpegPicture, Mode, Picture, device_timestamp
+from ..camera.driver import CameraDriver, DiscoveredCamera, JpegPicture, Mode, Picture, device_timestamp
 from ..camera.framerate import Framerate
 from ..config.groups.cameras import GroupCameraV4l2
 
@@ -50,6 +51,35 @@ class V4l2RawPicture(Picture):
         return simplejpeg.encode_jpeg(bgr, quality=90, fastdct=True)
 
 
+def _capture_devices() -> dict[Path, str]:
+    """device files that deliver pictures and the names of their cameras"""
+    devices: dict[Path, str] = {}
+
+    for file in sorted(iter_video_files(), key=lambda file: (len(file.name), file.name)):
+        try:
+            with Device(file) as device:
+                info = device.info
+                assert info
+                # the Pi has devices for its own camera and codecs, virtual cameras are the only ones of interest here
+                internal = info.bus_info.startswith("platform:") and "loopback" not in info.bus_info
+                # a webcam has a device for metadata too
+                if Capability.VIDEO_CAPTURE in info.device_capabilities and not internal:
+                    devices[file] = info.card.strip()
+        except OSError as exc:
+            logger.debug(f"skipping {file}: {exc}")
+
+    return devices
+
+
+def _device_links(folder: str) -> dict[Path, str]:
+    """persistent names of the device files"""
+    links: dict[Path, str] = {}
+    for link in sorted(Path(folder).glob("*")):
+        links.setdefault(link.resolve(), str(link))
+
+    return links
+
+
 class WebcamV4lDriver(CameraDriver):
     file_prefix = "v4l2"
     PREVIEW_FPS = 15  # more frames are not converted
@@ -71,6 +101,23 @@ class WebcamV4lDriver(CameraDriver):
 
     def __str__(self):
         return f"{self.__class__.__name__}:{self._config.device_identifier}"
+
+    @classmethod
+    def discover(cls) -> list[DiscoveredCamera]:
+        devices = _capture_devices()
+        by_id, by_path = _device_links("/dev/v4l/by-id"), _device_links("/dev/v4l/by-path")
+
+        # Identical cameras without a serial number share one id, after a restart it may belong to the other one.
+        # The USB port they are connected to tells them apart.
+        ambiguous = {name for file, name in devices.items() if file not in by_id}
+
+        return [
+            DiscoveredCamera(
+                value=(by_path if name in ambiguous else by_id).get(file, str(file)),
+                label=f"{name} ({file})",
+            )
+            for file, name in devices.items()
+        ]
 
     def open(self):
         self._device = self._get_device(self._config.device_identifier)

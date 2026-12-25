@@ -3,11 +3,14 @@ import sys
 from glob import glob
 from pathlib import Path
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException, status
 
 from ... import USERDATA_PATH
+from ...services.backends import discover_cameras
+from ...services.camera.driver import DiscoveredCamera
 from ...services.config.file_suggestions import FONT_SUFFIXES, IMAGE_SUFFIXES
-from ...utils.enumerate import rclone_remotes, serial_ports, webcameras
+from ...services.config.groups.cameras import BACKEND_TYPES
+from ...utils.enumerate import rclone_remotes, serial_ports
 from ...utils.helper import filenames_sanitize
 
 logger = logging.getLogger(__name__)
@@ -19,9 +22,12 @@ def api_get_serial_ports() -> list[str]:
     return serial_ports()
 
 
-@router.get("/usbcameras")
-def api_get_usbcameras() -> list[str]:
-    return webcameras()
+@router.get("/cameras/{backend_type}")
+def api_get_cameras(backend_type: str) -> list[DiscoveredCamera]:
+    if backend_type not in BACKEND_TYPES:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"there is no camera backend {backend_type}")
+
+    return discover_cameras(backend_type)
 
 
 @router.get("/userfiles")

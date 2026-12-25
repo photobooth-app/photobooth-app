@@ -19,7 +19,7 @@ from photobooth.services.backends.picamera2 import Picamera2Driver
 from photobooth.services.camera.driver import Mode
 from photobooth.services.config.groups.cameras import GroupCameraPicamera2
 
-from ..util import running_session, wait_until
+from ..util import assert_discovery_does_not_disturb, connected_camera, running_session, wait_until
 
 logger = logging.getLogger(name=None)
 
@@ -33,7 +33,8 @@ def run_around_tests():
 
 @pytest.fixture(scope="module")
 def camera():
-    driver = Picamera2Driver(GroupCameraPicamera2(optimized_lowlight_short_exposure=True, orientation="3: 180°"))
+    camera_num = int(connected_camera(Picamera2Driver))
+    driver = Picamera2Driver(GroupCameraPicamera2(camera_num=camera_num, optimized_lowlight_short_exposure=True, orientation="3: 180°"))
 
     with running_session(driver) as (session, loop):
         yield driver, session, loop
@@ -47,6 +48,12 @@ def _size_of(path) -> tuple[int, int]:
     with Image.open(path) as img:
         img.load()
         return img.size
+
+
+def test_discover_while_streaming(camera):
+    driver, session, loop = camera
+
+    assert_discovery_does_not_disturb(session, loop, str(driver._config.camera_num))
 
 
 def test_live_view(camera):

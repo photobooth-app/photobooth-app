@@ -4,21 +4,9 @@ from unittest.mock import MagicMock
 import pytest
 
 from photobooth.utils import enumerate as enumerate_module
-from photobooth.utils.enumerate import dslr_gphoto2, rclone_remotes, serial_ports, webcameras
+from photobooth.utils.enumerate import rclone_remotes, serial_ports
 
 logger = logging.getLogger(name=None)
-
-
-def test_enum_dslr_gphoto2():
-
-    try:
-        dslr_gphoto2()
-    except ImportError:
-        pytest.skip(reason="gphoto2 not available")
-
-
-def test_enum_webcameras():
-    webcameras()
 
 
 def test_enum_serial():

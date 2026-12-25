@@ -13,6 +13,7 @@ import pytest
 from av.video.reformatter import ColorRange, VideoReformatter
 from PIL import Image
 
+from photobooth.services.backends import webcampyav
 from photobooth.services.backends.webcampyav import (
     PyavPreviewPicture,
     PyavRawStillPicture,
@@ -20,14 +21,13 @@ from photobooth.services.backends.webcampyav import (
     WebcamPyavDriver,
     encode_preview_frame,
 )
-from photobooth.services.camera.driver import JpegPicture, Mode
+from photobooth.services.camera.driver import DiscoveredCamera, JpegPicture, Mode
 from photobooth.services.camera.loop import CameraLoop
 from photobooth.services.camera.session import CameraSession
 from photobooth.services.config.groups.cameras import GroupCameraPyav
-from photobooth.utils.enumerate import webcameras
 from photobooth.utils.exceptions import CameraConfigError
 
-from ..util import running_session, wait_until
+from ..util import assert_discovery_does_not_disturb, connected_camera, running_session, wait_until
 
 logger = logging.getLogger(name=None)
 
@@ -199,19 +199,45 @@ def test_close_without_open():
     assert driver._input is None
 
 
+@pytest.mark.parametrize(
+    "platform,output",
+    [
+        ("win32", '{"devices":["HD Webcam","OBS: Camera"]}'),
+        ("darwin", "Camera:\n\n    HD Webcam:\n\n      Model ID: HD Webcam\n      Unique ID: 0x123\n\n    OBS Camera:\n\n      Unique ID: 1\n"),
+    ],
+)
+def test_discover_uses_the_names_of_the_system(platform: str, output: str, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(webcampyav.sys, "platform", platform)
+    monkeypatch.setattr(webcampyav.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout=output))
+
+    cameras = WebcamPyavDriver.discover()
+
+    assert cameras[0] == DiscoveredCamera(value="HD Webcam", label="HD Webcam")
+    assert len(cameras) == 2
+
+
+@pytest.mark.parametrize(
+    "platform,device,expected",
+    [
+        ("linux", "0", "/dev/video0"),
+        ("linux", "/dev/video2", "/dev/video2"),
+        ("darwin", "0", "0"),
+        ("win32", "HD Webcam", "video=HD Webcam"),
+    ],
+)
+def test_device_name(platform: str, device: str, expected: str, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(webcampyav.sys, "platform", platform)
+
+    assert WebcamPyavDriver(GroupCameraPyav(device_identifier=device))._device_name_platform() == expected
+
+
 ## tests with a camera
 
 
 @pytest.fixture(scope="module")
 def webcam_pyav() -> Generator[tuple[CameraSession, CameraLoop]]:
-    logger.info("probing for available cameras")
-    available = webcameras()
-    if not available:
-        pytest.skip("no camera found, skipping test")
-
-    logger.info(f"available camera indexes: {available}")
     # select a low resolution that all cameras are capable of
-    config = GroupCameraPyav(device_identifier=str(available[0]), cam_resolution_width=640, cam_resolution_height=480)
+    config = GroupCameraPyav(device_identifier=connected_camera(WebcamPyavDriver), cam_resolution_width=640, cam_resolution_height=480)
 
     with running_session(WebcamPyavDriver(config)) as running:
         yield running
@@ -227,3 +253,10 @@ def test_get_images_webcampyav(webcam_pyav: tuple[CameraSession, CameraLoop]):
         with Image.open(image) as img:
             img.verify()
     path.unlink()
+
+
+def test_discover_while_streaming(webcam_pyav: tuple[CameraSession, CameraLoop]):
+    session, loop = webcam_pyav
+    assert isinstance(session.driver, WebcamPyavDriver)
+
+    assert_discovery_does_not_disturb(session, loop, session.driver._config.device_identifier)

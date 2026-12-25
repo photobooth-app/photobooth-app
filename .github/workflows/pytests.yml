@@ -121,6 +121,9 @@ jobs:
       wled-common__enabled: True
       wled-common__serial_port: /dev/serial/by-id/usb-1a86_USB2.0-Ser_-if00-port0
 
+      # a camera that is not found fails its tests instead of skipping them
+      PHOTOBOOTH_TEST_CAMERAS: 1
+
       # use system python to allow for picamera2 to import
       UV_PYTHON: 3.13
       UV_PYTHON_PREFERENCE: only-system

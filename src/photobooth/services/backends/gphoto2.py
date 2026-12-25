@@ -1,5 +1,5 @@
 """
-A DSLR connected by USB, controlled via libgphoto2. Only one is supported, the first found is used.
+A DSLR connected by USB, controlled via libgphoto2. The first found is used unless a model is configured.
 """
 
 import logging
@@ -10,7 +10,7 @@ import time
 import gphoto2 as gp
 
 from ...utils.exceptions import CaptureFailed
-from ..camera.driver import CameraDriver, JpegPicture, Mode, Picture
+from ..camera.driver import CameraDriver, DiscoveredCamera, JpegPicture, Mode, Picture
 from ..config.groups.cameras import Gphoto2Parameters, GroupCameraGphoto2
 
 logger = logging.getLogger(__name__)
@@ -26,6 +26,13 @@ CONNECTION_ERRORS = {
     gp.GP_ERROR_TIMEOUT,
     gp.GP_ERROR_MODEL_NOT_FOUND,
 }
+
+
+def _connected_cameras() -> list[tuple[str, str]]:
+    """model and port of each. Only looks at what USB tells about the devices, the cameras are not contacted"""
+    cameras = gp.Camera.autodetect()
+
+    return [(cameras.get_name(index), cameras.get_value(index)) for index in range(cameras.count())]
 
 
 class Gphoto2Driver(CameraDriver):
@@ -67,6 +74,13 @@ class Gphoto2Driver(CameraDriver):
             )
         )
 
+    def __str__(self):
+        return f"{self.__class__.__name__}:{self._config.camera_model}" if self._config.camera_model else self.__class__.__name__
+
+    @classmethod
+    def discover(cls) -> list[DiscoveredCamera]:
+        return [DiscoveredCamera(value=model, label=f"{model} ({port})") for model, port in _connected_cameras()]
+
     def open(self):
         self._has_preview = True
         self._preview_failures = 0
@@ -74,6 +88,8 @@ class Gphoto2Driver(CameraDriver):
 
         self._camera = gp.Camera()  # better use a fresh object
         try:
+            if self._config.camera_model:
+                self._select_model(self._camera, self._config.camera_model)
             self._camera.init()
         except gp.GPhoto2Error as exc:
             logger.debug("error occured, please check https://photobooth-app.org/help/faq#gphoto2-camera-found-but-no-access for troubleshooting.")
@@ -85,6 +101,22 @@ class Gphoto2Driver(CameraDriver):
             logger.info("the camera is not known to have a live view, trying anyway if asked for")
 
         self._configure(self._config.parameterset_device_init)
+
+    @staticmethod
+    def _select_model(camera: gp.Camera, model: str):
+        # the port changes whenever the camera is connected, so it is looked up each time
+        cameras = _connected_cameras()
+        port = next((port for name, port in cameras if name == model), None)
+        if port is None:
+            raise ConnectionError(f"The camera '{model}' is not connected, found: {[name for name, _ in cameras]}")
+
+        ports = gp.PortInfoList()
+        ports.load()
+        camera.set_port_info(ports[ports.lookup_path(port)])
+
+        abilities = gp.CameraAbilitiesList()
+        abilities.load()
+        camera.set_abilities(abilities[abilities.lookup_model(model)])
 
     def close(self):
         camera, self._camera = self._camera, None

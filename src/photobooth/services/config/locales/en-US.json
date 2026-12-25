@@ -107,6 +107,8 @@
   "app.GroupBackend.enabled.description": "Selected device will be loaded and started.",
   "app.GroupBackend.enabled.title": "Load and start backend",
   "app.GroupCameraGphoto2._title": "Gphoto2",
+  "app.GroupCameraGphoto2.camera_model.description": "Only needed to choose between several connected cameras. If empty, the first camera found is used.",
+  "app.GroupCameraGphoto2.camera_model.title": "Camera Model",
   "app.GroupCameraGphoto2.camera_standby_when_inactive.description": "When enabled, the app tries to disable the camera's live preview when none is requested. It helps to avoid sensor overheating on older cameras by setting viewfinder=0.",
   "app.GroupCameraGphoto2.camera_standby_when_inactive.title": "Standby When Inactive",
   "app.GroupCameraGphoto2.camera_standby_when_inactive_time.description": "Seconds without a live preview request after which the camera goes into standby.",

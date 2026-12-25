@@ -13,21 +13,21 @@ import pytest
 from PIL import Image
 
 try:
-    from linuxpy.video.device import BufferFlag, PixelFormat
+    from linuxpy.video.device import BufferFlag, Capability, PixelFormat
 
+    from photobooth.services.backends import webcamv4l
     from photobooth.services.backends.webcamv4l import V4l2RawPicture, WebcamV4lDriver
 except ImportError:
     pytest.skip(reason="linuxpy not available", allow_module_level=True)
 
 from photobooth.appconfig import appconfig
-from photobooth.services.camera.driver import JpegPicture, Mode
+from photobooth.services.camera.driver import DiscoveredCamera, JpegPicture, Mode
 from photobooth.services.camera.loop import CameraLoop
 from photobooth.services.camera.session import CameraSession
 from photobooth.services.config.groups.cameras import GroupCameraV4l2
-from photobooth.utils.enumerate import webcameras
 from photobooth.utils.exceptions import CameraConfigError
 
-from ..util import running_session, wait_until
+from ..util import assert_discovery_does_not_disturb, connected_camera, running_session, wait_until
 
 logger = logging.getLogger(name=None)
 
@@ -199,18 +199,69 @@ def test_raw_frames_are_converted(pixel_format: PixelFormat, bytes_per_pixel: fl
         assert img.size == (64, 48)
 
 
+def _connect(monkeypatch: pytest.MonkeyPatch, links: dict[str, dict[str, str]], devices: dict[str, SimpleNamespace | OSError]):
+    """fake the device files and the persistent names of the system"""
+
+    def open_device(file: Path):
+        info = devices[str(file)]
+        if isinstance(info, OSError):
+            raise info
+        device = MagicMock()
+        device.__enter__.return_value.info = info
+        return device
+
+    monkeypatch.setattr(webcamv4l, "iter_video_files", lambda: [Path(file) for file in devices])
+    monkeypatch.setattr(webcamv4l, "Device", open_device)
+    monkeypatch.setattr(webcamv4l, "_device_links", lambda folder: {Path(file): link for file, link in links.get(folder, {}).items()})
+
+
+def _info(card: str, bus_info: str = "usb-1", capability: Capability = Capability.VIDEO_CAPTURE) -> SimpleNamespace:
+    return SimpleNamespace(card=card, bus_info=bus_info, device_capabilities=capability | Capability.STREAMING)
+
+
+def test_discover_lists_only_devices_delivering_pictures(monkeypatch: pytest.MonkeyPatch):
+    _connect(
+        monkeypatch,
+        {"/dev/v4l/by-id": {"/dev/video0": "/dev/v4l/by-id/webcam-index0", "/dev/video1": "/dev/v4l/by-id/webcam-index1"}},
+        {
+            "/dev/video10": _info("Virtual", "platform:v4l2loopback-000"),
+            "/dev/video0": _info("Webcam "),
+            "/dev/video1": _info("Webcam", capability=Capability.META_CAPTURE),
+            "/dev/video2": _info("unicam", "platform:fe801000.csi"),
+            "/dev/video3": OSError("gone meanwhile"),
+        },
+    )
+
+    assert WebcamV4lDriver.discover() == [
+        DiscoveredCamera(value="/dev/v4l/by-id/webcam-index0", label="Webcam (/dev/video0)"),
+        DiscoveredCamera(value="/dev/video10", label="Virtual (/dev/video10)"),
+    ]
+
+
+def test_discover_tells_identical_cameras_apart(monkeypatch: pytest.MonkeyPatch):
+    """both have the same id, so it belongs to only one of them"""
+    _connect(
+        monkeypatch,
+        {
+            "/dev/v4l/by-id": {"/dev/video2": "/dev/v4l/by-id/webcam", "/dev/video4": "/dev/v4l/by-id/other"},
+            "/dev/v4l/by-path": {"/dev/video0": "/dev/v4l/by-path/port1", "/dev/video2": "/dev/v4l/by-path/port2"},
+        },
+        {"/dev/video0": _info("Webcam"), "/dev/video2": _info("Webcam"), "/dev/video4": _info("Other")},
+    )
+
+    assert [camera.value for camera in WebcamV4lDriver.discover()] == [
+        "/dev/v4l/by-path/port1",
+        "/dev/v4l/by-path/port2",
+        "/dev/v4l/by-id/other",
+    ]
+
+
 ## tests with a camera
 
 
 @pytest.fixture(scope="module")
 def webcam_v4l() -> Generator[tuple[CameraSession, CameraLoop]]:
-    logger.info("probing for available cameras")
-    available = webcameras()
-    if not available:
-        pytest.skip("no camera found, skipping test")
-
-    logger.info(f"available camera indexes: {available}")
-    driver = WebcamV4lDriver(GroupCameraV4l2(device_identifier=str(available[0])))
+    driver = WebcamV4lDriver(GroupCameraV4l2(device_identifier=connected_camera(WebcamV4lDriver)))
     driver._config.HIRES_CAM_RESOLUTION_WIDTH = 640
     driver._config.HIRES_CAM_RESOLUTION_HEIGHT = 480
 
@@ -237,3 +288,10 @@ def test_get_images_webcamv4l(webcam_v4l: tuple[CameraSession, CameraLoop], swit
         with Image.open(image) as img:
             img.verify()
     path.unlink()
+
+
+def test_discover_while_streaming(webcam_v4l: tuple[CameraSession, CameraLoop]):
+    session, loop = webcam_v4l
+    assert isinstance(session.driver, WebcamV4lDriver)
+
+    assert_discovery_does_not_disturb(session, loop, session.driver._config.device_identifier)

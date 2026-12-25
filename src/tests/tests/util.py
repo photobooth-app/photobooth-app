@@ -1,6 +1,7 @@
 import io
 import itertools
 import logging
+import os
 import shutil
 import time
 from collections.abc import Callable, Generator
@@ -13,6 +14,7 @@ from uuid import uuid4
 import av
 import numpy as np
 import piexif
+import pytest
 from PIL import Image, ImageChops
 from sqlalchemy.orm import Session
 
@@ -69,6 +71,30 @@ def running_session(driver: CameraDriver, retry_delay: float = 0.01) -> Generato
     finally:
         session.stop()
         loop.close()
+
+
+def connected_camera(driver: type[CameraDriver]) -> str:
+    """The setting for the first camera found. Without one the test is skipped, except where cameras are known to be connected."""
+    cameras = driver.discover()
+    if cameras:
+        logger.info(f"found {cameras}, using the first")
+        return cameras[0].value
+
+    if os.environ.get("PHOTOBOOTH_TEST_CAMERAS"):
+        pytest.fail(f"no camera found for {driver.__name__}, but it should be connected")
+    pytest.skip(f"no camera found for {driver.__name__}")
+
+
+def assert_discovery_does_not_disturb(session: CameraSession, loop: CameraLoop, value: str):
+    """a camera in use is found as well, and its live view goes on"""
+    frame = loop.run(session.next_frame(None, None, 5), timeout=10)
+
+    for _ in range(5):
+        assert value in [camera.value for camera in session.driver.discover()]
+        for _ in range(3):
+            frame = loop.run(session.next_frame(None, frame.seq, 1), timeout=10)
+
+    assert session.is_running()
 
 
 def backdate_last_share(action_id: str, seconds: float):

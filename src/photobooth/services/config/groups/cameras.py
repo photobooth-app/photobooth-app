@@ -5,7 +5,7 @@ AppConfig class providing central config
 
 import sys
 from collections.abc import Iterator
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt
 
@@ -72,6 +72,7 @@ class GroupCameraPicamera2(BaseModelCamera):
         title="Camera Number",
         default=0,
         description="Camera number. Usually 0 or 1.",
+        json_schema_extra={"list_api": "/api/admin/enumerate/cameras/Picamera2"},
     )
     CAPTURE_CAM_RESOLUTION_WIDTH: PositiveInt = Field(
         title="Photo Resolution Width",
@@ -181,6 +182,11 @@ class GroupCameraGphoto2(BaseModelCamera):
     model_config = ConfigDict(title="Gphoto2")
     backend_type: Literal["Gphoto2"] = "Gphoto2"
 
+    camera_model: str = Field(
+        default="",
+        description="Only needed to choose between several connected cameras. If empty, the first camera found is used.",
+        json_schema_extra={"list_api": "/api/admin/enumerate/cameras/Gphoto2"},
+    )
     parameterset_device_init: list[Gphoto2Parameters] = Field(
         title="Parameters on Startup",
         default=[
@@ -224,7 +230,7 @@ class GroupCameraPyav(BaseModelCamera):
     device_identifier: str = Field(
         default="0",
         description="Device name (Windows) or index (Linux, Mac) of the webcam.",
-        json_schema_extra={"list_api": "/api/admin/enumerate/usbcameras"},
+        json_schema_extra={"list_api": "/api/admin/enumerate/cameras/WebcamPyav"},
     )
 
     pixel_format: BackendPyavInputFormat = Field(
@@ -276,7 +282,7 @@ class GroupCameraV4l2(BaseModelCamera):
     device_identifier: str = Field(
         default="0",
         description="Device identifier (index 0 or 1 or /dev/xxx) of webcam.",
-        json_schema_extra={"list_api": "/api/admin/enumerate/usbcameras"},
+        json_schema_extra={"list_api": "/api/admin/enumerate/cameras/WebcamV4l"},
     )
     pixel_format_fourcc: Literal["MJPG", "YUYV", "YU12"] = Field(
         title="Pixel Format (FourCC)",
@@ -408,6 +414,8 @@ elif sys.platform == "darwin":
     BackendsPlatform = BackendsBase | BackendsDarwin
 else:
     BackendsPlatform = BackendsBase
+
+BACKEND_TYPES: list[str] = [backend.model_fields["backend_type"].default for backend in get_args(BackendsPlatform)]
 
 
 class GroupBackend(BaseModel):
