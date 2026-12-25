@@ -247,21 +247,50 @@ def test_close_without_open():
     assert driver._input is None
 
 
-@pytest.mark.parametrize(
-    "platform,output",
-    [
-        ("win32", '{"devices":["HD Webcam","OBS: Camera"]}'),
-        ("darwin", "Camera:\n\n    HD Webcam:\n\n      Model ID: HD Webcam\n      Unique ID: 0x123\n\n    OBS Camera:\n\n      Unique ID: 1\n"),
-    ],
-)
-def test_discover_uses_the_names_of_the_system(platform: str, output: str, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(webcampyav.sys, "platform", platform)
+def test_discover_uses_the_names_of_the_system_on_mac(monkeypatch: pytest.MonkeyPatch):
+    output = "Camera:\n\n    HD Webcam:\n\n      Model ID: HD Webcam\n      Unique ID: 0x123\n\n    OBS Camera:\n\n      Unique ID: 1\n"
+    monkeypatch.setattr(webcampyav.sys, "platform", "darwin")
     monkeypatch.setattr(webcampyav.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout=output))
 
     cameras = WebcamPyavDriver.discover()
 
     assert cameras[0] == DiscoveredCamera(value="HD Webcam", label="HD Webcam")
     assert len(cameras) == 2
+
+
+def test_discover_uses_the_names_of_directshow_on_windows(monkeypatch: pytest.MonkeyPatch):
+    devices = [
+        SimpleNamespace(description="Surface Camera Front", media_types=["video"]),
+        SimpleNamespace(description="OBS Virtual Camera", media_types=["video"]),
+        SimpleNamespace(description="Microphone", media_types=["audio"]),
+    ]
+    monkeypatch.setattr(webcampyav.sys, "platform", "win32")
+    monkeypatch.setattr(av, "enumerate_input_devices", lambda format_name: devices)
+
+    cameras = WebcamPyavDriver.discover()
+
+    assert [camera.value for camera in cameras] == ["OBS Virtual Camera", "Surface Camera Front"]
+
+
+@pytest.mark.parametrize(
+    "platform,pixel_format,option,value",
+    [
+        ("linux", "auto", "input_format", "mjpeg"),
+        ("linux", "nv12", "input_format", "nv12"),
+        ("win32", "nv12", "pixel_format", "nv12"),
+        ("win32", "auto", "pixel_format", None),  # dshow cannot be asked for mjpeg
+        ("win32", "mjpeg", "pixel_format", None),
+    ],
+)
+def test_pixel_format_is_requested(
+    platform: str, pixel_format: Literal["auto", "mjpeg", "nv12"], option: str, value: str | None, monkeypatch: pytest.MonkeyPatch
+):
+    monkeypatch.setattr(webcampyav.sys, "platform", platform)
+
+    options = WebcamPyavDriver(GroupCameraPyav(pixel_format=pixel_format))._options()
+
+    assert options.get(option) == value
+    assert set(options) <= {"video_size", option}
 
 
 @pytest.mark.parametrize(

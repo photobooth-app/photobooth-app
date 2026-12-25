@@ -2,6 +2,7 @@ import io
 import itertools
 import logging
 from collections.abc import Generator
+from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
@@ -38,6 +39,17 @@ def test_get_images_virtualcamera(virtual: tuple[CameraSession, CameraLoop], hir
             img.verify()
     for path in paths:
         path.unlink()
+
+
+def test_demo_video_is_extracted_again_if_changed(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(VirtualCameraDriver, "extract_jpegs_from_video", lambda file_in, folder_out: (folder_out / "0000.jpg").touch())
+    video, folder = tmp_path / "video.mp4", tmp_path / "frames"
+
+    for content in (b"first", b"updated"):
+        video.write_bytes(content)
+        VirtualCameraDriver.ensure_extracted(video, folder)
+
+        assert (folder / "extraction.done").read_text() == VirtualCameraDriver.file_hash(video)
 
 
 @pytest.mark.parametrize("framerate", [5, 15, 25, 30])

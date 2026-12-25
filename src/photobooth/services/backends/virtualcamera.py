@@ -137,7 +137,7 @@ class VirtualCameraDriver(CameraDriver):
         # Write sentinel atomically
         done_file = folder_out / "extraction.tmp"
         done_file.write_text(asset_hash)
-        done_file.rename(folder_out / "extraction.done")
+        done_file.replace(folder_out / "extraction.done")  # rename fails on Windows if it exists
 
     @classmethod
     def extract_jpegs_from_video(cls, file_in: Path, folder_out: Path):

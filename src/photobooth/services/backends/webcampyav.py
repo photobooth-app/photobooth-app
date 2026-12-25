@@ -1,5 +1,4 @@
 import io
-import json
 import logging
 import re
 import subprocess
@@ -150,24 +149,15 @@ class PyavRawStillPicture(Picture):
         return image_bytesio.getvalue()
 
 
-# The names are asked from the system. PyAV could list the devices as well, but loads the driver of each camera
-# on Windows, and changes the log level of the whole app meanwhile on Mac.
-
-
 def _camera_names_windows() -> list[str]:
-    pwsh = r"""
-    $cameras = @(Get-PnpDevice -Class "Camera" -Status OK |
-        Select-Object -ExpandProperty FriendlyName)
+    # Only the names of DirectShow open a camera. Windows may call the same one differently elsewhere, e.g. the built-in
+    # cameras of a Surface, and virtual cameras are no devices for Windows at all.
+    devices = av.enumerate_input_devices("dshow")
 
-    [pscustomobject]@{
-        devices = @($cameras | Sort-Object -Unique)
-    } | ConvertTo-Json -Compress
-    """
-    result = subprocess.run(["powershell", "-NoProfile", "-Command", pwsh], capture_output=True, text=True, check=True)
-
-    return json.loads(result.stdout)["devices"]
+    return sorted({device.description for device in devices if "video" in device.media_types})
 
 
+# The names are asked from the system. PyAV could list the devices as well, but changes the log level of the whole app meanwhile.
 def _camera_names_darwin() -> list[str]:
     result = subprocess.run(["system_profiler", "SPCameraDataType"], capture_output=True, text=True)
 
@@ -272,6 +262,11 @@ class WebcamPyavDriver(CameraDriver):
                 options["pixel_format"] = self._config.pixel_format
             options["probesize"] = "10000000"
             options["analyzeduration"] = "2000000"
+        elif sys.platform == "win32":
+            # dshow can be asked for uncompressed formats only. Otherwise it takes the first format of the camera
+            # that has the resolution and framerate asked for, which may be MJPEG.
+            if self._config.pixel_format not in ("auto", "mjpeg"):
+                options["pixel_format"] = self._config.pixel_format
         else:
             if self._config.pixel_format == "auto":
                 options["input_format"] = "mjpeg"
@@ -311,6 +306,11 @@ class WebcamPyavDriver(CameraDriver):
         )
         if codec_name == "rawvideo":
             self._format = replace(self._format, codec_tag=context.codec_tag, extradata=context.extradata)
+            if sys.platform == "win32" and self._config.pixel_format == "mjpeg":
+                logger.warning(
+                    f"the camera delivers {context.pix_fmt} instead of MJPEG, on Windows it cannot be requested. "
+                    "Setting a frame rate that only the MJPEG mode of the camera offers may help."
+                )
         preview_w, preview_h = target_preview_dimensions(self._format.width, self._format.height, self._config.preview_resolution_reduce_factor)
 
         # 1 loop to spit out packet and frame information
