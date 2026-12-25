@@ -103,6 +103,31 @@ def test_countdown_switches_to_the_photo_configuration(camera):
     assert wait_until(lambda: driver._running is Mode.PREVIEW)
 
 
+def test_photo_after_countdown_is_exposed_after_the_trigger(camera, monkeypatch: pytest.MonkeyPatch):
+    driver, session, loop = camera
+    capture_still = driver.capture_still
+    exposure_starts: list[int] = []  # ns after the trigger
+
+    def capture(view: int):
+        triggered = time.monotonic_ns()
+        picture = capture_still(view)
+        exposure_starts.append(picture._metadata["SensorTimestamp"] - 1000 * picture._metadata["ExposureTime"] - triggered)
+        return picture
+
+    monkeypatch.setattr(driver, "capture_still", capture)
+
+    for _ in range(3):
+        _frame(session, loop)
+        session.prepare_still()
+        assert wait_until(lambda: driver._running is Mode.STILL)
+        _frame(session, loop, after=_frame(session, loop).seq)  # frames are on their way
+
+        loop.run(session.capture_still(None), timeout=15).unlink()
+
+    assert len(exposure_starts) == 3
+    assert min(exposure_starts) >= 0
+
+
 def test_autofocus_stays_continuous_after_switching(camera):
     driver, session, loop = camera
     if "AfMode" not in driver._camera.camera_controls:

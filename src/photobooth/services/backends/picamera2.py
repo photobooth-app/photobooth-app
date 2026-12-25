@@ -8,6 +8,7 @@ out of the camera's buffer here and converted to JPEG by the encoder thread of t
 import io
 import logging
 import threading
+import time
 from dataclasses import asdict, dataclass
 from datetime import datetime
 
@@ -206,10 +207,13 @@ class Picamera2Driver(CameraDriver):
         return JpegPicture(frame) if frame else None
 
     def capture_still(self, view: int) -> Picture:
+        triggered = time.monotonic_ns()
         self._run(Mode.STILL)
         assert self._camera
 
-        request = self._camera.capture_request(wait=self.CAPTURE_WAIT)
+        # The camera exposes one frame after the other, so the next one to arrive was exposed before the trigger.
+        # Take the first one whose exposure started afterwards.
+        request = self._camera.capture_request(wait=self.CAPTURE_WAIT, flush=triggered)
         try:
             buffer = request.make_buffer("main")  # a copy
             metadata = request.get_metadata()
