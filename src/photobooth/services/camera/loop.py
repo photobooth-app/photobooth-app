@@ -24,18 +24,28 @@ class CameraLoop:
 
     def __init__(self):
         self.loop = asyncio.new_event_loop()
-        self._lock = threading.Lock()
+        # reentrant: the signal handler stopping the app runs on top of the main thread, which may be holding the lock
+        self._lock = threading.RLock()
         self._closed = False
         self._thread = threading.Thread(name="camera_loop", target=self.loop.run_forever, daemon=True)
         self._thread.start()
 
     def submit(self, coro: Coroutine[Any, Any, T]) -> Future[T]:
         with self._lock:
-            if self._closed:
-                coro.close()
-                raise BackendNotRunning("the cameras are stopped")
+            if not self._closed:
+                try:
+                    future = asyncio.run_coroutine_threadsafe(coro, self.loop)
+                except RuntimeError:
+                    if not self._closed:  # see below
+                        raise
+                else:
+                    # The lock keeps other threads out, but a signal handler may have closed the loop during the call.
+                    # A future not done by now is never going to be.
+                    if not self._closed or future.done():
+                        return future
 
-            return asyncio.run_coroutine_threadsafe(coro, self.loop)
+            coro.close()
+            raise BackendNotRunning("the cameras are stopped")
 
     def run(self, coro: Coroutine[Any, Any, T], timeout: float | None = None) -> T:
         """run in the camera loop and block until finished. Not to be called from within the camera loop."""
@@ -60,7 +70,11 @@ class CameraLoop:
         """thread-safe, ignored if closed"""
         with self._lock:
             if not self._closed:
-                self.loop.call_soon_threadsafe(fn, *args)
+                try:
+                    self.loop.call_soon_threadsafe(fn, *args)
+                except RuntimeError:
+                    if not self._closed:  # closed by a signal handler during the call
+                        raise
 
     def close(self):
         with self._lock:
