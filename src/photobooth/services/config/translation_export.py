@@ -47,7 +47,7 @@ def collect_texts() -> dict[str, str]:
         translate_schema(_schema(config), config_prefix(config), collect)
 
     # the schema only offers the camera backends of the running platform, translate all of them
-    unions = (cameras.BackendsBase, cameras.BackendsLinux, cameras.BackendsDarwin)
+    unions = (cameras.BackendsBase, cameras.BackendsLinux, cameras.BackendsWindows, cameras.BackendsDarwin)
     for backend in cast("list[type[BaseModel]]", [model for union in unions for model in (get_args(union) or (union,))]):
         schema = _schema(backend)
         translate_model(schema, f"app.{backend.__name__}", collect, variant=True)

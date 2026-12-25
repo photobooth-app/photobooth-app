@@ -15,7 +15,3 @@ def test_legacy_camera_migration_expiry():
 
 def test_legacy_trigger_migration_expiry():
     assert CURRENT_VERSION < Version("11.0.0.dev0"), "Remove migrate_triggers, its legacy tests and this deadline test."
-
-
-def test_digicamcontrol_migration_expiry():
-    assert CURRENT_VERSION < Version("12.0.0.dev0"), "Remove migrations.cameras.migrate_digicamcontrol, its tests and this deadline test."

@@ -1,12 +1,9 @@
-import logging
 from typing import Any
 
 from pydantic import TypeAdapter
 
 from ..config_id import new_config_id
 from ..groups.cameras import _DEFAULT_ID, _ROLES, GroupBackend
-
-logger = logging.getLogger(__name__)
 
 _LEGACY_ORIENTATIONS = {
     "5: 90°": "5: 90° mirrored",
@@ -72,42 +69,4 @@ def migrate_indices(data: Any) -> Any:
         index = TypeAdapter(int).validate_python(data.pop(f"index_backend_{role}", 0))
         # Leave invalid legacy references unresolved so the editor can repair them.
         data[f"backend_{role}_id"] = active[index] if 0 <= index < len(active) else new_config_id(used, migration_seed=f"missing-{role}")
-    return data
-
-
-def migrate_digicamcontrol(data: Any) -> Any:
-    """The digiCamControl backend was removed: drop its cameras and give their roles to another one."""
-    if not isinstance(data, dict):
-        return data
-    entries = data.get("group_backends")
-    if not isinstance(entries, list):
-        return data
-
-    def is_digicamcontrol(entry: Any) -> bool:
-        backend_config = entry.get("backend_config") if isinstance(entry, dict) else None
-        return isinstance(backend_config, dict) and backend_config.get("backend_type") == "Digicamcontrol"
-
-    removed_ids = [entry.get("id") for entry in entries if is_digicamcontrol(entry)]
-    if not removed_ids:
-        return data
-
-    kept = [entry for entry in entries if not is_digicamcontrol(entry)]
-    enabled_ids = [
-        entry["id"] for entry in kept if isinstance(entry, dict) and "id" in entry and TypeAdapter(bool).validate_python(entry.get("enabled", True))
-    ]
-
-    if enabled_ids:
-        replacement = enabled_ids[0]
-    else:  # the app needs a camera to start, the user can set up another one then
-        used = [entry["id"] for entry in entries if isinstance(entry, dict) and isinstance(entry.get("id"), str)]
-        replacement = new_config_id(used, migration_seed="replacing-digicamcontrol")
-        kept.append({"id": replacement, "description": "virtual camera", "backend_config": {"backend_type": "VirtualCamera"}})
-
-    data = {**data, "group_backends": kept}
-    for role in _ROLES:
-        if data.get(f"backend_{role}_id") in removed_ids:
-            data[f"backend_{role}_id"] = replacement
-
-    logger.warning("digiCamControl is not supported anymore, its cameras were removed from the configuration. Please check the camera settings.")
-
     return data
