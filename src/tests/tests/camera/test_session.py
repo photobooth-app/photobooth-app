@@ -292,6 +292,38 @@ def test_capture_given_up_is_not_taken_later():
         assert "capture" not in driver.calls
 
 
+@pytest.mark.parametrize("given_up", ["timeout", "cancel"])
+def test_capture_given_up_while_switching_is_not_taken(given_up: str):
+    """switching to the photo resolution may take long, nobody shall be flashed after the app reported an error"""
+    driver = FakeDriver()
+    switching, switched = threading.Event(), threading.Event()
+    set_mode = driver.set_mode
+
+    def slow_set_mode(mode: Mode):
+        if mode is Mode.STILL:
+            switching.set()
+            switched.wait(5)
+        set_mode(mode)
+
+    driver.set_mode = slow_set_mode
+    if given_up == "timeout":
+        driver.capture_timeout = 0.1
+
+    with running_session(driver) as (session, loop):
+        future = loop.submit(session.capture_still(None))
+        assert switching.wait(5)
+        if given_up == "cancel":
+            future.cancel()
+            time.sleep(0.05)
+        else:
+            with pytest.raises(TimeoutError):
+                future.result(timeout=5)
+
+        switched.set()
+        _frame(session, loop)  # the session goes on
+        assert "capture" not in driver.calls
+
+
 def test_second_capture_is_rejected():
     driver = FakeDriver()
     driver.block_capture.set()

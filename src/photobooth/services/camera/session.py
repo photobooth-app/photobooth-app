@@ -434,6 +434,9 @@ class CameraSession(Camera):
         self._prepare_requested = False
         try:
             await self._switch(Mode.STILL)
+            if not request.is_open:  # the caller gave up while the camera was switching
+                return
+
             if request.multicam:
                 pictures: list[Picture] = await self._call(self.driver.capture_multicam)
             else:
