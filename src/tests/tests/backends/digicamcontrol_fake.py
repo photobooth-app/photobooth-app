@@ -111,16 +111,19 @@ class FakeDigicamcontrol:
             if self.capture_error:
                 return self.capture_error
             if self.cameras:
-                transfer = threading.Thread(target=self._transfer, args=(self.folder, self.files), daemon=True)
+                transfer = threading.Thread(target=self._transfer, args=(self.files, self.transfer_time), daemon=True)
                 self._transfers.append(transfer)
                 transfer.start()
             return ""
 
         return f"Unknow parameter {command}"
 
-    def _transfer(self, folder: Path, files: list[tuple[str, bytes]]):
+    def _transfer(self, files: list[tuple[str, bytes]], transfer_time: float):
         for name, data in files:
-            time.sleep(self.transfer_time)
+            time.sleep(transfer_time)
+            # like the real one, the folder is read once the file arrived from the camera, not when it was taken
+            folder = self.folder
+            assert folder
             folder.mkdir(exist_ok=True)
             (folder / name).write_bytes(data)
             self.last_captured = name

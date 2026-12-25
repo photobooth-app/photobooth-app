@@ -8,6 +8,7 @@ How the web server behaves, read from its source (CameraControl.Core/Classes/Web
       All_Minimize hides the window. An error may open a dialog, then the request does not return until somebody closes it.
     - "/liveview.jpg" is the last picture of the live view, also long after it stopped. It is empty if there never was one.
     - "lastcaptured" is "-" from the trigger until the photo is stored, "?" if there was none yet, otherwise the name of the file.
+    - the folder for a photo is read once it arrived from the camera (MainWindow.xaml.cs, PhotoCaptured), not when it was taken.
     - only IPv4: with "localhost" every request tries IPv6 first and takes 2 seconds longer.
 """
 
@@ -85,12 +86,14 @@ class DigicamcontrolDriver(CameraDriver):
     file_prefix = "digicamcontrol"
     # not every camera has a live view, so it runs only if asked for and never just because a photo was taken
     stream_for_stills = False
+    capture_timeout = 20.0  # a photo may have to wait for the one before
     call_timeout = 30.0  # several requests are needed to take a photo or to start the live view
 
     PREVIEW_FRAMERATE = 10  # pictures requested per second
     LIVEVIEW_RESTART_AFTER = 5.0  # seconds without a new picture
     LIVEVIEW_GIVE_UP_AFTER = 9.0  # seconds without any picture, if there never was one. Shorter than stall_timeout
-    PHOTO_TIMEOUT = 7.5  # seconds from the trigger until the photo is stored. Shorter than capture_timeout, to tell the reason
+    PHOTO_TIMEOUT = 7.5  # seconds from the trigger until the photo is stored, and to wait for a late one before the next
+    LATE_PHOTO_TIMEOUT = 30.0  # seconds from the trigger until a photo cannot arrive anymore, digiCamControl itself waits that long
     POLL_INTERVAL = 0.2
 
     def __init__(self, config: GroupCameraDigicamcontrol):
@@ -107,6 +110,8 @@ class DigicamcontrolDriver(CameraDriver):
         self._last_data = b""
         self._requested_at = 0.0  # when the live view was asked for first
         self._waiting_since = 0.0  # for a new picture
+        # folder of a photo given up on that may still arrive, and the time.monotonic it will not anymore
+        self._pending_photo: tuple[Path, float] | None = None
 
     @classmethod
     def discover(cls) -> list[DiscoveredCamera]:
@@ -180,6 +185,36 @@ class DigicamcontrolDriver(CameraDriver):
         return None
 
     def capture_still(self, view: int) -> Picture:
+        try:
+            self._wait_for_pending_photo()
+            return JpegPicture(self._take_photo_into_new_folder(), view=view)
+        except CaptureFailed:
+            self._check_camera()
+            raise
+        finally:
+            self._waiting_since = time.monotonic()  # there is no live view during a photo
+
+    def _wait_for_pending_photo(self):
+        """
+        A photo we gave up on is stored in whatever folder is set once it arrives. The folder must not be changed before,
+        otherwise it would be taken for the next photo.
+        """
+        if not self._pending_photo:
+            return
+
+        folder, lost_after = self._pending_photo
+        deadline = time.monotonic() + self.PHOTO_TIMEOUT
+
+        while not self._jpeg_in(folder) and time.monotonic() < lost_after:
+            if time.monotonic() > deadline:
+                if any(folder.glob("*")):
+                    raise CaptureFailed("no jpeg captured, shooting in raw-only mode?")
+                raise CaptureFailed("digiCamControl has not stored the previous photo yet")
+            time.sleep(self.POLL_INTERVAL)
+
+        self._pending_photo = None
+
+    def _take_photo_into_new_folder(self) -> bytes:
         self._remove_late_files()
 
         # a folder for each photo: whatever is stored there belongs to this photo and not to an earlier one.
@@ -187,18 +222,18 @@ class DigicamcontrolDriver(CameraDriver):
         folder = Path(TMP_PATH, f"{self.file_prefix}_{uuid4().hex}").resolve()
         folder.mkdir()
         try:
-            return JpegPicture(self._take_photo(folder), view=view)
-        except CaptureFailed:
-            self._check_camera()
-            raise
+            return self._take_photo(folder)
         finally:
-            shutil.rmtree(folder, ignore_errors=True)
-            self._waiting_since = time.monotonic()  # there is no live view during a photo
+            if not self._pending_photo:  # otherwise it would be stored there
+                shutil.rmtree(folder, ignore_errors=True)
 
     def _remove_late_files(self):
         """A file stored after its photo was returned, e.g. the RAW of RAW+JPEG, brings the folder back."""
+        pending = self._pending_photo[0].name if self._pending_photo else None
+
         for folder in Path(TMP_PATH).glob(f"{self.file_prefix}_*/"):
-            shutil.rmtree(folder, ignore_errors=True)
+            if folder.name != pending:
+                shutil.rmtree(folder, ignore_errors=True)
 
     def _take_photo(self, folder: Path) -> bytes:
         assert self._client
@@ -206,15 +241,24 @@ class DigicamcontrolDriver(CameraDriver):
         if response != "OK":
             raise CaptureFailed(f"digiCamControl did not accept the folder {folder}: {response}")
 
+        # pending from the trigger on, until the photo is here or it is sure that there is none
+        self._pending_photo = (folder, time.monotonic() + self.LATE_PHOTO_TIMEOUT)
         deadline = time.monotonic() + self.PHOTO_TIMEOUT
         try:
             response = self._client.command("capture", timeout=self.PHOTO_TIMEOUT)
         except requests.ReadTimeout as exc:
             raise CaptureFailed(f"digiCamControl did not take the photo within {self.PHOTO_TIMEOUT}s") from exc
+        except requests.ConnectionError:
+            self._pending_photo = None  # digiCamControl is gone, and its photo with it
+            raise
         if response != "OK":  # e.g. no focus was found
+            self._pending_photo = None
             raise CaptureFailed(f"digiCamControl could not take the photo: {response}")
 
-        return self._wait_for_jpeg(folder, deadline)
+        data = self._wait_for_jpeg(folder, deadline)
+        self._pending_photo = None
+
+        return data
 
     def _wait_for_jpeg(self, folder: Path, deadline: float) -> bytes:
         """The request to capture returns before the photo is transferred and stored. With RAW+JPEG there are two files in any order."""
@@ -224,7 +268,7 @@ class DigicamcontrolDriver(CameraDriver):
         while True:
             stored = self._client.command("get", "lastcaptured")
             if stored not in ("-", "?"):
-                jpeg = next((file for file in folder.iterdir() if file.suffix.lower() in (".jpg", ".jpeg")), None)
+                jpeg = self._jpeg_in(folder)
                 data = self._read(jpeg) if jpeg else b""
                 # digiCamControl tells the last file only. If it is the RAW, the JPEG may be still written
                 if jpeg and data and (jpeg.name == stored or data == previous):
@@ -240,6 +284,10 @@ class DigicamcontrolDriver(CameraDriver):
         raise CaptureFailed(f"digiCamControl stored no photo within {self.PHOTO_TIMEOUT}s")
 
     @staticmethod
+    def _jpeg_in(folder: Path) -> Path | None:
+        return next((file for file in folder.glob("*") if file.suffix.lower() in (".jpg", ".jpeg")), None)
+
+    @staticmethod
     def _read(file: Path) -> bytes:
         try:
             return file.read_bytes()
@@ -252,6 +300,7 @@ class DigicamcontrolDriver(CameraDriver):
         assert self._client
         cameras = self._client.cameras()
         if not cameras:
+            self._pending_photo = None  # lost with the camera
             raise ConnectionError("no camera is connected to digiCamControl")
 
         return cameras

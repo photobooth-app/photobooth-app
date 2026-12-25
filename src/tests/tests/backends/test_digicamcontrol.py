@@ -206,7 +206,55 @@ def test_missing_jpeg_is_told(fake: FakeDigicamcontrol, files: list[tuple[str, b
 
     with pytest.raises(CaptureFailed, match=message):
         driver.capture_still(0)
+
+
+@pytest.mark.parametrize(
+    ("names", "transfer_time", "message"),
+    [
+        pytest.param(["DSC_0001.JPG"], 1.2, "stored no photo", id="jpeg"),
+        pytest.param(["DSC_0001.NEF", "DSC_0001.JPG"], 0.6, "raw-only", id="jpeg following the raw"),
+    ],
+)
+def test_late_photo_is_not_taken_for_the_next_one(fake: FakeDigicamcontrol, names: list[str], transfer_time: float, message: str):
+    driver = _opened(fake)
+    driver.PHOTO_TIMEOUT = 0.9
+    fake.files = [(name, jpeg("red")) for name in names]
+    fake.transfer_time = transfer_time
+    with pytest.raises(CaptureFailed, match=message):
+        driver.capture_still(0)
+
+    second = jpeg("blue")
+    fake.files, fake.transfer_time = [("DSC_0002.JPG", second)], 0.5  # arrives after the late one
+    driver.PHOTO_TIMEOUT = 5.0
+
+    assert driver.capture_still(0).to_jpeg() == second
     assert not _photo_folders()
+
+
+def test_no_photo_is_taken_while_the_previous_one_is_on_its_way(fake: FakeDigicamcontrol):
+    driver = _opened(fake)
+    driver.PHOTO_TIMEOUT = 0.3
+    fake.transfer_time = 1.5
+
+    with pytest.raises(CaptureFailed, match="stored no photo"):
+        driver.capture_still(0)
+    with pytest.raises(CaptureFailed, match="previous photo"):
+        driver.capture_still(0)
+
+    assert fake.requests.count("capture") == 1
+
+
+def test_photo_that_never_arrives_is_given_up(fake: FakeDigicamcontrol):
+    driver = _opened(fake)
+    driver.PHOTO_TIMEOUT = driver.LATE_PHOTO_TIMEOUT = 0.3
+    files, fake.files = fake.files, []
+    with pytest.raises(CaptureFailed, match="stored no photo"):
+        driver.capture_still(0)
+
+    fake.files = files
+    driver.PHOTO_TIMEOUT = 5.0
+
+    assert driver.capture_still(0)
 
 
 def test_failed_autofocus_keeps_the_camera_connected(fake: FakeDigicamcontrol):
