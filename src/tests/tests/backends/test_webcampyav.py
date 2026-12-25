@@ -177,6 +177,54 @@ def test_pictures_are_converted(stream: StreamFormat, data: bytes):
             assert img.size == size
 
 
+def _raw_red_above_blue(layout: str) -> bytes:
+    """64x48, the upper half is red, the lower half is blue"""
+    rgb = np.zeros((48, 64, 3), dtype=np.uint8)
+    rgb[:24], rgb[24:] = (200, 40, 40), (40, 40, 200)
+
+    if layout == "bgr24 bottom up":
+        return rgb[::-1, :, ::-1].tobytes()
+
+    frame = av.VideoFrame.from_ndarray(rgb, format="rgb24")
+    if layout in ("yuyv422", "uyvy422"):
+        yuyv = frame.reformat(format="yuyv422").to_ndarray()
+        return (yuyv if layout == "yuyv422" else yuyv[..., ::-1]).tobytes()
+
+    y, u, v = np.split(frame.reformat(format="yuv420p").to_ndarray().reshape(-1), [64 * 48, 64 * 48 * 5 // 4])
+    if layout == "nv12":
+        return y.tobytes() + np.stack([u, v], axis=1).tobytes()
+    assert layout == "yv12"
+    return y.tobytes() + v.tobytes() + u.tobytes()
+
+
+@pytest.mark.parametrize(
+    ("layout", "pix_fmt", "codec_tag", "extradata"),
+    [
+        ("yuyv422", "yuyv422", "YUY2", None),
+        ("uyvy422", "uyvy422", "UYVY", None),
+        ("nv12", "nv12", "NV12", None),
+        ("yv12", "yuv420p", "YV12", None),  # u and v are swapped, only the tag tells
+        ("bgr24 bottom up", "bgr24", "\0\0\0\0", b"BottomUp\0"),  # dshow, only the extradata tells
+    ],
+)
+def test_raw_stream_has_correct_colors_and_orientation(
+    layout: str, pix_fmt: str, codec_tag: str, extradata: bytes | None, monkeypatch: pytest.MonkeyPatch
+):
+    fake_input = _FakeInput(_raw_red_above_blue(layout), codec_name="rawvideo")
+    context = fake_input.streams.video[0].codec_context
+    context.width, context.height, context.pix_fmt, context.color_range = 64, 48, pix_fmt, ColorRange.UNSPECIFIED
+    context.codec_tag, context.extradata = codec_tag, extradata
+    _fake_open(monkeypatch, fake_input)
+    driver = WebcamPyavDriver(GroupCameraPyav(preview_resolution_reduce_factor=1))
+    driver.set_mode(Mode.PREVIEW)
+
+    for picture in (driver.read_preview(1.0), driver.capture_still(0)):
+        assert picture
+        with Image.open(io.BytesIO(picture.to_jpeg())) as img:
+            assert img.getpixel((32, 8)) == pytest.approx((200, 40, 40), abs=8)
+            assert img.getpixel((32, 40)) == pytest.approx((40, 40, 200), abs=8)
+
+
 @pytest.mark.parametrize(("reduce_factor", "frame_size", "expected_size"), [(1, (320, 240), (320, 240)), (2, (642, 482), (320, 240))])
 def test_encode_preview_frame_uses_actual_even_dimensions(
     reduce_factor: Literal[1, 2, 4, 8], frame_size: tuple[int, int], expected_size: tuple[int, int]

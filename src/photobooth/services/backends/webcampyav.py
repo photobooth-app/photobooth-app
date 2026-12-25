@@ -7,7 +7,7 @@ import sys
 import threading
 import time
 from collections.abc import Generator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import cast
 
 import av
@@ -47,6 +47,9 @@ class StreamFormat:
     height: int
     pix_fmt: str | None
     color_range: int
+    # rawvideo only, without them YV12 has swapped colors and RGB from Windows is upside down
+    codec_tag: str = "\0\0\0\0"
+    extradata: bytes | None = None
 
 
 # decoders and reformatter must not be shared between threads, each encoder thread has its own
@@ -65,6 +68,8 @@ def decode_packet(data: bytes, stream: StreamFormat) -> av.VideoFrame:
             decoder.width = stream.width
             decoder.height = stream.height
             decoder.pix_fmt = stream.pix_fmt
+            decoder.codec_tag = stream.codec_tag
+            decoder.extradata = stream.extradata
 
     try:
         # for the rawvideo types and the mjpeg type, the camera packets consist of always 1 frame.
@@ -304,6 +309,8 @@ class WebcamPyavDriver(CameraDriver):
             pix_fmt=context.pix_fmt,
             color_range=context.color_range,
         )
+        if codec_name == "rawvideo":
+            self._format = replace(self._format, codec_tag=context.codec_tag, extradata=context.extradata)
         preview_w, preview_h = target_preview_dimensions(self._format.width, self._format.height, self._config.preview_resolution_reduce_factor)
 
         # 1 loop to spit out packet and frame information
