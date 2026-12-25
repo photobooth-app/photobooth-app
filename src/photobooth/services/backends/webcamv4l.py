@@ -155,7 +155,15 @@ class WebcamV4lDriver(CameraDriver):
         self._capture = None
 
     def set_mode(self, mode: Mode):
-        # the format can only be changed while not streaming, standby is just not streaming.
+        if mode is Mode.STANDBY:
+            # A camera unplugged and connected again meanwhile would not work with the old connection.
+            self.close()
+            return
+
+        if self._capture is None:
+            self.open()
+
+        # the format can only be changed while not streaming
         self._stop_stream()
 
         if mode is Mode.PREVIEW:

@@ -160,6 +160,30 @@ def test_standby_stops_the_stream(monkeypatch: pytest.MonkeyPatch):
     assert not capture.streaming
 
 
+def test_photo_after_reconnecting_the_camera_in_standby(monkeypatch: pytest.MonkeyPatch):
+    """a camera unplugged for a moment is a new device, the old connection does not work anymore"""
+    old, new = _FakeCapture(), _FakeCapture()
+    driver = _driver(monkeypatch, old, flush_number_frames_after_switch=0)
+    old_device = driver._device
+    assert isinstance(old_device, MagicMock)
+    monkeypatch.setattr(driver, "_get_device", lambda device_text: MagicMock())
+    monkeypatch.setattr(webcamv4l, "VideoCapture", lambda device: new)
+    monkeypatch.setattr(new, "set_fps", lambda fps: None, raising=False)
+
+    def set_format(width, height):
+        assert driver._capture is new, "No such device"
+        new.set_format(width, height, "MJPG")
+        driver._fmt_pixel_format = PixelFormat.MJPEG
+
+    driver.set_mode(Mode.STANDBY)
+    old_device.close.assert_called_once()
+    monkeypatch.setattr(driver, "_set_format", set_format)
+
+    driver.set_mode(Mode.STILL)
+
+    assert driver.capture_still(0).to_jpeg()
+
+
 def test_no_frame_in_time(monkeypatch: pytest.MonkeyPatch):
     driver = _driver(monkeypatch, _FakeCapture())
     monkeypatch.setattr(driver, "_wait_readable", lambda timeout: False)
