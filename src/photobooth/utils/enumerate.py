@@ -30,7 +30,7 @@ def serial_ports() -> list[str]:
 
 def rclone_remotes() -> list[str]:
     with enumerate_lock:
-        rclone_api = RcloneApi(bind="localhost:5574", config_file=Path("./config/rclone.conf"))
+        rclone_api = RcloneApi(bind="127.0.0.1:5574", config_file=Path("./config/rclone.conf"))
         rclone_api.start()
         try:
             remotes = rclone_api.config_listremotes().remotes
