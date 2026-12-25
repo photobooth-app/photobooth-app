@@ -1,6 +1,7 @@
 import logging
 import subprocess
 import sys
+import time
 import uuid
 from collections.abc import Generator
 from unittest.mock import MagicMock
@@ -8,10 +9,10 @@ from unittest.mock import MagicMock
 import piexif
 import pynng
 import pytest
-from wigglecam.dto import ImageMessage
+from wigglecam.dto import FrameMessage, ImageMessage, TriggerMessage
 
 from photobooth.appconfig import appconfig
-from photobooth.services.backends.wigglecam import WigglecamDriver
+from photobooth.services.backends.wigglecam import FrameTimes, WigglecamDriver
 from photobooth.services.camera.driver import JpegPicture, Mode
 from photobooth.services.config.groups.cameras import GroupCameraWigglecam, WigglecamNodes
 from photobooth.utils.exceptions import CameraConfigError, CaptureFailed
@@ -67,6 +68,22 @@ def test_preview_and_photos_of_all_nodes(nodes):
                 path.unlink()
 
 
+def test_photos_of_all_nodes_are_the_same_frame(nodes, monkeypatch: pytest.MonkeyPatch):
+    checked: list[dict[int, int]] = []
+    driver = WigglecamDriver(_config())
+    monkeypatch.setattr(driver, "_check_simultaneous", checked.append)
+
+    driver.open()
+    try:
+        for _ in range(5):
+            driver.capture_multicam()
+    finally:
+        driver.close()
+
+    assert len(checked) == 5
+    assert all(timestamps[0] == timestamps[1] for timestamps in checked)
+
+
 def test_standby_stops_the_streams(nodes):
     driver = WigglecamDriver(_config())
 
@@ -107,9 +124,12 @@ def _driver_with_answers(answers) -> WigglecamDriver:
     trigger_socket, hires_socket = MagicMock(), MagicMock()
     driver._trigger = trigger_socket
     driver._hires = hires_socket
+    now = time.monotonic_ns()
+    for device_id in (0, 1):
+        driver._frame_times.add(_frame(device_id, now, now), received=now)
 
     def trigger(payload: bytes):
-        hires_socket.recv.side_effect = answers(uuid.UUID(bytes=payload))
+        hires_socket.recv.side_effect = answers(TriggerMessage.from_bytes(payload).job_id)
 
     trigger_socket.send.side_effect = trigger
 
@@ -151,3 +171,63 @@ def test_unusable_preview_message_is_skipped(received):
     driver._lores.recv.side_effect = [received]
 
     assert driver.read_preview(1.0) is None
+
+
+MS = 1_000_000
+
+
+def _frame(device_id: int, timestamp: int, sent: int, server: int | None = 0) -> FrameMessage:
+    return FrameMessage(device_id, device_id == server, timestamp, frame_duration=125 * MS, exposure_time=60 * MS, sent=sent)
+
+
+def test_time_to_capture_is_between_two_frames():
+    # the clock of the nodes is one hour ahead, frames start at multiples of 125 ms on it
+    hour = 3_600_000 * MS
+    times = FrameTimes(2)
+    for device_id in (0, 1):
+        times.add(_frame(device_id, timestamp=hour, sent=hour + 40 * MS), received=42 * MS)
+
+    # exposed after now: 50 + 60 ms exposure + lead are within the next frame, 60 + 60 ms are not
+    now = 50 * MS - 2 * MS  # the message took 2 ms
+    assert times.capture_after(now) == hour + 125 * MS - 62_500_000
+    assert times.capture_after(now + 10 * MS) == hour + 250 * MS - 62_500_000
+
+
+def test_time_to_capture_without_synchronization():
+    times = FrameTimes(2)
+    times.add(_frame(0, timestamp=0, sent=0, server=None), received=0)
+    times.add(_frame(1, timestamp=30 * MS, sent=0, server=None), received=0)
+
+    assert times.capture_after(0) == 125 * MS - 62_500_000  # follows the first node
+
+
+def test_nodes_without_frames_are_missing():
+    times = FrameTimes(2)
+    times.add(_frame(0, 0, 0), received=0)
+    assert times.missing_nodes(MS) == [1]
+
+    times.add(_frame(1, 0, 0), received=2 * FrameTimes.MAX_AGE)
+    assert times.missing_nodes(2 * FrameTimes.MAX_AGE) == [0]
+
+
+def test_capture_fails_at_once_if_a_node_is_gone():
+    driver = _driver_with_answers(lambda job_id: [])
+    driver._frame_times = FrameTimes(2)
+    driver._frame_times.add(_frame(0, 0, 0), received=time.monotonic_ns())
+
+    with pytest.raises(CaptureFailed, match=r"no frames received from the nodes \[1\]"):
+        driver.capture_multicam()
+
+
+@pytest.mark.parametrize(("second", "warned"), [(1 * MS, False), (125 * MS, True)])
+def test_photos_a_frame_apart_are_logged(second: int, warned: bool, caplog: pytest.LogCaptureFixture):
+    driver = _driver_with_answers(
+        lambda job_id: [
+            ImageMessage(0, b"cam0", job_id, timestamp=1000 * MS).to_bytes(),
+            ImageMessage(1, b"cam1", job_id, timestamp=1000 * MS + second).to_bytes(),
+        ]
+    )
+
+    driver.capture_multicam()
+
+    assert ("not taken at the same time" in caplog.text) is warned

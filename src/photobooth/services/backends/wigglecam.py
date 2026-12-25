@@ -3,12 +3,14 @@ Cameras of several wigglecam nodes on the network. Each node streams its live vi
 """
 
 import logging
+import threading
 import time
 import uuid
+from collections import deque
 from pathlib import Path
 
 import pynng
-from wigglecam.dto import ImageMessage
+from wigglecam.dto import FrameMessage, ImageMessage, TriggerMessage
 
 from ... import DATABASE_PATH
 from ...utils.exceptions import CameraConfigError, CaptureFailed
@@ -22,12 +24,60 @@ CALIBRATION_DATA_PATH = Path(DATABASE_PATH, "multicam_calibration_data")
 PORT_TRIGGER = 0
 PORT_LORES = 1
 PORT_HIRES = 2
+PORT_FRAMES = 3
+
+
+class FrameTimes:
+    """Tells the nodes which frame to use for a photo.
+
+    The nodes synchronize their frames, but a trigger that arrives between the start of a frame on one node and the start on
+    another one would give photos that are a whole frame apart. The nodes report every frame, so a point in time right between
+    two frames can be sent along with the trigger. The clocks of the nodes need to agree with each other only, not with the
+    clock of this computer.
+    """
+
+    MAX_AGE = 2_000_000_000  # ns, a node that did not report a frame for longer is gone
+    LEAD = 10_000_000  # ns until the trigger arrived on all nodes
+
+    def __init__(self, num_nodes: int):
+        self._num_nodes = num_nodes
+        self._lock = threading.Lock()
+        self._latest: dict[int, tuple[FrameMessage, int]] = {}
+        self._clock_offsets: dict[int, deque[int]] = {}  # clocks of the nodes compared to the clock here
+
+    def add(self, frame: FrameMessage, received: int):
+        """received is the time.monotonic_ns when the message arrived"""
+        with self._lock:
+            self._latest[frame.device_id] = (frame, received)
+            self._clock_offsets.setdefault(frame.device_id, deque(maxlen=8)).append(frame.sent - received)
+
+    def missing_nodes(self, now: int) -> list[int]:
+        """nodes that do not deliver frames, now is a time.monotonic_ns"""
+        with self._lock:
+            return [i for i in range(self._num_nodes) if i not in self._latest or now - self._latest[i][1] > self.MAX_AGE]
+
+    def capture_after(self, now: int) -> int:
+        """The nodes shall use the first frame that starts after the returned point in time. It is exposed after now, which is
+        a time.monotonic_ns. All nodes need to have reported a frame."""
+        with self._lock:
+            frames = [self._latest[device_id][0] for device_id in range(self._num_nodes)]
+            # all others follow the server. Without one the nodes are not synchronized and any is as good as the others
+            reference = next((frame for frame in frames if frame.is_sync_server), frames[0])
+            # a message that took longer lets the clock of the node appear late
+            now_on_node = now + max(self._clock_offsets[reference.device_id])
+
+        # the timestamp of a frame is the end of its exposure
+        earliest = now_on_node + self.LEAD + max(frame.exposure_time for frame in frames)
+        frames_ahead = -((reference.timestamp - earliest) // reference.frame_duration)
+
+        return reference.timestamp + frames_ahead * reference.frame_duration - reference.frame_duration // 2
 
 
 class WigglecamDriver(CameraDriver):
     file_prefix = "wigglecam"
     CONNECT_TIMEOUT = 5.0  # seconds to reach all nodes, tried again later otherwise
     RESULT_TIMEOUT = 3.0  # seconds to wait for the next photo of a node after the trigger
+    MAX_SPREAD = 20_000_000  # ns between the first and the last photo to consider them taken at the same time
 
     def __init__(self, config: GroupCameraWigglecam):
         super().__init__(
@@ -43,6 +93,8 @@ class WigglecamDriver(CameraDriver):
         self._trigger: pynng.Pub0 | None = None
         self._lores: pynng.Sub0 | None = None  # set while streaming
         self._hires: pynng.Sub0 | None = None
+        self._frames: pynng.Sub0 | None = None
+        self._frame_times = FrameTimes(self.num_views)
 
     def open(self):
         if self.still_view not in range(self.num_views):
@@ -56,8 +108,12 @@ class WigglecamDriver(CameraDriver):
 
         self._hires = self._subscriber(PORT_HIRES, self.RESULT_TIMEOUT)
 
+        self._frames = self._subscriber(PORT_FRAMES, None)
+        self._frame_times = FrameTimes(self.num_views)
+        threading.Thread(target=self._receive_frames, args=(self._frames, self._frame_times), name="wigglecam_frames", daemon=True).start()
+
         # a trigger sent before the nodes are connected would be lost
-        self._wait_connected(self._trigger, self._hires)
+        self._wait_ready(self._trigger, self._hires)
 
     def close(self):
         self._stop_stream()
@@ -68,6 +124,9 @@ class WigglecamDriver(CameraDriver):
         if self._hires:
             self._hires.close()
             self._hires = None
+        if self._frames:
+            self._frames.close()  # ends the thread
+            self._frames = None
 
     def set_mode(self, mode: Mode):
         if mode is Mode.STANDBY:
@@ -102,8 +161,13 @@ class WigglecamDriver(CameraDriver):
         """trigger all nodes and collect their photos, ordered like the list of nodes"""
         assert self._trigger and self._hires
 
+        now = time.monotonic_ns()
+        if missing := self._frame_times.missing_nodes(now):
+            raise CaptureFailed(f"no frames received from the nodes {missing}")
+
         job_uuid = uuid.uuid4()
-        self._trigger.send(job_uuid.bytes)
+        capture_after = self._frame_times.capture_after(now)
+        self._trigger.send(TriggerMessage(job_uuid, capture_after).to_bytes())
         logger.info(f"triggered still capture, waiting for results... (job id: {job_uuid})")
 
         results: dict[int, Picture] = {}
@@ -127,18 +191,38 @@ class WigglecamDriver(CameraDriver):
                 timestamps[msg.device_id] = msg.timestamp
 
         logger.info(f"timestamps of received images: {timestamps}")
+        self._check_simultaneous(timestamps)
 
         return [results[view] for view in range(self.num_views)]
+
+    def _check_simultaneous(self, timestamps: dict[int, int]):
+        first = min(timestamps.values())
+        if max(timestamps.values()) - first > self.MAX_SPREAD:
+            delays = {device_id: round((timestamp - first) / 1e6) for device_id, timestamp in sorted(timestamps.items())}
+            logger.warning(f"photos not taken at the same time or the clocks of the nodes differ, milliseconds after the first one: {delays}")
+
+    @staticmethod
+    def _receive_frames(socket: pynng.Sub0, frame_times: FrameTimes):
+        while True:
+            try:
+                data = socket.recv()
+            except pynng.exceptions.NNGException:
+                return  # closed
+
+            try:
+                frame_times.add(FrameMessage.from_bytes(data), time.monotonic_ns())
+            except Exception as exc:
+                logger.warning(f"error receiving a frame message: {exc}")
 
     def _stop_stream(self):
         if self._lores:
             self._lores.close()
             self._lores = None
 
-    def _subscriber(self, port_offset: int, recv_timeout: float) -> pynng.Sub0:
+    def _subscriber(self, port_offset: int, recv_timeout: float | None) -> pynng.Sub0:
         socket = pynng.Sub0()
         socket.subscribe(b"")
-        socket.recv_timeout = int(recv_timeout * 1000)
+        socket.recv_timeout = -1 if recv_timeout is None else int(recv_timeout * 1000)
         socket.recv_max_size = 0  # 0 indicates indefinite max_size, otherwise >1MB is silently ignored
         self._dial(socket, port_offset)
 
@@ -153,12 +237,15 @@ class WigglecamDriver(CameraDriver):
         for node in self._config.devices:
             socket.dial(f"tcp://{node.address}:{node.base_port + port_offset}", block=False)
 
-    def _wait_connected(self, *sockets: pynng.Socket):
+    def _wait_ready(self, *sockets: pynng.Socket):
+        """wait until all nodes are connected and their cameras deliver frames"""
         deadline = time.monotonic() + self.CONNECT_TIMEOUT
 
-        while any(len(socket.pipes) < self.num_views for socket in sockets):
+        while any(len(socket.pipes) < self.num_views for socket in sockets) or self._frame_times.missing_nodes(time.monotonic_ns()):
             if time.monotonic() > deadline:
                 connected = min(len(socket.pipes) for socket in sockets)
-                raise RuntimeError(f"only {connected} of {self.num_views} wigglecam nodes are connected")
+                if connected < self.num_views:
+                    raise RuntimeError(f"only {connected} of {self.num_views} wigglecam nodes are connected")
+                raise RuntimeError(f"no frames received from the nodes {self._frame_times.missing_nodes(time.monotonic_ns())}")
 
             time.sleep(0.05)
