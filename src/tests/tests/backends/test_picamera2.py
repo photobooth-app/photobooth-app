@@ -1,8 +1,10 @@
 """run on a Raspberry Pi with a camera attached"""
 
+import gc
 import io
 import logging
 import time
+from pathlib import Path
 
 import piexif
 import pytest
@@ -48,6 +50,39 @@ def _size_of(path) -> tuple[int, int]:
     with Image.open(path) as img:
         img.load()
         return img.size
+
+
+def _open_dma_heaps() -> int:
+    gc.collect()  # picamera2 objects are part of reference cycles
+    return sum(1 for fd in Path("/proc/self/fd").iterdir() if fd.is_symlink() and "/dma_heap/" in str(fd.readlink()))
+
+
+def test_missing_camera_leaves_no_files_open():
+    Picamera2Driver.discover()  # starts libcamera, which keeps one open for itself
+    before = _open_dma_heaps()
+
+    for _ in range(5):
+        driver = Picamera2Driver(GroupCameraPicamera2(camera_num=99))
+        with pytest.raises(Exception):  # noqa: B017
+            driver.open()
+        driver.close()
+    del driver
+
+    assert _open_dma_heaps() <= before
+
+
+def test_reopening_leaves_no_files_open():
+    # before the tests with the fixture, that one keeps the camera
+    driver = Picamera2Driver(GroupCameraPicamera2(camera_num=int(connected_camera(Picamera2Driver))))
+    before = _open_dma_heaps()
+
+    for _ in range(3):
+        driver.open()
+        driver.set_mode(Mode.PREVIEW)
+        driver.set_mode(Mode.STILL)
+        driver.close()
+
+    assert _open_dma_heaps() <= before
 
 
 def test_discover_while_streaming(camera):

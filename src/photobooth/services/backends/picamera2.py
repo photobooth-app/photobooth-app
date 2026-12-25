@@ -61,6 +61,24 @@ class LatestFrame(io.BufferedIOBase):
         return frame
 
 
+class ClosingPersistentAllocator(PersistentAllocator):
+    """
+    Keeps the buffers of every mode like its base, and closes the dma heap as well.
+
+    picamera2 leaves the heap open, one more file each time a camera is opened, even if that fails.
+    It calls close() when the allocator is deleted.
+    """
+
+    def close(self):
+        # taken away first, it must not be closed twice if picamera2 does it one day
+        heap, self.dmaHeap = self.dmaHeap, None
+        try:
+            super().close()
+        finally:
+            if heap is not None:
+                heap.close()
+
+
 class Picamera2Picture(Picture):
     """
     A photo copied out of the camera's buffer, in one of the RGB formats of the camera.
@@ -157,7 +175,7 @@ class Picamera2Driver(CameraDriver):
             except Exception as exc:
                 logger.warning(f"error getting optimized lowlight tuning: {exc}")
 
-        self._camera = Picamera2(camera_num=self._config.camera_num, tuning=tuning, allocator=PersistentAllocator())
+        self._camera = Picamera2(camera_num=self._config.camera_num, tuning=tuning, allocator=ClosingPersistentAllocator())
 
         # used for photos and the live view during the countdown
         self._configurations[Mode.STILL] = self._camera.create_still_configuration(
