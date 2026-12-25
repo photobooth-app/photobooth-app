@@ -8,8 +8,8 @@ from typing import cast
 import cv2
 import numpy
 import simplejpeg
-from linuxpy.video.device import BufferFlag, Capability, Device, Frame, PixelFormat, VideoCapture, iter_video_files
-from linuxpy.video.raw import v4l2_fourcc
+from linuxpy.video.device import BufferFlag, BufferType, Capability, Device, Frame, PixelFormat, VideoCapture, get_raw_format, iter_video_files
+from linuxpy.video.raw import Colorspace, Quantization, v4l2_fourcc
 
 from ...utils.exceptions import CameraConfigError
 from ..camera.driver import CameraDriver, DiscoveredCamera, JpegPicture, Mode, Picture, device_timestamp
@@ -19,15 +19,21 @@ from ..config.groups.cameras import GroupCameraV4l2
 logger = logging.getLogger(__name__)
 
 
+# YUV in limited range (Y 16-235, U and V 16-240) to the full range of a JPEG
+_LUMA_TO_FULL = ((numpy.arange(256) - 16) * 255 / 219).round().clip(0, 255).astype(numpy.uint8)
+_CHROMA_TO_FULL = ((numpy.arange(256) - 128) * 255 / 224 + 128).round().clip(0, 255).astype(numpy.uint8)
+
+
 class V4l2RawPicture(Picture):
     """an uncompressed frame, converted to JPEG later"""
 
-    def __init__(self, data: bytes, width: int, height: int, pixel_format: PixelFormat, timestamp: float | None = None):
+    def __init__(self, data: bytes, width: int, height: int, pixel_format: PixelFormat, full_range: bool = False, timestamp: float | None = None):
         super().__init__(timestamp=timestamp)
         self.data = data
         self.width = width
         self.height = height
         self.pixel_format = pixel_format
+        self.full_range = full_range  # used for YUV420 only
 
     def to_jpeg(self) -> bytes:
         # https://github.com/tiagocoutinho/linuxpy/blob/d223fa2b9078fd5b0ba1415ddea5c38f938398c5/examples/video/web/common.py#L29
@@ -38,6 +44,9 @@ class V4l2RawPicture(Picture):
             Y = arr[0 : h * w].reshape((h, w))
             U = arr[h * w : h * w + (h // 2) * (w // 2)].reshape((h // 2, w // 2))
             V = arr[h * w + (h // 2) * (w // 2) :].reshape((h // 2, w // 2))
+
+            if not self.full_range:
+                Y, U, V = cv2.LUT(Y, _LUMA_TO_FULL), cv2.LUT(U, _CHROMA_TO_FULL), cv2.LUT(V, _CHROMA_TO_FULL)
 
             return simplejpeg.encode_jpeg_yuv_planes(Y=Y, U=U, V=V, quality=90, fastdct=True)
 
@@ -96,6 +105,7 @@ class WebcamV4lDriver(CameraDriver):
         self._capture: VideoCapture | None = None
         self._frames: Generator[Frame] | None = None  # set while streaming
         self._fmt_pixel_format: PixelFormat | None = None
+        self._fmt_full_range = False
         self._skip_frames_after_switch: int = 0
         self._framerate = Framerate()
 
@@ -220,7 +230,7 @@ class WebcamV4lDriver(CameraDriver):
         if self._fmt_pixel_format in (PixelFormat.MJPEG, PixelFormat.JPEG):
             return JpegPicture(data, timestamp=timestamp)
 
-        return V4l2RawPicture(data, frame.width, frame.height, self._fmt_pixel_format, timestamp=timestamp)
+        return V4l2RawPicture(data, frame.width, frame.height, self._fmt_pixel_format, self._fmt_full_range, timestamp)
 
     def _next_frame(self, timeout: float) -> Frame | None:
         """None if the camera did not deliver a frame in time"""
@@ -286,6 +296,8 @@ class WebcamV4lDriver(CameraDriver):
                 f"Camera selected pixel_format '{self._fmt_pixel_format.name}', but it is not supported. Your camera is probably not supported."
             )
 
+        self._fmt_full_range = self._is_full_range()
+
         if fmt.width != width or fmt.height != height:
             logger.warning(
                 f"Actual camera resolution {fmt.width}x{fmt.height} is different from requested resolution {width}x{height}! "
@@ -296,6 +308,16 @@ class WebcamV4lDriver(CameraDriver):
                 f"Actual camera pixel_format {self._fmt_pixel_format.name} is different from requested format {self._config.pixel_format_fourcc}! "
                 "You should consider to select the correct pixel format!"
             )
+
+    def _is_full_range(self) -> bool:
+        pix = get_raw_format(self._device, BufferType.VIDEO_CAPTURE).fmt.pix
+
+        if pix.quantization == Quantization.DEFAULT:
+            # The camera does not tell its range. It is assumed to be limited then, as the kernel defines it for YUV (except for
+            # the JPEG colorspace). If the camera delivers full range nevertheless, the picture has a bit too much contrast.
+            return pix.colorspace == Colorspace.JPEG
+
+        return pix.quantization == Quantization.FULL_RANGE
 
     def _get_device(self, device_text: str | int):
         # translate id or /dev/v4l/xxx to Device

@@ -14,6 +14,7 @@ from PIL import Image
 
 try:
     from linuxpy.video.device import BufferFlag, Capability, PixelFormat
+    from linuxpy.video.raw import Colorspace, Quantization
 
     from photobooth.services.backends import webcamv4l
     from photobooth.services.backends.webcamv4l import V4l2RawPicture, WebcamV4lDriver
@@ -197,6 +198,49 @@ def test_raw_frames_are_converted(pixel_format: PixelFormat, bytes_per_pixel: fl
 
     with Image.open(io.BytesIO(jpeg)) as img:
         assert img.size == (64, 48)
+
+
+@pytest.mark.parametrize(
+    ("full_range", "y", "u", "v", "expected"),
+    [
+        (False, 235, 128, 128, (255, 255, 255)),
+        (False, 16, 128, 128, (0, 0, 0)),
+        (False, 81, 90, 240, (255, 0, 0)),
+        (True, 255, 128, 128, (255, 255, 255)),
+        (True, 0, 128, 128, (0, 0, 0)),
+        (True, 76, 85, 255, (255, 0, 0)),
+    ],
+)
+def test_yuv420_uses_the_full_range_of_the_jpeg(full_range: bool, y: int, u: int, v: int, expected: tuple[int, int, int]):
+    data = bytes([y]) * (64 * 48) + bytes([u]) * (32 * 24) + bytes([v]) * (32 * 24)
+
+    jpeg = V4l2RawPicture(data, 64, 48, PixelFormat.YUV420, full_range).to_jpeg()
+
+    with Image.open(io.BytesIO(jpeg)) as img:
+        assert img.getpixel((32, 24)) == pytest.approx(expected, abs=3)
+
+
+@pytest.mark.parametrize(
+    ("quantization", "colorspace", "full_range"),
+    [
+        (Quantization.DEFAULT, Colorspace.SRGB, False),
+        (Quantization.DEFAULT, Colorspace.JPEG, True),
+        (Quantization.LIM_RANGE, Colorspace.JPEG, False),
+        (Quantization.FULL_RANGE, Colorspace.SRGB, True),
+    ],
+)
+def test_range_is_taken_from_the_camera(monkeypatch: pytest.MonkeyPatch, quantization: Quantization, colorspace: Colorspace, full_range: bool):
+    pix = SimpleNamespace(quantization=quantization, colorspace=colorspace)
+    monkeypatch.setattr(webcamv4l, "get_raw_format", lambda *args: SimpleNamespace(fmt=SimpleNamespace(pix=pix)))
+    driver = WebcamV4lDriver(GroupCameraV4l2(pixel_format_fourcc="YU12"))
+    driver._capture = MagicMock()
+    driver._capture.get_format.return_value = SimpleNamespace(width=640, height=480, pixel_format=PixelFormat.YUV420)
+    driver.set_mode(Mode.PREVIEW)
+
+    picture = driver._picture(_FakeFrame(data=b"", width=640, height=480, timestamp=0.0))  # ty: ignore[invalid-argument-type]
+
+    assert isinstance(picture, V4l2RawPicture)
+    assert picture.full_range is full_range
 
 
 def _connect(monkeypatch: pytest.MonkeyPatch, links: dict[str, dict[str, str]], devices: dict[str, SimpleNamespace | OSError]):
