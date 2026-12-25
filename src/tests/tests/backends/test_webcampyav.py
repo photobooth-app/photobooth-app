@@ -287,6 +287,16 @@ def test_discover_uses_the_names_of_directshow_on_windows(monkeypatch: pytest.Mo
     assert [camera.value for camera in cameras] == ["OBS Virtual Camera", "Surface Camera Front"]
 
 
+def test_discover_finds_nothing_if_directshow_fails_on_windows(monkeypatch: pytest.MonkeyPatch):
+    def enumerate_input_devices(format_name: str):
+        raise av.error.OSError(errno.EIO, "I/O error")
+
+    monkeypatch.setattr(webcampyav.sys, "platform", "win32")
+    monkeypatch.setattr(av, "enumerate_input_devices", enumerate_input_devices)
+
+    assert WebcamPyavDriver.discover() == []
+
+
 @pytest.mark.parametrize(
     "platform,pixel_format,option,value",
     [

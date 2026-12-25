@@ -153,7 +153,11 @@ class PyavRawStillPicture(Picture):
 def _camera_names_windows() -> list[str]:
     # Only the names of DirectShow open a camera. Windows may call the same one differently elsewhere, e.g. the built-in
     # cameras of a Surface, and virtual cameras are no devices for Windows at all.
-    devices = av.enumerate_input_devices("dshow")
+    try:
+        devices = av.enumerate_input_devices("dshow")
+    except OSError as exc:  # FFmpeg fails if there is no camera, and also if there is no audio input at all
+        logger.info(f"DirectShow lists no devices: {exc}")
+        return []
 
     return sorted({device.description for device in devices if "video" in device.media_types})
 
