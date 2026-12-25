@@ -1,10 +1,12 @@
+import itertools
 import logging
+import socket
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from collections.abc import Generator
-from contextlib import nullcontext
 from unittest.mock import MagicMock
 
 import piexif
@@ -175,24 +177,104 @@ def test_unusable_preview_message_is_skipped(received):
     assert driver.read_preview(1.0) is None
 
 
-@pytest.mark.parametrize(
-    ("connections", "expected"),
-    [
-        (2, pytest.raises(RuntimeError, match=r"nodes \[1\] seem connected")),  # pulled plug, only new sockets help
-        (1, nullcontext()),  # disconnected, nng connects the node again
-    ],
-)
-def test_silent_node(connections: int, expected):
-    driver = WigglecamDriver(_config())
-    driver._lores = MagicMock()
-    driver._lores.recv.side_effect = [pynng.exceptions.Timeout("timeout", 0)]
-    driver._frames = MagicMock(pipes=[MagicMock()] * connections)
-    now = time.monotonic_ns()
-    driver._frame_times.add(_frame(0, 0, 0), received=now)
-    driver._frame_times.add(_frame(1, 0, 0), received=now - int(2 * driver.stall_timeout * 1e9))
+class _Link:
+    """between driver and a node, to cut the connections like a node losing power: they stay open, but nothing arrives anymore"""
 
-    with expected:
-        assert driver.read_preview(1.0) is None
+    def __init__(self, port: int, node_port: int):
+        self._connections: list[threading.Event] = []  # set once cut
+        self._closed = threading.Event()
+        self._threads = [threading.Thread(target=self._accept, args=(port + offset, node_port + offset)) for offset in range(4)]
+
+    def __enter__(self):
+        for thread in self._threads:
+            thread.start()
+        return self
+
+    def __exit__(self, *args):
+        self._closed.set()
+        self.cut()
+        for thread in self._threads:
+            thread.join()
+
+    def cut(self):
+        """the connections made until now, new ones work"""
+        for connection in self._connections:
+            connection.set()
+
+    def _accept(self, port: int, node_port: int):
+        with socket.create_server(("127.0.0.1", port)) as server:
+            server.settimeout(0.05)
+            while not self._closed.is_set():
+                try:
+                    driver_side, _ = server.accept()
+                except TimeoutError:
+                    continue
+                driver_side.settimeout(None)
+                node_side = socket.create_connection(("127.0.0.1", node_port))
+                cut = threading.Event()
+                self._connections.append(cut)
+                for source, target in ((driver_side, node_side), (node_side, driver_side)):
+                    threading.Thread(target=self._forward, args=(source, target, cut), daemon=True).start()
+
+    @staticmethod
+    def _forward(source: socket.socket, target: socket.socket, cut: threading.Event):
+        try:
+            while data := source.recv(65536):
+                if not cut.is_set():
+                    target.sendall(data)
+            target.close()
+        except OSError:
+            pass
+
+
+def _read_live_view(driver: WigglecamDriver, seconds: float) -> dict[int, list[float]]:
+    """when the pictures of each node arrived"""
+    times: dict[int, list[float]] = {0: [], 1: []}
+    until = time.monotonic() + seconds
+
+    while time.monotonic() < until:
+        if picture := driver.read_preview(0.1):
+            assert picture.view is not None
+            times[picture.view].append(time.monotonic())
+
+    return times
+
+
+def _longest_gap(start: float, times: list[float]) -> float:
+    return max(later - earlier for earlier, later in itertools.pairwise([start, *times, time.monotonic()]))
+
+
+@pytest.mark.parametrize("live_view", [True, False], ids=["live view", "photos only"])
+def test_only_a_silent_node_is_connected_again(nodes, live_view: bool):
+    with _Link(5580, PORTS[1]) as link:
+        driver = WigglecamDriver(_config(ports=(PORTS[0], 5580)))
+        driver.stall_timeout, driver.REDIAL_INTERVAL = 1.0, 0.5
+        driver.open()
+        try:
+            if live_view:
+                driver.set_mode(Mode.PREVIEW)
+                assert all(_read_live_view(driver, 0.5).values())
+
+            link.cut()
+            cut_at = time.monotonic()
+
+            if live_view:
+                times = _read_live_view(driver, 3.0)
+                assert _longest_gap(cut_at, times[0]) < driver.stall_timeout  # the other node is not disturbed
+                assert _longest_gap(cut_at, times[1]) > driver.stall_timeout
+                assert times[1][-1] > time.monotonic() - driver.stall_timeout  # and the cut one is back
+            else:
+                time.sleep(1.5)
+                with pytest.raises(CaptureFailed, match=r"\[1\]"):
+                    driver.capture_multicam()
+                trigger, hires = driver._trigger, driver._hires
+                assert trigger and hires
+                assert wait_until(lambda: not driver._frame_times.missing_nodes(time.monotonic_ns()))
+                assert wait_until(lambda: len(trigger.pipes) == len(hires.pipes) == 2)
+
+            assert len(driver.capture_multicam()) == 2
+        finally:
+            driver.close()
 
 
 MS = 1_000_000

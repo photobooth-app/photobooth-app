@@ -15,7 +15,7 @@ from wigglecam.dto import FrameMessage, ImageMessage, TriggerMessage
 from ... import DATABASE_PATH
 from ...utils.exceptions import CameraConfigError, CaptureFailed
 from ..camera.driver import CameraDriver, JpegPicture, Mode, Picture
-from ..config.groups.cameras import GroupCameraWigglecam
+from ..config.groups.cameras import GroupCameraWigglecam, WigglecamNodes
 
 logger = logging.getLogger(__name__)
 CALIBRATION_DATA_PATH = Path(DATABASE_PATH, "multicam_calibration_data")
@@ -78,6 +78,7 @@ class WigglecamDriver(CameraDriver):
     CONNECT_TIMEOUT = 5.0  # seconds to reach all nodes, tried again later otherwise
     RESULT_TIMEOUT = 3.0  # seconds to wait for the next photo of a node after the trigger
     MAX_SPREAD = 20_000_000  # ns between the first and the last photo to consider them taken at the same time
+    REDIAL_INTERVAL = 5.0  # seconds between the attempts to reach a silent node again
 
     def __init__(self, config: GroupCameraWigglecam):
         super().__init__(
@@ -95,6 +96,9 @@ class WigglecamDriver(CameraDriver):
         self._hires: pynng.Sub0 | None = None
         self._frames: pynng.Sub0 | None = None
         self._frame_times = FrameTimes(self.num_views)
+        # by port: a socket and its connection to each node
+        self._connections: dict[int, tuple[pynng.Socket, list[pynng.Dialer]]] = {}
+        self._redialed: dict[int, float] = {}  # silent node: time.monotonic of the last attempt to reach it
 
     def open(self):
         if self.still_view not in range(self.num_views):
@@ -102,6 +106,7 @@ class WigglecamDriver(CameraDriver):
         if self.video_view not in range(self.num_views):
             raise CameraConfigError(f"The node for video on index {self.video_view} is not in the list of nodes!")
 
+        self._connections, self._redialed = {}, {}
         self._trigger = pynng.Pub0()
         self._trigger.tcp_nodelay = True  # trigger shall send immediately, no msg queueing
         self._dial(self._trigger, PORT_TRIGGER)
@@ -136,15 +141,9 @@ class WigglecamDriver(CameraDriver):
             self._lores = self._subscriber(PORT_LORES, 1.0)
 
     def read_preview(self, timeout: float) -> Picture | None:
-        assert self._lores and self._frames
+        assert self._lores
 
-        # A node that lost power or network does not close its connections, so nng keeps waiting on them and only new sockets
-        # reach it again. The session notices that for the node of the live view, this is for the others. A node that did
-        # disconnect is left to nng, which connects it again while the live view goes on.
-        silent = self._frame_times.missing_nodes(time.monotonic_ns(), int(self.stall_timeout * 1e9))
-        if silent and len(self._frames.pipes) == self.num_views:
-            raise RuntimeError(f"the nodes {silent} seem connected but sent no frames for {self.stall_timeout:.0f}s")
-
+        self._redial_silent_nodes()
         self._lores.recv_timeout = int(timeout * 1000)
 
         try:
@@ -169,6 +168,7 @@ class WigglecamDriver(CameraDriver):
         """trigger all nodes and collect their photos, ordered like the list of nodes"""
         assert self._trigger and self._hires
 
+        self._redial_silent_nodes()  # without a live view nothing else would do that
         now = time.monotonic_ns()
         if missing := self._frame_times.missing_nodes(now):
             raise CaptureFailed(f"no frames received from the nodes {missing}")
@@ -222,8 +222,33 @@ class WigglecamDriver(CameraDriver):
             except Exception as exc:
                 logger.warning(f"error receiving a frame message: {exc}")
 
+    def _redial_silent_nodes(self):
+        """
+        A node that lost power or network does not close its connections, so nng keeps waiting on them and only new connections
+        reach it again. The other nodes are not touched, their live view goes on.
+        """
+        now = time.monotonic()
+        silent = self._frame_times.missing_nodes(time.monotonic_ns(), int(self.stall_timeout * 1e9))
+
+        for node in self._redialed.keys() - set(silent):
+            logger.info(f"node {node} sends frames again")
+            del self._redialed[node]
+
+        for node in silent:
+            last_attempt = self._redialed.get(node)
+            if last_attempt is not None and now - last_attempt < self.REDIAL_INTERVAL:
+                continue
+            if last_attempt is None:
+                logger.warning(f"node {node} sent no frames for {self.stall_timeout:.0f}s, connecting it again until it does")
+            self._redialed[node] = now
+
+            for port_offset, (socket, dialers) in self._connections.items():
+                dialers[node].close()
+                dialers[node] = self._dial_node(socket, self._config.devices[node], port_offset)
+
     def _stop_stream(self):
         if self._lores:
+            self._connections.pop(PORT_LORES, None)
             self._lores.close()
             self._lores = None
 
@@ -242,8 +267,11 @@ class WigglecamDriver(CameraDriver):
 
         socket.tcp_keepalive = True  # after several hours network connection could be dropped without data
         socket.add_post_pipe_connect_cb(cb_connected)
-        for node in self._config.devices:
-            socket.dial(f"tcp://{node.address}:{node.base_port + port_offset}", block=False)
+        self._connections[port_offset] = (socket, [self._dial_node(socket, node, port_offset) for node in self._config.devices])
+
+    @staticmethod
+    def _dial_node(socket: pynng.Socket, node: WigglecamNodes, port_offset: int) -> pynng.Dialer:
+        return socket.dial(f"tcp://{node.address}:{node.base_port + port_offset}", block=False)
 
     def _wait_ready(self, *sockets: pynng.Socket):
         """wait until all nodes are connected and their cameras deliver frames"""
