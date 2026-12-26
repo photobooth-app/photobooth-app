@@ -90,10 +90,11 @@ def check_scale(benchmark, animation, tmp_path, scale, options):
     benchmark(scale, animation, output, **options)
     benchmark.extra_info["output_bytes"] = output.stat().st_size
     with Image.open(output) as gif, Image.open(animation) as source:
-        assert gif.size == SIZE and gif.n_frames == 6
+        assert gif.size == SIZE
         scores = []
         for original, frame in zip(ImageSequence.Iterator(source), ImageSequence.Iterator(gif), strict=True):
             assert frame.info["duration"] == DELAY_MS
             reference = original.convert("RGB").resize(SIZE, Image.Resampling.LANCZOS)
             scores.append(cv2.PSNR(np.asarray(reference), np.asarray(frame.convert("RGB"))))
+        assert len(scores) == 6
         benchmark.extra_info["mean_frame_psnr_db"] = sum(scores) / len(scores)

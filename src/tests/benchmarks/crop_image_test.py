@@ -25,6 +25,7 @@ def pillow_crop(data):
 
 def cv2_crop(data):
     bgr = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    assert bgr is not None
     return cv2_encode(bgr[Y : Y + SIDE, X : X + SIDE])
 
 

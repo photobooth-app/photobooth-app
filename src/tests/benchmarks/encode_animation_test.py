@@ -5,7 +5,7 @@ import av
 import cv2
 import numpy as np
 import pytest
-from PIL import Image
+from PIL import Image, ImageSequence
 
 # Whole centiseconds avoid rounding frame delays in GIF.
 FPS = 10
@@ -62,7 +62,7 @@ def test_encode_animation(benchmark, dummy_images, encode, fmt, options):
     data = benchmark(encode, dummy_images, fmt, options)
     benchmark.extra_info["output_bytes"] = len(data)
     if fmt == "mp4":
-        with av.open(io.BytesIO(data)) as container:
+        with av.open(io.BytesIO(data), mode="r") as container:
             frames = list(container.decode(video=0))
             assert len(frames) == len(dummy_images)
             assert all((frame.width, frame.height) == dummy_images[0].size for frame in frames)
@@ -71,12 +71,10 @@ def test_encode_animation(benchmark, dummy_images, encode, fmt, options):
         with Image.open(io.BytesIO(data)) as animation:
             assert animation.format == fmt.upper()
             assert animation.size == dummy_images[0].size
-            assert animation.n_frames == len(dummy_images)
             scores = []
-            for index in range(animation.n_frames):
-                animation.seek(index)
-                animation.load()
-                assert animation.info["duration"] == DELAY_MS
-                rgb = np.asarray(animation.convert("RGB"))
-                scores.append(cv2.PSNR(np.asarray(dummy_images[index]), rgb))
+            for original, frame in zip(dummy_images, ImageSequence.Iterator(animation), strict=True):
+                frame.load()
+                assert frame.info["duration"] == DELAY_MS
+                rgb = np.asarray(frame.convert("RGB"))
+                scores.append(cv2.PSNR(np.asarray(original), rgb))
             benchmark.extra_info["mean_frame_psnr_db"] = sum(scores) / len(scores)

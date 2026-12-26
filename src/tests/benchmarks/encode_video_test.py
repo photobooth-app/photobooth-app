@@ -53,6 +53,7 @@ def test_encode_video(benchmark, tmp_path, process):
     benchmark.extra_info["output_bytes"] = path.stat().st_size
     # This fixture repeats one JPEG. All-intra encoding wastes bitrate and degrades later frames.
     reference = cv2.imdecode(np.frombuffer(jpeg, np.uint8), cv2.IMREAD_COLOR)
+    assert reference is not None
     with av.open(path) as output:
         scores = []
         keyframes = 0

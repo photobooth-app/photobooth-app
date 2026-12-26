@@ -47,6 +47,7 @@ def pillow_scale(data):
 
 def cv2_scale(data):
     bgr = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
+    assert bgr is not None
     return cv2_encode(cv2.resize(bgr, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_LINEAR))
 
 
