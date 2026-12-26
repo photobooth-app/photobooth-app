@@ -21,7 +21,7 @@ from ...utils.exceptions import BackendNotRunning, CameraBusy, CameraConfigError
 from .base import Camera, CameraStats
 from .driver import CameraDriver, Mode, Picture
 from .encoder import PreviewEncoder, StillEncoder
-from .framehub import Frame, FrameHub
+from .framehub import Frame, FrameHub, SourceFrame
 from .framerate import Framerate
 from .loop import CameraLoop
 
@@ -150,7 +150,7 @@ class CameraSession(Camera):
         self._loop.run(self._shutdown())
 
     async def _start(self):
-        self._hub = FrameHub(self.driver.num_views)
+        self._hub = FrameHub(self.driver.num_views, self._preview_encoder, int(self.driver.orientation.split(":")[0]))
         self.backoff = Backoff(self.RETRY_DELAY, self.MAX_RETRY_DELAY, self.STABLE_AFTER)
         self._mode = None
         self._last_demand = None
@@ -205,6 +205,12 @@ class CameraSession(Camera):
 
         self._demand()  # asking for frames keeps the camera awake
         return await self._hub.next(self.driver.video_view if view is None else view, after, timeout)
+
+    async def next_source(self, after: int | None, timeout: float) -> SourceFrame:
+        if self._state is State.STOPPED:
+            raise BackendNotRunning(f"{self} stopped")
+        self._demand()
+        return await self._hub.next_source(self.driver.video_view, after, timeout)
 
     def request_mode(self, mode: Mode):
         self._loop.call_soon(self._apply_mode_request, mode)
@@ -322,7 +328,7 @@ class CameraSession(Camera):
 
             self._set_state(State.RECONNECTING)
             self._generation += 1
-            self._preview_encoder.clear()
+            self._hub.clear()
             self._broken_pictures.clear()
             self._fault = None
             self._mode = None
@@ -425,7 +431,7 @@ class CameraSession(Camera):
             logger.info(f"{self} goes to standby" if mode is Mode.STANDBY else f"{self} is ready for a photo")
 
         await self._switch(mode)
-        self._preview_encoder.clear()
+        self._hub.clear()
         self._prepared_at = None
         self._interrupted_since = None
 
@@ -506,7 +512,7 @@ class CameraSession(Camera):
 
         picture = await self._call(self.driver.read_preview, 1.0)
         if picture:
-            self._preview_encoder.offer(picture, self._generation)
+            self._hub.publish(picture)
 
         if picture and self._is_live_view(picture.view):
             self._last_picture = time.monotonic()
@@ -520,29 +526,27 @@ class CameraSession(Camera):
 
     # called by the preview encoder thread
 
-    def _on_preview_frame(self, generation: int, picture: Picture, jpeg: bytes):
-        self._loop.call_soon(self._publish, generation, picture.view, jpeg, picture.timestamp)
+    def _on_preview_frame(self, seq: int, picture: Picture, jpeg: bytes):
+        self._loop.call_soon(self._finish_preview, seq, picture, jpeg, None)
 
-    def _on_preview_error(self, generation: int, picture: Picture, exc: Exception):
-        self._loop.call_soon(self._skip_broken_picture, generation, picture.view, exc)
+    def _on_preview_error(self, seq: int, picture: Picture, exc: Exception):
+        self._loop.call_soon(self._finish_preview, seq, picture, None, exc)
 
-    def _publish(self, generation: int, view: int | None, jpeg: bytes, timestamp: float):
-        if generation == self._generation and self._state is not State.STOPPED:
+    def _finish_preview(self, seq: int, picture: Picture, jpeg: bytes | None, exc: Exception | None):
+        if not self._hub.finish(seq, picture, jpeg):
+            return
+        view = picture.view
+        if exc is None:
             self._broken_pictures[view] = 0
             if self._is_live_view(view):
-                self._interrupted_since = None  # only a picture that can be shown ends an interruption
+                self._interrupted_since = None
                 self._preview_framerate.add_frame()
-            self._hub.publish(view, jpeg, timestamp)
-
-    def _skip_broken_picture(self, generation: int, view: int | None, exc: Exception):
-        """cameras deliver a broken picture now and then, only many in a row are a reason to reconnect"""
-        if generation != self._generation:
             return
 
         logger.warning(f"{self} cannot convert a preview picture: {exc!r}")
         self._broken_pictures[view] += 1
         if self._broken_pictures[view] >= self.MAX_BROKEN_PICTURES:
-            self._set_fault(generation, RuntimeError(f"cannot convert the preview pictures: {exc!r}"))
+            self._set_fault(self._generation, RuntimeError(f"cannot convert the preview pictures: {exc!r}"))
 
     def _set_fault(self, generation: int, exc: Exception):
         """make the session reconnect"""

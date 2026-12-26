@@ -11,6 +11,7 @@ from tempfile import NamedTemporaryFile
 from types import SimpleNamespace
 from unittest.mock import patch
 
+import av
 import piexif
 import pytest
 from PIL import Image
@@ -572,25 +573,26 @@ def test_picture_that_cannot_be_converted_reconnects():
 
     driver = FakeDriver()
     driver.picture = Broken
-    with running_session(driver) as (session, _):
-        session.request_mode(Mode.PREVIEW)
+    with running_session(driver) as (session, loop):
+        with pytest.raises(TimeoutError):
+            _frame(session, loop, timeout=0.5)
         assert wait_until(lambda: driver.calls.count("open") >= 2)
         assert "damaged" in str(session.stats().last_error)
 
 
 def test_single_broken_picture_is_skipped():
+    driver = FakeDriver()
+    failed = threading.Event()
+
     class Broken(Picture):
         def to_jpeg(self) -> bytes:
+            failed.set()
             raise ValueError("damaged")
 
-    driver = FakeDriver()
+    driver.picture = lambda: JpegPicture(JPEG) if failed.is_set() else Broken()
     with running_session(driver) as (session, loop):
-        first = _frame(session, loop)
-        driver.picture = Broken
-        time.sleep(0.02)  # one or two broken ones
-        driver.picture = lambda: JpegPicture(JPEG)
-
-        _frame(session, loop, after=first.seq + 5)
+        _frame(session, loop)
+        assert failed.is_set()
         assert driver.calls.count("open") == 1
 
 
@@ -607,9 +609,11 @@ def test_only_broken_pictures_are_no_expected_interruption():
         session.INTERRUPTION_GRACE = 0.3
         _frame(session, loop)
         driver.picture = Broken
-        time.sleep(1.0)  # several reconnects happen
-
-        assert wait_until(lambda: session.stats().state == "reconnecting" and not session.is_interrupted(), timeout=1)
+        waiting = loop.submit(session.next_frame(None, None, 3))
+        try:
+            assert wait_until(lambda: session.stats().state == "reconnecting" and not session.is_interrupted(), timeout=2)
+        finally:
+            waiting.cancel()
 
 
 def test_abandoned_capture_does_not_hide_an_outage():
@@ -788,6 +792,35 @@ def _service_with_fake(monkeypatch: pytest.MonkeyPatch):
     service.start()
     yield service, driver
     service.stop()
+
+
+def test_recording_without_live_view_never_encodes_jpeg(_service_with_fake):
+    service, driver = _service_with_fake
+    conversions = []
+    preview = threading.Event()
+
+    class RawPicture(Picture):
+        def to_jpeg(self) -> bytes:
+            preview.set()
+            return JPEG
+
+        def to_video_frame(self) -> av.VideoFrame:
+            conversions.append(self.timestamp)
+            return av.VideoFrame.from_image(Image.new("RGB", (64, 48)))
+
+    driver.picture = RawPicture
+    path = service.start_recording(15)
+    try:
+        assert wait_until(lambda: len(conversions) >= 3)
+    finally:
+        service.stop_recording()
+
+    assert not preview.is_set()
+    with av.open(path) as container:
+        # FakeDriver has a 90 degree orientation.
+        frame = next(container.decode(video=0))
+        assert (frame.width, frame.height) == (48, 64)
+    path.unlink()
 
 
 def test_service_repeats_failed_captures(_service_with_fake):

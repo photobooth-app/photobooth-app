@@ -163,14 +163,14 @@ def test_preview_continues_in_still_mode(monkeypatch: pytest.MonkeyPatch):
         assert len(opened) == 1
 
 
-def test_preview_honors_frame_skip_count(monkeypatch: pytest.MonkeyPatch):
+def test_preview_offers_every_packet(monkeypatch: pytest.MonkeyPatch):
     _fake_open(monkeypatch, _FakeInput(b"jpeg"))
-    driver = WebcamPyavDriver(GroupCameraPyav(frame_skip_count=3))
+    driver = WebcamPyavDriver(GroupCameraPyav())
     driver.set_mode(Mode.PREVIEW)
 
     pictures = [driver.read_preview(1.0) for _ in range(7)]
 
-    assert [picture is not None for picture in pictures] == [True, False, False, True, False, False, True]
+    assert all(picture is not None for picture in pictures)
 
 
 def test_mjpeg_photo_is_passed_through(monkeypatch: pytest.MonkeyPatch):
@@ -185,6 +185,16 @@ def test_mjpeg_photo_is_passed_through(monkeypatch: pytest.MonkeyPatch):
     assert picture.to_jpeg() == jpeg
 
 
+def test_unscaled_mjpeg_preview_skips_decoding(monkeypatch: pytest.MonkeyPatch):
+    jpeg = _jpeg((64, 48))
+    stream = StreamFormat("mjpeg", 64, 48, "yuvj420p", ColorRange.JPEG)
+    decode = MagicMock()
+    monkeypatch.setattr(webcampyav, "decode_packet", decode)
+
+    assert PyavPreviewPicture(jpeg, stream, reduce_factor=1).to_jpeg() is jpeg
+    decode.assert_not_called()
+
+
 @pytest.mark.parametrize(
     ("stream", "data"),
     [
@@ -193,6 +203,10 @@ def test_mjpeg_photo_is_passed_through(monkeypatch: pytest.MonkeyPatch):
     ],
 )
 def test_pictures_are_converted(stream: StreamFormat, data: bytes):
+    video = PyavPreviewPicture(data, stream, reduce_factor=2).to_video_frame()
+    assert (video.width, video.height, video.format.name) == (32, 24, "yuv420p")
+    assert video.color_range == ColorRange.MPEG
+
     for picture, size in ((PyavPreviewPicture(data, stream, reduce_factor=2), (32, 24)), (PyavRawStillPicture(data, stream), (64, 48))):
         with Image.open(io.BytesIO(picture.to_jpeg())) as img:
             assert img.size == size
@@ -256,6 +270,10 @@ def test_raw_stream_has_correct_colors_and_orientation(
 
     for picture in (driver.read_preview(1.0), driver.capture_still(0)):
         assert picture
+        if isinstance(picture, PyavPreviewPicture):
+            video = picture.to_video_frame().to_ndarray(format="rgb24")
+            assert tuple(video[8, 32].tolist()) == pytest.approx((200, 40, 40), abs=8)
+            assert tuple(video[40, 32].tolist()) == pytest.approx((40, 40, 200), abs=8)
         with Image.open(io.BytesIO(picture.to_jpeg())) as img:
             assert img.getpixel((32, 8)) == pytest.approx((200, 40, 40), abs=8)
             assert img.getpixel((32, 40)) == pytest.approx((40, 40, 200), abs=8)

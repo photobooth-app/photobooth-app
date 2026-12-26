@@ -5,9 +5,11 @@ from collections.abc import Generator
 from pathlib import Path
 from typing import cast
 
+import av
 import cv2
 import numpy
 import simplejpeg
+from av.video.reformatter import ColorRange
 from linuxpy.video.device import BufferFlag, BufferType, Capability, Device, Frame, PixelFormat, VideoCapture, get_raw_format, iter_video_files
 from linuxpy.video.raw import Colorspace, Quantization, v4l2_fourcc
 
@@ -33,7 +35,16 @@ class V4l2RawPicture(Picture):
         self.width = width
         self.height = height
         self.pixel_format = pixel_format
-        self.full_range = full_range  # used for YUV420 only
+        self.full_range = full_range
+
+    def to_video_frame(self) -> av.VideoFrame:
+        data = numpy.frombuffer(self.data, dtype=numpy.uint8)
+        if self.pixel_format == PixelFormat.YUV420:
+            frame = av.VideoFrame.from_numpy_buffer(data.reshape(self.height * 3 // 2, self.width), format="yuv420p")
+        else:
+            frame = av.VideoFrame.from_ndarray(data.reshape(self.height, self.width, 2), format="yuyv422")
+        frame.color_range = ColorRange.JPEG if self.full_range else ColorRange.MPEG
+        return frame
 
     def to_jpeg(self) -> bytes:
         # https://github.com/tiagocoutinho/linuxpy/blob/d223fa2b9078fd5b0ba1415ddea5c38f938398c5/examples/video/web/common.py#L29

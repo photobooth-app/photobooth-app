@@ -22,8 +22,8 @@ from photobooth import PATH_CAMERA_ORIGINAL, PATH_PROCESSED
 from photobooth.database.database import engine
 from photobooth.database.models import Mediaitem, ShareLimits
 from photobooth.services.camera.base import Camera
-from photobooth.services.camera.driver import CameraDriver
-from photobooth.services.camera.framehub import Frame
+from photobooth.services.camera.driver import CameraDriver, JpegPicture
+from photobooth.services.camera.framehub import SourceFrame
 from photobooth.services.camera.loop import CameraLoop
 from photobooth.services.camera.session import CameraSession
 from photobooth.utils.helper import filename_str_time
@@ -48,13 +48,14 @@ def block_until_device_is_running(camera: Camera):
         raise RuntimeError("abort waiting for startup!")
 
 
-def frame_source(get_jpeg: Callable[[], bytes]) -> Callable[[int | None], Frame]:
+def frame_source(get_jpeg: Callable[[], bytes]) -> Callable[[int | None], SourceFrame]:
     """what the video recorder reads from, made of a function returning the next jpeg"""
     seq = itertools.count(1)
 
-    def next_frame(after: int | None) -> Frame:
+    def next_frame(after: int | None) -> SourceFrame:
         data = get_jpeg()
-        return Frame(data, next(seq), time.monotonic())
+        orientation = piexif.load(data)["0th"].get(274, 1) if data.startswith(b"\xff\xd8") else 1
+        return SourceFrame(JpegPicture(data), next(seq), orientation)
 
     return next_frame
 

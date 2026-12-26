@@ -189,7 +189,6 @@ class Picamera2Driver(CameraDriver):
             controls=self._controls(self._config.framerate_video_mode),
         )
         self._encoder = MJPEGEncoder()
-        self._encoder.frame_skip_count = self._config.frame_skip_count
 
         logger.info(f"camera_properties: {self._camera.camera_properties}")
         logger.info(f"camera_controls: {self._camera.camera_controls}")
@@ -216,7 +215,6 @@ class Picamera2Driver(CameraDriver):
         # frame is taken, the camera loses a third of them after switching the mode once. Raises if none arrives.
         self._metadata = self._camera.capture_metadata(wait=self.FRAME_WAIT)
 
-        # only every frame_skip_count-th frame is encoded, do not wait long for one that does not come
         frame = self._frames.take(0.02)
 
         return JpegPicture(frame) if frame else None

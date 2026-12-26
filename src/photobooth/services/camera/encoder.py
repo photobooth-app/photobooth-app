@@ -38,10 +38,10 @@ class PreviewEncoder:
         self._thread = threading.Thread(name=f"preview_encoder_{name}", target=self._run, daemon=True)
         self._thread.start()
 
-    def offer(self, picture: Picture, generation: int):
-        """never blocks. generation is handed back to the callbacks, to tell apart pictures of an earlier connection."""
+    def offer(self, picture: Picture, seq: int):
+        """never blocks. the hub shares one job per view across consumers."""
         with self._condition:
-            self._waiting[picture.view] = (generation, picture)
+            self._waiting[picture.view] = (seq, picture)
             self._condition.notify()
 
     def clear(self):
@@ -60,13 +60,13 @@ class PreviewEncoder:
                 self._condition.wait_for(lambda: self._waiting or self._closed)
                 if self._closed:
                     return
-                generation, picture = self._waiting.pop(next(iter(self._waiting)))
+                seq, picture = self._waiting.pop(next(iter(self._waiting)))
 
             try:
                 jpeg = set_exif_orientation(picture.to_jpeg(), self._orientation)
-                self._on_frame(generation, picture, jpeg)
+                self._on_frame(seq, picture, jpeg)
             except Exception as exc:
-                self._on_error(generation, picture, exc)
+                self._on_error(seq, picture, exc)
 
 
 class StillEncoder:

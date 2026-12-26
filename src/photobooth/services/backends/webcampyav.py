@@ -20,6 +20,7 @@ from simplejpeg import encode_jpeg_yuv_planes
 
 from ...utils.exceptions import CameraConfigError
 from ..camera.driver import CameraDriver, DiscoveredCamera, JpegPicture, Mode, Picture, device_timestamp
+from ..camera.video import yuv420
 from ..config.groups.cameras import GroupCameraPyav
 
 logger = logging.getLogger(__name__)
@@ -121,7 +122,7 @@ def encode_preview_frame(reformatter: VideoReformatter, frame: av.VideoFrame, sr
 
 
 class PyavPreviewPicture(Picture):
-    """decoded and scaled down later"""
+    """Keep the original packet until a consumer requests a conversion."""
 
     def __init__(self, data: bytes, stream: StreamFormat, reduce_factor: int, timestamp: float | None = None):
         super().__init__(timestamp=timestamp)
@@ -130,9 +131,17 @@ class PyavPreviewPicture(Picture):
         self.reduce_factor = reduce_factor
 
     def to_jpeg(self) -> bytes:
+        if self.stream.codec_name == "mjpeg" and self.reduce_factor == 1:
+            return self.data
+
         reformatter: VideoReformatter = _thread_local.__dict__.setdefault("reformatter", VideoReformatter())
 
         return encode_preview_frame(reformatter, decode_packet(self.data, self.stream), self.stream.color_range, self.reduce_factor)
+
+    def to_video_frame(self) -> av.VideoFrame:
+        frame = decode_packet(self.data, self.stream)
+        width, height = target_preview_dimensions(frame.width, frame.height, self.reduce_factor)
+        return yuv420(frame, width, height)
 
 
 class PyavRawStillPicture(Picture):
@@ -186,7 +195,6 @@ class WebcamPyavDriver(CameraDriver):
         self._stream: av.VideoStream | None = None
         self._demuxer: Generator[av.Packet] | None = None
         self._format: StreamFormat | None = None
-        self._frame_index = 0
 
         # for debugging purposes output some information about underlying libs
         self._version_codec_info()
@@ -232,11 +240,6 @@ class WebcamPyavDriver(CameraDriver):
 
     def read_preview(self, timeout: float) -> Picture | None:
         packet = self._next_packet()
-
-        skip_count = max(1, self._config.frame_skip_count)
-        self._frame_index += 1
-        if (self._frame_index - 1) % skip_count != 0:
-            return None
 
         assert self._format
         return PyavPreviewPicture(bytes(packet), self._format, self._config.preview_resolution_reduce_factor, self._timestamp(packet))
@@ -326,7 +329,6 @@ class WebcamPyavDriver(CameraDriver):
         logger.info(f"livestream resolution: {preview_w}x{preview_h}")
 
         self._demuxer = self._demux()
-        self._frame_index = 0
         self._next_packet()  # some cameras send garbage right after opening (here Insta360 Link 2C Pro)
 
     def _close_stream(self):

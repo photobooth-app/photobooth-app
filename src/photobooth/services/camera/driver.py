@@ -6,7 +6,10 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TYPE_CHECKING
 
+import av
+
 from ..config.groups.cameras import Orientation
+from .video import decode_jpeg
 
 if TYPE_CHECKING:
     from .base import CameraStats
@@ -40,6 +43,10 @@ class Picture(ABC):
     @abstractmethod
     def to_jpeg(self) -> bytes:
         """May take long, runs in an encoder thread. Must not share mutable state with the driver."""
+
+    def to_video_frame(self) -> av.VideoFrame:
+        """Return a frame owned by the recorder. Raw sources can bypass JPEG entirely."""
+        return decode_jpeg(self.to_jpeg())
 
 
 class JpegPicture(Picture):

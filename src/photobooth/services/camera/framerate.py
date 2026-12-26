@@ -78,8 +78,8 @@ class FrameRateLimiter:
     def reset(self):
         self._next_frame_ns = None
 
-    def should_process_frame(self) -> bool:
-        now = time.monotonic_ns()
+    def should_process_frame(self, timestamp_ns: int | None = None) -> bool:
+        now = time.monotonic_ns() if timestamp_ns is None else timestamp_ns
         deadline = self._next_frame_ns
         if deadline is None or now - deadline >= self._interval_ns:
             deadline = now  # first frame or a missed interval, do not catch up after a stall

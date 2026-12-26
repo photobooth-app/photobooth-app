@@ -5,11 +5,15 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import av
+import numpy as np
 import piexif
 import pytest
-from PIL import Image
+from PIL import Image, ImageOps
 
 from photobooth.services.backends.encoder.video import SoftwareVideoRecorder
+from photobooth.services.camera.driver import JpegPicture
+from photobooth.services.camera.framehub import SourceFrame
+from photobooth.services.camera.video import prepare_video_frame
 from photobooth.utils.exceptions import BackendNotRunning, RecordingFailed
 
 from ..util import frame_source
@@ -128,7 +132,7 @@ def test_recording_fails_if_the_camera_drops_out(dropout: type[Exception]):
 
 @pytest.mark.usefixtures("_in_tmp_path")
 def test_error_of_the_recorder_thread_fails_the_recording():
-    pictures = [_make_jpeg_bytes((64, 48))] * 5 + [b"broken"]
+    pictures = [_make_jpeg_bytes((64, 48))] * 5 + [b"broken"] * 10
 
     def get_jpeg():
         time.sleep(0.02)
@@ -136,7 +140,7 @@ def test_error_of_the_recorder_thread_fails_the_recording():
 
     recorder = SoftwareVideoRecorder(frame_source(get_jpeg), "MockCamera")
 
-    with pytest.raises(RecordingFailed, match="UnidentifiedImageError"):
+    with pytest.raises(RecordingFailed, match="InvalidDataError"):
         _record_until_it_fails(recorder)
 
 
@@ -170,3 +174,55 @@ def test_hanging_recorder_fails_the_recording_and_the_next_one_works(monkeypatch
         unblock.set()
         assert hung_thread
         hung_thread.join(timeout=5)
+
+
+@pytest.mark.parametrize("orientation", range(1, 9))
+def test_video_orientation_matches_preview(orientation: int):
+    # Non-square planes with row padding exercise both rotations and mirrors.
+    pixels = np.arange(66 * 42 * 3 // 2, dtype=np.uint8).reshape(63, 66)
+    frame = av.VideoFrame.from_ndarray(pixels, format="yuv420p")
+    frame.color_range = 1
+    video = prepare_video_frame(frame, orientation)
+    for src, dst in zip(frame.planes, video.planes, strict=True):
+        original = np.frombuffer(src, np.uint8).reshape(src.height, src.line_size)[:, : src.width]
+        image = Image.fromarray(original)
+        image.getexif()[274] = orientation
+        expected = np.asarray(ImageOps.exif_transpose(image))
+        actual = np.frombuffer(dst, np.uint8).reshape(dst.height, dst.line_size)[:, : dst.width]
+        np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.usefixtures("_in_tmp_path")
+def test_recorder_limits_before_conversion_and_uses_capture_times():
+    jpeg = _make_jpeg_bytes((64, 48))
+    converted = []
+    done = threading.Event()
+    release = threading.Event()
+
+    class Picture(JpegPicture):
+        def to_video_frame(self) -> av.VideoFrame:
+            converted.append(self.timestamp)
+            return super().to_video_frame()
+
+    def source(after: int | None) -> SourceFrame:
+        seq = 0 if after is None else after + 1
+        if seq == 27:
+            done.set()
+            release.wait(5)
+        return SourceFrame(Picture(jpeg, timestamp=min(seq, 26) / 25), seq, 1)
+
+    recorder = SoftwareVideoRecorder(source, "MockCamera")
+    path = recorder.start_recording(15)
+    try:
+        assert done.wait(5)
+    finally:
+        release.set()
+        recorder.stop_recording()
+
+    # One sizing frame, a sync frame, then 25 source pictures over one second.
+    assert len(converted) == 16
+    with av.open(path) as container:
+        frames = list(container.decode(video=0))
+        assert len(frames) == 15
+        assert sum(frame.key_frame for frame in frames) == 1
+        assert [frame.time for frame in frames] == pytest.approx([ts - 1 / 25 for ts in converted[1:]], abs=0.00002)

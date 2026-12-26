@@ -1,4 +1,3 @@
-import io
 import logging
 from collections.abc import Callable
 from fractions import Fraction
@@ -9,13 +8,14 @@ from typing import cast
 import av
 import av.codec.context
 import av.logging
-from PIL import Image, ImageOps
 
 from ....appconfig import appconfig
 from ....utils.exceptions import RecordingFailed
 from ....utils.helper import filename_str_time
 from ....utils.stoppablethread import StoppableThread
-from ...camera.framehub import Frame
+from ...camera.framehub import SourceFrame
+from ...camera.framerate import FrameRateLimiter
+from ...camera.video import prepare_video_frame
 
 logger = logging.getLogger(__name__)
 
@@ -39,7 +39,7 @@ class SoftwareVideoRecorder:
     ABORT_JOIN_TIMEOUT = 3.0  # max seconds to wait for the thread to end if the recording did not start
     STOP_JOIN_TIMEOUT = 20.0  # finishing the file takes a moment, but a call never returning must not hang the job
 
-    def __init__(self, next_frame: Callable[[int | None], Frame], name: str):
+    def __init__(self, next_frame: Callable[[int | None], SourceFrame], name: str):
         """next_frame(after) returns a frame newer than the seq given, or the next one if None."""
         self._next_frame = next_frame
         self._name = name
@@ -100,19 +100,13 @@ class SoftwareVideoRecorder:
             if thread.error:
                 raise RecordingFailed(f"recording the video failed: {thread.error!r}") from thread.error
 
-    @staticmethod
-    def _decode_frame(frame_bytes: bytes) -> Image.Image:
-        with Image.open(io.BytesIO(frame_bytes)) as pil_img:
-            transposed = ImageOps.exif_transpose(pil_img)
-            return transposed.convert("RGB")
-
     def _thread_fun(self, video_framerate: int, output_filepath: Path):
         thread = cast(_RecorderThread, current_thread())
 
         logger.info("SoftwareVideoRecorder: start")
 
         try:
-            first_frame: Frame | None = None
+            first_frame: SourceFrame | None = None
             while not thread.stopped() and first_frame is None:
                 try:
                     first_frame = self._next_frame(None)
@@ -122,11 +116,10 @@ class SoftwareVideoRecorder:
             if thread.stopped() or first_frame is None:
                 return
 
-            first_img = self._decode_frame(first_frame.data)
-            width = first_img.width - (first_img.width % 2)
-            height = first_img.height - (first_img.height % 2)
-            if width < 2 or height < 2:
-                raise RuntimeError(f"Frame dimensions {first_img.size} are too small for video encoding")
+            first_img = prepare_video_frame(first_frame.picture.to_video_frame(), first_frame.orientation)
+            width, height = first_img.width, first_img.height
+            del first_img
+            limiter = FrameRateLimiter(video_framerate)
 
             with av.open(output_filepath, mode="w", options={"movflags": "faststart"}) as container:
                 stream = container.add_stream("h264", rate=video_framerate, options={})
@@ -137,14 +130,14 @@ class SoftwareVideoRecorder:
                 stream.codec_context.time_base = Fraction(1, timebase_res)  # Critical to sync timebase for stream/codec!
                 stream.codec_context.max_b_frames = 0
                 stream.codec_context.options["tune"] = "zerolatency"  # Optional: faster encoding for real-time
-                stream.codec_context.options["preset"] = "veryfast"
+                stream.codec_context.options["preset"] = "superfast"
                 stream.codec_context.thread_type = av.codec.context.ThreadType.AUTO
                 stream.codec_context.thread_count = 0
                 stream.codec_context.bit_rate = appconfig.mediaprocessing.video_bitrate * 1000
                 if appconfig.mediaprocessing.video_compatibility_mode:
                     stream.codec_context.pix_fmt = "yuv420p"
 
-                sync_frame: Frame | None = None
+                sync_frame: SourceFrame | None = None
                 while not thread.stopped() and sync_frame is None:
                     try:
                         sync_frame = self._next_frame(first_frame.seq)
@@ -166,11 +159,12 @@ class SoftwareVideoRecorder:
                     frame = self._next_frame(last_seq)
                     last_seq = frame.seq
 
-                    pil_img = self._decode_frame(frame.data)
-                    if pil_img.size != (width, height):
-                        pil_img = pil_img.crop((0, 0, width, height))
+                    if not limiter.should_process_frame(round(frame.timestamp * 1_000_000_000)):
+                        continue
 
-                    video_frame: av.VideoFrame = av.VideoFrame.from_image(pil_img)
+                    video_frame = prepare_video_frame(frame.picture.to_video_frame(), frame.orientation)
+                    if (video_frame.width, video_frame.height) != (width, height):
+                        video_frame = video_frame.reformat(width=width, height=height)
                     pts_seconds = frame.timestamp - start_timestamp
                     pts = int(pts_seconds / stream.time_base)
                     if pts <= last_pts:
