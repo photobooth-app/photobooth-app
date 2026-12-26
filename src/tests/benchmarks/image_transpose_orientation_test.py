@@ -1,52 +1,43 @@
 import io
-import logging
+from pathlib import Path
 
 import piexif
 import pytest
 from PIL import Image, ImageOps
-from turbojpeg import TurboJPEG
 
-from ..tests.util import get_exiforiented_jpeg, get_jpeg
+from ..tests.util import get_exiforiented_jpeg
 
-turbojpeg = TurboJPEG()
-logger = logging.getLogger(name=None)
-
-# To rotate images efficiently without reprocessing, the consuming device (browser, PIL lib, ...) need to respect the orientation
-# that was set in the exif tags.
-# See more references here:
-# https://stackoverflow.com/a/61196140
-# https://image-orientation-test.vercel.app/
-# Nowadays browser support the exif orientation and it is enabled by default. So, should be safe to use.
-# So this means,
-# 1) we need to transpose the images in the libs and remove the exif tags or
-# 2) need to ensure the exif tag is always transplanted in to the images
+TRANSFORMS = {
+    2: Image.Transpose.FLIP_LEFT_RIGHT,
+    3: Image.Transpose.ROTATE_180,
+    4: Image.Transpose.FLIP_TOP_BOTTOM,
+    5: Image.Transpose.TRANSPOSE,
+    6: Image.Transpose.ROTATE_270,
+    7: Image.Transpose.TRANSVERSE,
+    8: Image.Transpose.ROTATE_90,
+}
 
 
-def transpose_pillow(jpg_with_exif_data):
-    # read image
-    with Image.open(jpg_with_exif_data) as img:
-        ImageOps.exif_transpose(img, in_place=True)  # needed to allow all backends set the orientation properly
-
-    return img
+def transpose_pillow(jpeg):
+    with Image.open(io.BytesIO(jpeg)) as img:
+        return ImageOps.exif_transpose(img)
 
 
-def transpose_piexif(jpg_with_exif_data):
-    bytes = jpg_with_exif_data  # copy so we have an out-bytes to transplant to
-    out = io.BytesIO()
-    piexif.transplant(jpg_with_exif_data, bytes, out)
+def transpose_piexif(jpeg):
+    orientation = piexif.load(jpeg)["0th"][piexif.ImageIFD.Orientation]
+    with Image.open(io.BytesIO(jpeg)) as img:
+        result = img.transpose(TRANSFORMS[orientation])
+        result.info.pop("exif", None)
+        return result
 
-    return out.getvalue()
 
-
+@pytest.mark.parametrize("transpose", [transpose_pillow, transpose_piexif])
 @pytest.mark.benchmark(group="transpose")
-def test_transpose_pillow(benchmark):
-    jpeg_bytes_io = get_jpeg((1800, 700))
-    updated_jpeg_bytes_io = get_exiforiented_jpeg(jpeg_bytes_io, 5)
-    benchmark(transpose_pillow, updated_jpeg_bytes_io)
-
-
-@pytest.mark.benchmark(group="transpose")
-def test_transpose_piexif(benchmark):
-    jpeg_bytes_io = get_jpeg((1800, 700))
-    updated_jpeg_bytes_io = get_exiforiented_jpeg(jpeg_bytes_io, 5)
-    benchmark(transpose_piexif, updated_jpeg_bytes_io.getvalue())
+def test_transpose(benchmark, transpose):
+    source = Path("src/tests/assets/input_lores.jpg").read_bytes()
+    jpeg = get_exiforiented_jpeg(io.BytesIO(source), 5).getvalue()
+    result = benchmark(transpose, jpeg)
+    with Image.open(io.BytesIO(source)) as img:
+        expected = img.transpose(Image.Transpose.TRANSPOSE)
+        assert result.size == expected.size and result.tobytes() == expected.tobytes()
+    assert piexif.ImageIFD.Orientation not in result.getexif()

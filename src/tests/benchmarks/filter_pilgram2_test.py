@@ -15,4 +15,5 @@ def filter_algo(request):
 @pytest.mark.benchmark(group="pilgram2")
 def test_pilgram_lores_benchmark(benchmark, filter_algo):
     with Image.open("src/tests/assets/input_lores.jpg") as im:
+        im.load()
         benchmark(getattr(pilgram2, filter_algo), im)

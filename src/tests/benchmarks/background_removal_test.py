@@ -28,7 +28,8 @@ def test_models_remove_mask(benchmark, _session: BaseSession):
     input_image = Image.open("src/tests/assets/input_lores.jpg")
     input_image.load()
 
-    benchmark(remove, img=input_image, session=_session, mask_only=True)
+    mask = benchmark(remove, img=input_image, session=_session, only_mask=True)
+    assert mask.size == input_image.size and mask.mode == "L"
 
 
 @pytest.mark.benchmark(group="rembg_cutout")
@@ -36,13 +37,15 @@ def test_models_remove_cutout(benchmark, _session: BaseSession):
     input_image = Image.open("src/tests/assets/input_lores.jpg")
     input_image.load()
 
-    benchmark(remove, img=input_image, session=_session)
+    result = benchmark(remove, img=input_image, session=_session)
+    assert result.size == input_image.size and result.mode == "RGBA"
 
 
-@pytest.mark.benchmark(group="rembg_cutout")
+@pytest.mark.benchmark(group="rembg_cutout_with_session_creation")
 def test_models_remove_cutout_new_sess(benchmark, _session: BaseSession):
     input_image = Image.open("src/tests/assets/input_lores.jpg")
     input_image.load()
 
     # reusing a session is cheaper, we confirm by recreating a new session every time.
-    benchmark(make_session_and_remove, img=input_image, model=_session.name())
+    result = benchmark(make_session_and_remove, img=input_image, model=_session.name())
+    assert result.size == input_image.size and result.mode == "RGBA"
