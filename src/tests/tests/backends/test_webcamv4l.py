@@ -6,7 +6,7 @@ import time
 from collections.abc import Generator
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 import numpy
 import pytest
@@ -140,6 +140,28 @@ def test_same_resolution_restarts_only_at_capture(monkeypatch: pytest.MonkeyPatc
     driver.set_mode(Mode.PREVIEW)
     assert capture.streaming
     assert capture.formats == [(640, 480)]
+    driver.close()
+
+
+def test_preview_limiter_only_counts_valid_frames_and_resets_after_capture(monkeypatch: pytest.MonkeyPatch):
+    capture = _FakeCapture(flags=lambda frame_nb: BufferFlag.ERROR if frame_nb == 1 else BufferFlag(0))
+    driver = _driver(monkeypatch, capture, framerate=5, switch_to_high_resolution_for_stills=False)
+    driver.set_mode(Mode.PREVIEW)
+
+    with patch("photobooth.services.camera.framerate.time.monotonic_ns", return_value=0) as clock:
+        assert driver.read_preview(1.0) is None  # flushed
+        assert driver.read_preview(1.0) is None  # corrupt
+        assert driver.read_preview(1.0) is not None
+        clock.return_value = 100_000_000
+        driver.set_mode(Mode.STILL)  # same stream, the limiter keeps its deadline
+        assert driver.read_preview(1.0) is None
+        clock.return_value = 200_000_000
+        assert driver.read_preview(1.0) is not None
+
+        assert driver.capture_still(0).to_jpeg() == b"640x480 frame 2"
+        assert driver.read_preview(1.0) is None
+        assert driver.read_preview(1.0) is None
+        assert driver.read_preview(1.0) is not None  # first valid frame of the new stream
     driver.close()
 
 

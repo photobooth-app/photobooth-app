@@ -13,7 +13,7 @@ from linuxpy.video.raw import Colorspace, Quantization, v4l2_fourcc
 
 from ...utils.exceptions import CameraConfigError
 from ..camera.driver import CameraDriver, DiscoveredCamera, JpegPicture, Mode, Picture, device_timestamp
-from ..camera.framerate import Framerate
+from ..camera.framerate import FrameRateLimiter
 from ..config.groups.cameras import GroupCameraV4l2
 
 logger = logging.getLogger(__name__)
@@ -91,7 +91,6 @@ def _device_links(folder: str) -> dict[Path, str]:
 
 class WebcamV4lDriver(CameraDriver):
     file_prefix = "v4l2"
-    PREVIEW_FPS = 15  # more frames are not converted
     STILL_READ_TIMEOUT = 5.0  # seconds to get a valid frame for a photo, starting after the flushed ones
 
     def __init__(self, config: GroupCameraV4l2):
@@ -110,7 +109,7 @@ class WebcamV4lDriver(CameraDriver):
         self._fmt_pixel_format: PixelFormat | None = None
         self._fmt_full_range = False
         self._skip_frames_after_switch: int = 0
-        self._framerate = Framerate()
+        self._limiter = FrameRateLimiter(config.framerate)
 
     def __str__(self):
         return f"{self.__class__.__name__}:{self._config.device_identifier}"
@@ -183,14 +182,15 @@ class WebcamV4lDriver(CameraDriver):
     def read_preview(self, timeout: float) -> Picture | None:
         frame = self._next_frame(timeout)
 
-        if frame is None or self._is_flushed(frame) or not self._framerate.should_process_frame(self.PREVIEW_FPS):
+        if frame is None or self._is_flushed(frame):
             return None
 
         if frame.flags & BufferFlag.ERROR:
             logger.debug("skipping invalid preview frame (ERROR flag set)")
             return None
 
-        self._framerate.add_frame()
+        if not self._limiter.should_process_frame():
+            return None
 
         return self._picture(frame)
 
@@ -248,6 +248,7 @@ class WebcamV4lDriver(CameraDriver):
         if self._frames is None:
             assert self._capture
             self._capture.open()  # starts streaming
+            self._limiter.reset()
             self._frames = cast(Generator[Frame], iter(self._capture))
 
         # wait here with timeout, the generator would wait forever
