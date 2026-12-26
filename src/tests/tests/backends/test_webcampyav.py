@@ -143,6 +143,26 @@ def test_standby_closes_the_camera(monkeypatch: pytest.MonkeyPatch):
     assert opened[0].closed
 
 
+def test_preview_continues_in_still_mode(monkeypatch: pytest.MonkeyPatch):
+    opened = _fake_open(monkeypatch, _FakeInput(_jpeg((320, 240))))
+    with running_session(WebcamPyavDriver(GroupCameraPyav(preview_resolution_reduce_factor=2))) as (session, loop):
+        session.prepare_still()
+        frame = loop.run(session.next_frame(None, None, 5), timeout=10)
+        assert session.stats().mode == "still"
+        with Image.open(io.BytesIO(frame.data)) as img:
+            assert img.size == (160, 120)
+
+        path = loop.run(session.capture_still(None), timeout=10)
+        try:
+            with Image.open(path) as img:
+                assert img.size == (320, 240)
+        finally:
+            path.unlink()
+        loop.run(session.next_frame(None, None, 5), timeout=10)
+        assert session.stats().mode == "still"
+        assert len(opened) == 1
+
+
 def test_preview_honors_frame_skip_count(monkeypatch: pytest.MonkeyPatch):
     _fake_open(monkeypatch, _FakeInput(b"jpeg"))
     driver = WebcamPyavDriver(GroupCameraPyav(frame_skip_count=3))

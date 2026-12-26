@@ -218,6 +218,8 @@
   "app.GroupCameraV4l2.device_identifier.title": "Device Identifier",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.description": "After switching the format to high resolution, the camera might need some frames to adjust to the light again. Use the lowest number of frames that gives the same image as before in preview mode. If too low, images might appear darker or lighter than expected.",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.title": "Flush Number Frames After Switch",
+  "app.GroupCameraV4l2.framerate.description": "Maximum number of frames per second processed for live preview and video recording. Lower values reduce CPU usage but make motion less smooth.",
+  "app.GroupCameraV4l2.framerate.title": "Frame Rate",
   "app.GroupCameraV4l2.orientation.description": "Choose the orientation of the camera. 0° is the default and changes nothing. The orientation is set in the EXIF data, so transformations are applied losslessly.",
   "app.GroupCameraV4l2.orientation.title": "Orientation",
   "app.GroupCameraV4l2.pixel_format_fourcc.description": "MJPEG is usually preferred. Some cameras (especially virtual cameras) do not support it, so you can fall back to uncompressed YUYV here.",

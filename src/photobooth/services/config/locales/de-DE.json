@@ -218,6 +218,8 @@
   "app.GroupCameraV4l2.device_identifier.title": "Gerätekennung",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.description": "Nach dem Umschalten auf hohe Auflösung braucht die Kamera eventuell einige Bilder, um sich wieder an das Licht anzupassen. Verwende die kleinste Anzahl, die dasselbe Bild wie in der Vorschau liefert. Ist sie zu klein, können Bilder dunkler oder heller als erwartet erscheinen.",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.title": "Zu verwerfende Bilder nach dem Umschalten",
+  "app.GroupCameraV4l2.framerate.description": "Maximale Anzahl von Frames pro Sekunde, die für Live-Vorschau und Videoaufzeichnung verarbeitet werden. Niedrigere Werte reduzieren die CPU-Auslastung, machen aber Bewegung weniger glatt.",
+  "app.GroupCameraV4l2.framerate.title": "Bildrate",
   "app.GroupCameraV4l2.orientation.description": "Ausrichtung der Kamera. 0° ist der Standard und ändert nichts. Die Ausrichtung wird in die EXIF-Daten geschrieben, Drehungen sind so verlustfrei.",
   "app.GroupCameraV4l2.orientation.title": "Ausrichtung",
   "app.GroupCameraV4l2.pixel_format_fourcc.description": "MJPEG wird meist bevorzugt. Manche Kameras (besonders virtuelle) unterstützen es nicht, dann kannst du hier auf unkomprimiertes YUYV ausweichen.",

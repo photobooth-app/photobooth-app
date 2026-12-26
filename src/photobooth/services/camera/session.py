@@ -116,7 +116,7 @@ class CameraSession(Camera):
         self._last_demand: float | None = None
         self._prepare_requested = False
         self._prepared_at: float | None = None
-        self._ready_until = 0.0  # configured for photos instead of standby while nobody asks for the live view
+        self._ready_until = 0.0  # keep the photo configuration during a countdown and briefly after capture
         self._last_picture = 0.0
         self._interrupted_since: float | None = None
         self._broken_pictures: Counter[int | None] = Counter()  # per view, in a row
@@ -222,7 +222,7 @@ class CameraSession(Camera):
 
         # requests answered or given up on may still be referenced
         capturing = any(request and request.is_open for request in (self._pending, self._active))
-        if capturing or self._switching or self._mode is Mode.STILL:
+        if capturing or self._switching or (self._mode is Mode.STILL and not self.driver.can_preview_in_still_mode):
             return True
 
         if self._state in (State.CONNECTING, State.RECONNECTING):
@@ -407,16 +407,19 @@ class CameraSession(Camera):
         self._last_picture = time.monotonic()
 
     def _stay_ready(self, seconds: float):
-        """for the next photo, without limit if the standby is disabled"""
-        self._ready_until = math.inf if self.driver.idle_timeout is None else time.monotonic() + seconds
+        self._ready_until = time.monotonic() + seconds
 
-    async def _rest(self):
-        """nobody asks for the live view: wait in standby, or ready for the next photo"""
+    def _prepare_countdown(self):
         if self._prepare_requested:
             self._prepare_requested = False
             self._stay_ready(self.PREPARE_HOLD)
 
+    async def _rest(self):
+        """nobody asks for the live view: wait in standby, or ready for the next photo"""
+        self._prepare_countdown()
         remaining = self._ready_until - time.monotonic()
+        if self._ready_until and self.driver.idle_timeout is None:
+            remaining = math.inf  # disabled standby keeps an idle camera ready indefinitely
         mode = Mode.STILL if remaining > 0 else Mode.STANDBY
         if mode is not self._mode:
             logger.info(f"{self} goes to standby" if mode is Mode.STANDBY else f"{self} is ready for a photo")
@@ -487,16 +490,19 @@ class CameraSession(Camera):
         self._saving.remove(request)
 
     async def _preview(self):
-        await self._switch(Mode.PREVIEW)
-
-        if self._prepare_requested:
-            self._prepare_requested = False
-            await self._call(self.driver.prepare_still)
-            self._prepared_at = time.monotonic()
-        elif self._prepared_at and time.monotonic() - self._prepared_at > self.PREPARE_HOLD:
-            self._prepared_at = None
-            self._mode = None  # configure the preview again
-            return
+        if self.driver.can_preview_in_still_mode:
+            self._prepare_countdown()
+            await self._switch(Mode.STILL if time.monotonic() < self._ready_until else Mode.PREVIEW)
+        else:
+            await self._switch(Mode.PREVIEW)
+            if self._prepare_requested:
+                self._prepare_requested = False
+                await self._call(self.driver.prepare_still)
+                self._prepared_at = time.monotonic()
+            elif self._prepared_at and time.monotonic() - self._prepared_at > self.PREPARE_HOLD:
+                self._prepared_at = None
+                self._mode = None  # configure the preview again
+                return
 
         picture = await self._call(self.driver.read_preview, 1.0)
         if picture:

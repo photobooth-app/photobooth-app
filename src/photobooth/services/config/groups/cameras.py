@@ -312,6 +312,15 @@ class GroupCameraV4l2(BaseModelCamera):
         json_schema_extra={"computeIntense": True},
     )
 
+    framerate: int = Field(
+        title="Frame Rate",
+        default=15,
+        ge=5,
+        le=25,
+        description="Maximum number of frames per second processed for live preview and video recording. Lower values reduce CPU usage but make motion less smooth.",
+        json_schema_extra={"ui_schema_extra": {"slider": True}, "computeIntense": True},
+    )
+
     switch_to_high_resolution_for_stills: bool = Field(
         default=True,
         description="For photos, reopen the camera at the higher resolution below and grab a single frame.",

@@ -131,6 +131,7 @@ class Picamera2Picture(Picture):
 
 class Picamera2Driver(CameraDriver):
     file_prefix = "picamera2"
+    can_preview_in_still_mode = True
     FRAME_WAIT = 1.5  # e.g. out of CMA memory after switching the mode, the camera stops delivering
     CAPTURE_WAIT = 5.0  # seconds to wait for the frame of a photo
 
@@ -207,10 +208,6 @@ class Picamera2Driver(CameraDriver):
             self._stop(self._camera)
         else:
             self._run(mode)
-
-    def prepare_still(self):
-        # switching now saves the time at the moment of the photo, the live view goes on
-        self._run(Mode.STILL)
 
     def read_preview(self, timeout: float) -> Picture | None:
         assert self._camera

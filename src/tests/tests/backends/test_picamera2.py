@@ -118,8 +118,9 @@ def test_photo_without_countdown(camera):
     finally:
         path.unlink()
 
-    # back to the live view
-    assert wait_until(lambda: session.stats().mode == "video")
+    # Live view continues in the photo configuration until the hold expires.
+    _frame(session, loop)
+    assert wait_until(lambda: session.stats().mode == "video", timeout=session.AFTER_PHOTO_HOLD + 2)
     _frame(session, loop, after=_frame(session, loop).seq)
 
 
@@ -135,7 +136,9 @@ def test_countdown_switches_to_the_photo_configuration(camera):
     _frame(session, loop, after=frame.seq)
 
     loop.run(session.capture_still(None), timeout=15).unlink()
-    assert wait_until(lambda: driver._running is Mode.PREVIEW)
+    _frame(session, loop)
+    assert driver._running is Mode.STILL
+    assert wait_until(lambda: driver._running is Mode.PREVIEW, timeout=session.AFTER_PHOTO_HOLD + 2)
 
 
 def test_photo_after_countdown_is_exposed_after_the_trigger(camera, monkeypatch: pytest.MonkeyPatch):
@@ -169,6 +172,7 @@ def test_autofocus_stays_continuous_after_switching(camera):
         pytest.skip("camera has no autofocus")
 
     loop.run(session.capture_still(None), timeout=15).unlink()
+    assert wait_until(lambda: driver._running is Mode.PREVIEW, timeout=session.AFTER_PHOTO_HOLD + 2)
     _frame(session, loop, after=_frame(session, loop).seq)
     time.sleep(1.5)
 
@@ -202,13 +206,15 @@ def test_photo_from_standby(camera):
     loop.run(session.capture_still(None), timeout=15).unlink()
 
 
-def test_many_mode_switches(camera):
+def test_many_mode_switches(camera, monkeypatch: pytest.MonkeyPatch):
     """switching needs big buffers, running out of memory shows up after a while"""
-    _, session, loop = camera
+    driver, session, loop = camera
+    monkeypatch.setattr(session, "AFTER_PHOTO_HOLD", 0)  # exercise both configurations on every iteration
 
     for _ in range(15):
         loop.run(session.capture_still(None), timeout=15).unlink()
         _frame(session, loop)
+        assert driver._running is Mode.PREVIEW
 
     assert session.stats().state == "running"
     assert session.stats().last_error is None

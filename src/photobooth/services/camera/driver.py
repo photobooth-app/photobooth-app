@@ -4,7 +4,6 @@ import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..config.groups.cameras import Orientation
@@ -42,9 +41,6 @@ class Picture(ABC):
     def to_jpeg(self) -> bytes:
         """May take long, runs in an encoder thread. Must not share mutable state with the driver."""
 
-    def save(self, path: Path):
-        path.write_bytes(self.to_jpeg())
-
 
 class JpegPicture(Picture):
     """The camera delivered JPEG already."""
@@ -77,6 +73,8 @@ class CameraDriver(ABC):
     # stream the preview before and after photos as well, so the next one is quick. False: only if the live view is asked for,
     # otherwise the camera is in the mode STILL during a countdown, and after a photo if the standby is disabled.
     stream_for_stills: bool = True
+    # read_preview also works in STILL, so the session can keep the photo configuration between shots.
+    can_preview_in_still_mode: bool = False
 
     def __init__(self, orientation: Orientation, idle_timeout: float | None):
         self.orientation: Orientation = orientation

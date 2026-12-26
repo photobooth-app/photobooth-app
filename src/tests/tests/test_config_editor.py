@@ -312,6 +312,13 @@ def test_camera_dimensions_must_be_positive(model, width, height):
     assert {error["loc"] for error in exc.value.errors()} == {(width,), (height,)}
 
 
+def test_v4l2_frame_rate_defaults_and_slider():
+    assert GroupCameraV4l2.model_validate({"backend_type": "WebcamV4l"}).framerate == 15
+    field = GroupCameraV4l2.model_json_schema()["properties"]["framerate"]
+    assert (field["minimum"], field["maximum"]) == (5, 25)
+    assert field["ui_schema_extra"]["slider"]
+
+
 def test_dimension_schema_and_new_collage_defaults():
     actions = AppConfig().get_schema()["properties"]["actions"]["properties"]
     for kind in ("animation", "collage"):

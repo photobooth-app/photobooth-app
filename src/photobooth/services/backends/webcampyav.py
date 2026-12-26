@@ -173,6 +173,7 @@ def _camera_names_darwin() -> list[str]:
 
 class WebcamPyavDriver(CameraDriver):
     file_prefix = "pyav"
+    can_preview_in_still_mode = True
 
     def __init__(self, config: GroupCameraPyav):
         super().__init__(

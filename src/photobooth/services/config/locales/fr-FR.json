@@ -218,6 +218,8 @@
   "app.GroupCameraV4l2.device_identifier.title": "Identifiant de l'appareil",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.description": "Après le passage en haute résolution, la caméra peut avoir besoin de quelques images pour se réadapter à la lumière. Utilise le plus petit nombre d'images donnant le même résultat qu'auparavant en mode aperçu. S'il est trop faible, les images peuvent paraître plus sombres ou plus claires que prévu.",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.title": "Nombre d'images ignorées après le changement",
+  "app.GroupCameraV4l2.framerate.description": "Nombre maximum d'images par seconde traitées pour l'aperçu en direct et l'enregistrement vidéo. Des valeurs plus basses réduisent l'utilisation du processeur, mais rendent le mouvement moins fluide.",
+  "app.GroupCameraV4l2.framerate.title": "Fréquence d'images",
   "app.GroupCameraV4l2.orientation.description": "Choisis l'orientation de la caméra. 0° est la valeur par défaut et ne change rien. L'orientation est enregistrée dans les données EXIF, les transformations sont donc appliquées sans perte.",
   "app.GroupCameraV4l2.orientation.title": "Orientation",
   "app.GroupCameraV4l2.pixel_format_fourcc.description": "MJPEG est généralement préférable. Certaines caméras (surtout les caméras virtuelles) ne le prennent pas en charge ; tu peux alors te rabattre ici sur le format YUYV non compressé.",
