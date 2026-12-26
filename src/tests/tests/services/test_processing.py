@@ -12,8 +12,8 @@ from PIL import Image
 
 from photobooth.appconfig import appconfig
 from photobooth.container import Container, container
-from photobooth.services.backends.encoder import audio
 from photobooth.services.processing import ACTION_TO_MODEL, ProcessingMachine, ProcessingService
+from photobooth.services.recorder import audio
 from photobooth.utils.exceptions import ProcessMachineOccupiedError
 
 from ..util import FakeSounddevice, block_until_device_is_running, video_duration

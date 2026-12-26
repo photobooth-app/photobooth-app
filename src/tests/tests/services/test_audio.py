@@ -10,10 +10,10 @@ import numpy as np
 import pytest
 
 from photobooth.appconfig import appconfig
-from photobooth.services.backends.encoder import audio
-from photobooth.services.backends.encoder.video import SoftwareVideoRecorder
 from photobooth.services.processor import video as video_module
 from photobooth.services.processor.video import JobModelVideo
+from photobooth.services.recorder import audio
+from photobooth.services.recorder.video import SoftwareVideoRecorder
 from photobooth.utils.media_resizer import resize_mp4
 
 from ..util import FakeSounddevice, frame_source, get_jpeg

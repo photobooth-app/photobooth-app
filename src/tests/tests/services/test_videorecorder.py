@@ -11,10 +11,10 @@ import piexif
 import pytest
 from PIL import Image, ImageOps
 
-from photobooth.services.backends.encoder.video import SoftwareVideoRecorder
 from photobooth.services.camera.driver import JpegPicture
 from photobooth.services.camera.framehub import SourceFrame
 from photobooth.services.camera.video import prepare_video_frame
+from photobooth.services.recorder.video import SoftwareVideoRecorder
 from photobooth.utils.exceptions import BackendNotRunning, RecordingFailed
 
 from ..util import frame_source

@@ -13,7 +13,6 @@ from ..appconfig import appconfig
 from ..plugins import pm as pluggy_pm
 from ..utils.exceptions import BackendNotRunning, CaptureFailed
 from .backends import load_driver
-from .backends.encoder.video import SoftwareVideoRecorder
 from .base import BaseService
 from .camera.base import Camera, UnavailableCamera
 from .camera.driver import CameraDriver, Mode
@@ -21,6 +20,7 @@ from .camera.framehub import Frame, SourceFrame
 from .camera.loop import CameraLoop
 from .camera.session import CameraSession
 from .config.config_id import ConfigId
+from .recorder.video import SoftwareVideoRecorder
 
 logger = logging.getLogger(f"{__name__}-app")
 

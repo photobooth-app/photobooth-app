@@ -16,10 +16,10 @@ if not is_rpi():
     pytest.skip("platform not raspberry pi, test of backends skipped", allow_module_level=True)
 
 from photobooth.appconfig import appconfig
-from photobooth.services.backends.encoder.video import SoftwareVideoRecorder
 from photobooth.services.backends.picamera2 import Picamera2Driver
 from photobooth.services.camera.driver import Mode
 from photobooth.services.config.groups.cameras import GroupCameraPicamera2
+from photobooth.services.recorder.video import SoftwareVideoRecorder
 
 from ..util import assert_discovery_does_not_disturb, connected_camera, running_session, wait_until
 
