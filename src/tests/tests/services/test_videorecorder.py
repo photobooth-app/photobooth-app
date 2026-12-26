@@ -92,6 +92,14 @@ def _record(recorder: SoftwareVideoRecorder, seconds: float):
     recorder.stop_recording()
 
 
+def _record_until_it_fails(recorder: SoftwareVideoRecorder):
+    """the recorder thread ends by itself on an error, however long the frames before take on a slow machine"""
+    recorder.start_recording(video_framerate=15)
+    assert recorder._thread
+    recorder._thread.join(timeout=10)
+    recorder.stop_recording()
+
+
 @pytest.fixture
 def _in_tmp_path(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     (tmp_path / "tmp").mkdir()
@@ -115,7 +123,7 @@ def test_recording_fails_if_the_camera_drops_out(dropout: type[Exception]):
     recorder = SoftwareVideoRecorder(frame_source(get_jpeg), "MockCamera")
 
     with pytest.raises(RecordingFailed, match=dropout.__name__):
-        _record(recorder, 0.2)
+        _record_until_it_fails(recorder)
 
 
 @pytest.mark.usefixtures("_in_tmp_path")
@@ -129,16 +137,17 @@ def test_error_of_the_recorder_thread_fails_the_recording():
     recorder = SoftwareVideoRecorder(frame_source(get_jpeg), "MockCamera")
 
     with pytest.raises(RecordingFailed, match="UnidentifiedImageError"):
-        _record(recorder, 0.3)
+        _record_until_it_fails(recorder)
 
 
 @pytest.mark.usefixtures("_in_tmp_path")
 def test_hanging_recorder_fails_the_recording_and_the_next_one_works(monkeypatch: pytest.MonkeyPatch):
     jpeg = _make_jpeg_bytes((64, 48))
-    hang, unblock = threading.Event(), threading.Event()
+    hang, hanging, unblock = threading.Event(), threading.Event(), threading.Event()
 
     def get_jpeg():
         if hang.is_set():
+            hanging.set()
             unblock.wait(timeout=5)
         time.sleep(0.02)
         return jpeg
@@ -149,12 +158,13 @@ def test_hanging_recorder_fails_the_recording_and_the_next_one_works(monkeypatch
     recorder.start_recording(video_framerate=15)
     hung_thread = recorder._thread
     hang.set()
-    time.sleep(0.1)
+    assert hanging.wait(5)
     try:
         with pytest.raises(RecordingFailed, match="did not finish"):
             recorder.stop_recording()
 
         hang.clear()
+        monkeypatch.setattr(recorder, "STOP_JOIN_TIMEOUT", 10)  # finishing a file takes longer than that on a slow machine
         _record(recorder, 0.2)
     finally:
         unblock.set()
