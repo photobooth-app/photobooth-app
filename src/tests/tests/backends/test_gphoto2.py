@@ -229,6 +229,17 @@ def test_settings_are_written_according_to_their_type(parameter: str, widget: in
     driver._camera.set_config.assert_called_once()
 
 
+def test_warning_names_the_rejected_setting(caplog: pytest.LogCaptureFixture):
+    driver = Gphoto2Driver(GroupCameraGphoto2())
+    driver._camera = MagicMock()
+    # as libgphoto2 reports a setting the camera does not have, without telling which one
+    driver._camera.get_config.return_value.get_child_by_name.side_effect = gp.GPhoto2Error(gp.GP_ERROR_BAD_PARAMETERS)
+
+    driver._configure([Gphoto2Parameters(name="viewfinder", value="1")])
+
+    assert "'viewfinder' to '1'" in caplog.text
+
+
 def _driver(**camera_behavior) -> Gphoto2Driver:
     """with a faked camera, to test what the virtual one cannot do"""
     driver = Gphoto2Driver(GroupCameraGphoto2())

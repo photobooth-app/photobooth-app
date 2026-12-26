@@ -262,7 +262,7 @@ class Gphoto2Driver(CameraDriver):
                 try:
                     self._update_setting(camera_config, parameter.name, parameter.value)
                 except Exception as exc:
-                    logger.warning(f"Error setting config: {exc}. It will be ignored.")
+                    logger.warning(f"Error setting config '{parameter.name}' to '{parameter.value}': {exc}. It will be ignored.")
 
         self._camera.set_config(camera_config)  # write all at once to camera
 
