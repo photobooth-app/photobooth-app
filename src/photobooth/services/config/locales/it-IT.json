@@ -249,7 +249,7 @@
   "app.GroupCameraWigglecam.orientation.description": "Scegli l'orientamento della fotocamera. 0° è il valore predefinito e non cambia nulla. L'orientamento viene scritto nei dati EXIF, quindi le trasformazioni sono senza perdita.",
   "app.GroupCameraWigglecam.orientation.title": "Orientamento",
   "app.GroupCameras._title": "Configurazioni delle fotocamere",
-  "app.GroupCameras.audio_delay.description": "Ritarda l'audio dei video di questi millisecondi. Aumentalo se senti qualcosa prima di vederlo, perché la fotocamera consegna le immagini più tardi del microfono.",
+  "app.GroupCameras.audio_delay.description": "Ritarda l'audio dei video di questi millisecondi. Aumentalo se senti qualcosa prima di vederlo, perché la fotocamera consegna le immagini più tardi del microfono. Usa un valore negativo se lo senti solo dopo averlo visto.",
   "app.GroupCameras.audio_delay.title": "Ritardo audio",
   "app.GroupCameras.backend_multicam_id.description": "Scegli il backend che cattura più punti di vista per i wigglegram. Se non usi la multicamera, puoi selezionare la stessa fotocamera usata per le foto.",
   "app.GroupCameras.backend_multicam_id.title": "Multicamera",

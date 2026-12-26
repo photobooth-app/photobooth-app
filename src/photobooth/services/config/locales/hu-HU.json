@@ -249,7 +249,7 @@
   "app.GroupCameraWigglecam.orientation.description": "Válaszd ki a kamera tájolását. A 0° az alapértelmezett, és nem változtat semmit. A tájolás az EXIF adatokba kerül, így az átalakítások veszteségmentesek.",
   "app.GroupCameraWigglecam.orientation.title": "Tájolás",
   "app.GroupCameras._title": "Kamerabeállítások",
-  "app.GroupCameras.audio_delay.description": "Ennyi ezredmásodperccel késlelteti a videók hangját. Növeld az értéket, ha valamit előbb hallasz, mint látsz, mert a kamera később adja át a képeit, mint a mikrofon.",
+  "app.GroupCameras.audio_delay.description": "Ennyi ezredmásodperccel késlelteti a videók hangját. Növeld az értéket, ha valamit előbb hallasz, mint látsz, mert a kamera később adja át a képeit, mint a mikrofon. Adj meg negatív értéket, ha csak azután hallod, hogy láttad.",
   "app.GroupCameras.audio_delay.title": "Hang késleltetése",
   "app.GroupCameras.backend_multicam_id.description": "Válaszd ki a háttérrendszert, amely több nézőpontot rögzít a wigglegramokhoz. Ha nem használsz több kamerát, választhatod ugyanazt, mint a fotókhoz.",
   "app.GroupCameras.backend_multicam_id.title": "Többkamerás",

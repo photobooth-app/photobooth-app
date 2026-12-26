@@ -249,7 +249,7 @@
   "app.GroupCameraWigglecam.orientation.description": "Alege orientarea camerei. 0° este valoarea implicită și nu schimbă nimic. Orientarea se scrie în datele EXIF, deci transformările se fac fără pierderi.",
   "app.GroupCameraWigglecam.orientation.title": "Orientare",
   "app.GroupCameras._title": "Configurațiile camerelor",
-  "app.GroupCameras.audio_delay.description": "Întârzie sunetul videoclipurilor cu atâtea milisecunde. Mărește valoarea dacă auzi ceva înainte să vezi, deoarece camera livrează imaginile mai târziu decât microfonul.",
+  "app.GroupCameras.audio_delay.description": "Întârzie sunetul videoclipurilor cu atâtea milisecunde. Mărește valoarea dacă auzi ceva înainte să vezi, deoarece camera livrează imaginile mai târziu decât microfonul. Folosește o valoare negativă dacă îl auzi abia după ce îl vezi.",
   "app.GroupCameras.audio_delay.title": "Întârziere audio",
   "app.GroupCameras.backend_multicam_id.description": "Alege backendul care capturează mai multe perspective pentru wigglegram-uri. Dacă nu folosești multicameră, poți alege aceeași cameră ca pentru fotografii.",
   "app.GroupCameras.backend_multicam_id.title": "Multicameră",

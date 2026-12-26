@@ -249,7 +249,7 @@
   "app.GroupCameraWigglecam.orientation.description": "Valitse kameran suunta. 0° on oletus eikä muuta mitään. Suunta tallennetaan EXIF-tietoihin, joten muunnokset tehdään häviöttömästi.",
   "app.GroupCameraWigglecam.orientation.title": "Suunta",
   "app.GroupCameras._title": "Kameroiden asetukset",
-  "app.GroupCameras.audio_delay.description": "Viivästää videoiden ääntä näin monta millisekuntia. Kasvata arvoa, jos kuulet jotain ennen kuin näet sen, koska kamera toimittaa kuvansa myöhemmin kuin mikrofoni.",
+  "app.GroupCameras.audio_delay.description": "Viivästää videoiden ääntä näin monta millisekuntia. Kasvata arvoa, jos kuulet jotain ennen kuin näet sen, koska kamera toimittaa kuvansa myöhemmin kuin mikrofoni. Käytä negatiivista arvoa, jos kuulet sen vasta nähtyäsi sen.",
   "app.GroupCameras.audio_delay.title": "Äänen viive",
   "app.GroupCameras.backend_multicam_id.description": "Valitse taustajärjestelmä, joka kuvaa useita näkymiä wigglegrameja varten. Jos et käytä monikameraa, voit valita saman kameran kuin valokuville.",
   "app.GroupCameras.backend_multicam_id.title": "Monikamera",

@@ -249,7 +249,7 @@
   "app.GroupCameraWigglecam.orientation.description": "カメラの向きを選びます。0° が既定で、何も変更しません。向きは EXIF データに書き込まれるため、変換は劣化なしで行われます。",
   "app.GroupCameraWigglecam.orientation.title": "向き",
   "app.GroupCameras._title": "カメラの構成",
-  "app.GroupCameras.audio_delay.description": "動画の音声をこのミリ秒数だけ遅らせます。カメラの映像はマイクより遅れて届くため、見えるより先に音が聞こえる場合は値を大きくしてください。",
+  "app.GroupCameras.audio_delay.description": "動画の音声をこのミリ秒数だけ遅らせます。カメラの映像はマイクより遅れて届くため、見えるより先に音が聞こえる場合は値を大きくしてください。見えた後で音が聞こえる場合は、負の値を指定してください。",
   "app.GroupCameras.audio_delay.title": "音声の遅延",
   "app.GroupCameras.backend_multicam_id.description": "ウィグルグラム用に複数の視点を撮影するバックエンドを選びます。マルチカメラを使わない場合は、写真と同じカメラを選べます。",
   "app.GroupCameras.backend_multicam_id.title": "マルチカメラ",

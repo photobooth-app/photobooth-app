@@ -249,7 +249,7 @@
   "app.GroupCameraWigglecam.orientation.description": "Kameranın yönünü seç. 0° varsayılandır ve hiçbir şeyi değiştirmez. Yön EXIF verisine yazılır, böylece dönüşümler kayıpsız yapılır.",
   "app.GroupCameraWigglecam.orientation.title": "Yön",
   "app.GroupCameras._title": "Kamera yapılandırmaları",
-  "app.GroupCameras.audio_delay.description": "Videoların sesini bu kadar milisaniye geciktirir. Bir şeyi görmeden önce duyuyorsan değeri artır, çünkü kamera görüntüleri mikrofondan daha geç iletir.",
+  "app.GroupCameras.audio_delay.description": "Videoların sesini bu kadar milisaniye geciktirir. Bir şeyi görmeden önce duyuyorsan değeri artır, çünkü kamera görüntüleri mikrofondan daha geç iletir. Sesi ancak gördükten sonra duyuyorsan negatif bir değer kullan.",
   "app.GroupCameras.audio_delay.title": "Ses gecikmesi",
   "app.GroupCameras.backend_multicam_id.description": "Wigglegram için birden çok açı çeken arka ucu seç. Çoklu kamera kullanmıyorsan fotoğraflarla aynı kamerayı seçebilirsin.",
   "app.GroupCameras.backend_multicam_id.title": "Çoklu kamera",

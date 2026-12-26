@@ -249,7 +249,7 @@
   "app.GroupCameraWigglecam.orientation.description": "Zvol orientaci fotoaparátu. 0° je výchozí a nic nemění. Orientace se zapíše do dat EXIF, takže transformace jsou bezeztrátové.",
   "app.GroupCameraWigglecam.orientation.title": "Orientace",
   "app.GroupCameras._title": "Konfigurace kamer",
-  "app.GroupCameras.audio_delay.description": "Zpozdí zvuk videí o tolik milisekund. Zvyš hodnotu, pokud něco slyšíš dřív, než to vidíš, protože fotoaparát dodává obraz později než mikrofon.",
+  "app.GroupCameras.audio_delay.description": "Zpozdí zvuk videí o tolik milisekund. Zvyš hodnotu, pokud něco slyšíš dřív, než to vidíš, protože fotoaparát dodává obraz později než mikrofon. Použij zápornou hodnotu, pokud to slyšíš až poté, co to vidíš.",
   "app.GroupCameras.audio_delay.title": "Zpoždění zvuku",
   "app.GroupCameras.backend_multicam_id.description": "Zvol backend, který snímá více pohledů pro wigglegramy. Pokud nepoužíváš více kamer, můžeš vybrat stejnou kameru jako pro fotky.",
   "app.GroupCameras.backend_multicam_id.title": "Více kamer",

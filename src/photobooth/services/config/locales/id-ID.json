@@ -249,7 +249,7 @@
   "app.GroupCameraWigglecam.orientation.description": "Pilih orientasi kamera. 0° adalah default dan tidak mengubah apa pun. Orientasi disimpan di data EXIF, sehingga transformasi diterapkan tanpa mengurangi kualitas.",
   "app.GroupCameraWigglecam.orientation.title": "Orientasi",
   "app.GroupCameras._title": "Konfigurasi kamera",
-  "app.GroupCameras.audio_delay.description": "Menunda suara video sebanyak milidetik ini. Naikkan nilainya jika kamu mendengar sesuatu sebelum melihatnya, karena kamera mengirim gambar lebih lambat daripada mikrofon.",
+  "app.GroupCameras.audio_delay.description": "Menunda suara video sebanyak milidetik ini. Naikkan nilainya jika kamu mendengar sesuatu sebelum melihatnya, karena kamera mengirim gambar lebih lambat daripada mikrofon. Gunakan nilai negatif jika kamu baru mendengarnya setelah melihatnya.",
   "app.GroupCameras.audio_delay.title": "Penundaan audio",
   "app.GroupCameras.backend_multicam_id.description": "Pilih backend yang mengambil beberapa sudut pandang untuk wigglegram. Jika tidak memakai multikamera, kamu bisa memilih kamera yang sama seperti untuk foto.",
   "app.GroupCameras.backend_multicam_id.title": "Multikamera",

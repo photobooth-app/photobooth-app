@@ -249,7 +249,7 @@
   "app.GroupCameraWigglecam.orientation.description": "Wybierz orientację aparatu. 0° to wartość domyślna i nic nie zmienia. Orientacja jest zapisywana w danych EXIF, więc przekształcenia są bezstratne.",
   "app.GroupCameraWigglecam.orientation.title": "Orientacja",
   "app.GroupCameras._title": "Konfiguracje aparatów",
-  "app.GroupCameras.audio_delay.description": "Opóźnia dźwięk filmów o tyle milisekund. Zwiększ wartość, jeśli słyszysz coś, zanim to zobaczysz, bo aparat dostarcza obraz później niż mikrofon.",
+  "app.GroupCameras.audio_delay.description": "Opóźnia dźwięk filmów o tyle milisekund. Zwiększ wartość, jeśli słyszysz coś, zanim to zobaczysz, bo aparat dostarcza obraz później niż mikrofon. Użyj wartości ujemnej, jeśli słyszysz to dopiero po tym, jak to zobaczysz.",
   "app.GroupCameras.audio_delay.title": "Opóźnienie dźwięku",
   "app.GroupCameras.backend_multicam_id.description": "Wybierz backend, który rejestruje kilka widoków do wigglegramów. Jeśli nie korzystasz z wielu kamer, możesz wybrać ten sam aparat co do zdjęć.",
   "app.GroupCameras.backend_multicam_id.title": "Wiele kamer",

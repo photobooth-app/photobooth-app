@@ -249,7 +249,7 @@
   "app.GroupCameraWigglecam.orientation.description": "选择相机方向。0° 为默认值，不做任何更改。方向写入 EXIF 数据，因此变换是无损的。",
   "app.GroupCameraWigglecam.orientation.title": "方向",
   "app.GroupCameras._title": "相机配置",
-  "app.GroupCameras.audio_delay.description": "将视频的声音延后这么多毫秒。由于相机送出画面比麦克风晚，如果先听到声音后看到画面，请调大此值。",
+  "app.GroupCameras.audio_delay.description": "将视频的声音延后这么多毫秒。由于相机送出画面比麦克风晚，如果先听到声音后看到画面，请调大此值。如果看到画面之后才听到声音，请使用负值。",
   "app.GroupCameras.audio_delay.title": "音频延迟",
   "app.GroupCameras.backend_multicam_id.description": "选择为 wigglegram 拍摄多个视角的后端。如果不使用多相机，可以选择与拍照相同的相机。",
   "app.GroupCameras.backend_multicam_id.title": "多相机",

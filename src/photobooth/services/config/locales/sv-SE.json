@@ -249,7 +249,7 @@
   "app.GroupCameraWigglecam.orientation.description": "Välj kamerans orientering. 0° är standard och ändrar ingenting. Orienteringen sparas i EXIF-data, så transformationerna görs förlustfritt.",
   "app.GroupCameraWigglecam.orientation.title": "Orientering",
   "app.GroupCameras._title": "Kamerakonfigurationer",
-  "app.GroupCameras.audio_delay.description": "Fördröjer ljudet i videor med så många millisekunder. Öka värdet om du hör något innan du ser det, eftersom kameran levererar sina bilder senare än mikrofonen.",
+  "app.GroupCameras.audio_delay.description": "Fördröjer ljudet i videor med så många millisekunder. Öka värdet om du hör något innan du ser det, eftersom kameran levererar sina bilder senare än mikrofonen. Använd ett negativt värde om du hör det först efter att du har sett det.",
   "app.GroupCameras.audio_delay.title": "Ljudfördröjning",
   "app.GroupCameras.backend_multicam_id.description": "Välj den backend som tar flera vyer till wigglegram. Om du inte använder flera kameror kan du välja samma kamera som för foton.",
   "app.GroupCameras.backend_multicam_id.title": "Flera kameror",

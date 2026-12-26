@@ -249,7 +249,7 @@
   "app.GroupCameraWigglecam.orientation.description": "Vælg kameraets orientering. 0° er standard og ændrer intet. Orienteringen gemmes i EXIF-data, så transformationerne sker uden tab.",
   "app.GroupCameraWigglecam.orientation.title": "Orientering",
   "app.GroupCameras._title": "Kamerakonfigurationer",
-  "app.GroupCameras.audio_delay.description": "Forsinker lyden i videoer med så mange millisekunder. Øg værdien, hvis du hører noget, før du ser det, fordi kameraet leverer sine billeder senere end mikrofonen.",
+  "app.GroupCameras.audio_delay.description": "Forsinker lyden i videoer med så mange millisekunder. Øg værdien, hvis du hører noget, før du ser det, fordi kameraet leverer sine billeder senere end mikrofonen. Brug en negativ værdi, hvis du først hører det, efter du har set det.",
   "app.GroupCameras.audio_delay.title": "Lydforsinkelse",
   "app.GroupCameras.backend_multicam_id.description": "Vælg den backend, der optager flere synsvinkler til wigglegrams. Bruger du ikke multikamera, kan du vælge samme kamera som til fotos.",
   "app.GroupCameras.backend_multicam_id.title": "Multikamera",
