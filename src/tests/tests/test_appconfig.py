@@ -228,4 +228,4 @@ def test_migrate_legacy_camera_orientations_and_exif_range():
 
     for invalid in ("0: invalid", "-1: invalid", "9: invalid", "10: invalid"):
         with pytest.raises(ValueError, match="invalid orientation choice"):
-            set_exif_orientation(jpeg_bytes, invalid)  # type: ignore[arg-type]
+            set_exif_orientation(jpeg_bytes, invalid)  # ty: ignore[invalid-argument-type]

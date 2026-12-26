@@ -6,6 +6,8 @@ import io
 import threading
 import time
 from collections.abc import Callable
+from pathlib import Path
+from tempfile import NamedTemporaryFile
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -101,6 +103,28 @@ def test_still_and_preview_have_the_orientation_applied():
     with running_session(FakeDriver()) as (session, loop):
         for data in (_capture(session, loop), _frame(session, loop).data):
             assert piexif.load(data)["0th"][piexif.ImageIFD.Orientation] == 6
+
+
+def test_still_is_written_once_with_orientation_and_camera_metadata(tmp_path: Path):
+    exif = piexif.dump({"0th": {piexif.ImageIFD.Orientation: 1}, "Exif": {piexif.ExifIFD.ExposureTime: (1, 125)}})
+    original = io.BytesIO()
+    piexif.insert(exif, JPEG, original)
+    driver = FakeDriver()
+    driver.capture_still = lambda view: JpegPicture(original.getvalue(), view=view)
+
+    with running_session(driver) as (session, loop):
+        file = NamedTemporaryFile(dir=tmp_path, delete=False)
+        with (
+            patch("photobooth.services.camera.encoder.NamedTemporaryFile", return_value=file),
+            patch.object(file, "write", wraps=file.write) as write,
+        ):
+            data = _capture(session, loop)
+
+    write.assert_called_once_with(data)
+    metadata = piexif.load(data)
+    assert metadata["0th"][piexif.ImageIFD.Orientation] == 6
+    assert metadata["Exif"][piexif.ExifIFD.ExposureTime] == (1, 125)
+    assert data[data.index(b"\xff\xda") :] == JPEG[JPEG.index(b"\xff\xda") :]
 
 
 def test_frames_are_not_queued():
@@ -816,21 +840,35 @@ def test_service_stop_ends_waiting_calls(_service_with_fake):
         service.next_frame_blocking()
 
 
-@pytest.mark.parametrize(
-    ("error", "photos"),
-    [
-        (OSError(errno.ENOSPC, "No space left on device"), 1),  # another photo could not be written either
-        (PermissionError(errno.EACCES, "Permission denied"), 1),
-        (ValueError("damaged"), 3),
-        (OSError("image file is truncated"), 3),  # how PIL tells about damaged data
-    ],
-)
-def test_only_damaged_pictures_are_taken_again(_service_with_fake, error: Exception, photos: int):
+@pytest.mark.parametrize("error", [OSError(errno.ENOSPC, "No space left on device"), PermissionError(errno.EACCES, "Permission denied")])
+def test_write_error_removes_partial_file_without_retry(_service_with_fake, tmp_path: Path, error: OSError):
+    service, driver = _service_with_fake
+    file = NamedTemporaryFile(dir=tmp_path, delete=False)
+    write = file.write
+
+    def fail_write(data: bytes):
+        write(data[:10])
+        raise error
+
+    with patch("photobooth.services.camera.encoder.NamedTemporaryFile", return_value=file), patch.object(file, "write", fail_write):
+        with pytest.raises(RuntimeError, match="cannot save the photo") as failure:
+            service.capture_still_blocking()
+
+    assert not isinstance(failure.value, CaptureFailed)
+    assert driver.calls.count("capture") == 1
+    assert file.closed
+    assert not Path(file.name).exists()
+
+
+@pytest.mark.parametrize("error", [None, OSError("image file is truncated")])
+def test_damaged_pictures_are_taken_again_before_creating_a_file(_service_with_fake, error: OSError | None):
     service, driver = _service_with_fake
 
     class Failing(JpegPicture):
-        def save(self, path):
-            raise error
+        def to_jpeg(self) -> bytes:
+            if error:
+                raise error
+            return b"damaged"
 
     def capture_still(view: int) -> Picture:
         driver.calls.append("capture")
@@ -838,11 +876,12 @@ def test_only_damaged_pictures_are_taken_again(_service_with_fake, error: Except
 
     driver.capture_still = capture_still
 
-    with pytest.raises(RuntimeError) as failure:
-        service.capture_still_blocking()
+    with patch("photobooth.services.camera.encoder.NamedTemporaryFile") as create_file:
+        with pytest.raises(CaptureFailed):
+            service.capture_still_blocking()
 
-    assert isinstance(failure.value, CaptureFailed) == (photos > 1)
-    assert driver.calls.count("capture") == photos
+    create_file.assert_not_called()
+    assert driver.calls.count("capture") == 3
 
 
 def test_traceback_of_a_repeated_error_is_logged_once(caplog: pytest.LogCaptureFixture):

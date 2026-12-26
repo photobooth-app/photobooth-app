@@ -4,7 +4,6 @@ import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from enum import Enum
-from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ..config.groups.cameras import Orientation
@@ -41,9 +40,6 @@ class Picture(ABC):
     @abstractmethod
     def to_jpeg(self) -> bytes:
         """May take long, runs in an encoder thread. Must not share mutable state with the driver."""
-
-    def save(self, path: Path):
-        path.write_bytes(self.to_jpeg())
 
 
 class JpegPicture(Picture):

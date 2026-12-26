@@ -84,18 +84,19 @@ class StillEncoder:
         self._pool.shutdown(wait=False, cancel_futures=True)
 
     def _save(self, picture: Picture) -> Path:
-        with NamedTemporaryFile(
+        jpeg = set_exif_orientation(picture.to_jpeg(), self._orientation)
+        file = NamedTemporaryFile(
             mode="wb",
             delete=False,
             dir="tmp",
             prefix=f"{filename_str_time()}_{self._file_prefix}_subdevice{picture.view or 0}_",
             suffix=".jpg",
-        ) as f:
-            path = Path(f.name)
+        )
+        path = Path(file.name)
 
         try:
-            picture.save(path)
-            set_exif_orientation(path, self._orientation)
+            with file:
+                file.write(jpeg)
         except Exception:
             path.unlink(missing_ok=True)
             raise
