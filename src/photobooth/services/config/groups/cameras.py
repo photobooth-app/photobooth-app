@@ -507,7 +507,7 @@ class GroupCameras(BaseModel):
         default=0,
         ge=-500,
         le=1000,
-        description="Delays the audio of videos by this many milliseconds. Increase it if you hear something before you see it, because the camera delivers its pictures later than the microphone.",
+        description="Delays the audio of videos by this many milliseconds. Increase it if you hear something before you see it, because the camera delivers its pictures later than the microphone. Use a negative value if you hear it only after you see it.",
     )
 
     backend_stills_id: ConfigId = Field(
