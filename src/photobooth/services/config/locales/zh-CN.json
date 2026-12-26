@@ -214,6 +214,8 @@
   "app.GroupCameraV4l2.device_identifier.title": "设备标识符",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.description": "切换到高分辨率后，相机可能需要几帧才能重新适应光线。请使用能得到与预览时相同画面的最少帧数。设得太低，照片可能比预期偏暗或偏亮。",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.title": "切换后丢弃的帧数",
+  "app.GroupCameraV4l2.framerate.description": "实时预览和视频录制时每秒处理的最大帧数。较低的值降低了CPU的使用率，但移动速度较慢。",
+  "app.GroupCameraV4l2.framerate.title": "帧率",
   "app.GroupCameraV4l2.orientation.description": "选择相机方向。0° 为默认值，不做任何更改。方向写入 EXIF 数据，因此变换是无损的。",
   "app.GroupCameraV4l2.orientation.title": "方向",
   "app.GroupCameraV4l2.pixel_format_fourcc.description": "通常首选 MJPEG。有些相机（尤其是虚拟相机）不支持，这时可以在此选择未压缩的 YUYV。",

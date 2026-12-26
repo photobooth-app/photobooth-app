@@ -214,6 +214,8 @@
   "app.GroupCameraV4l2.device_identifier.title": "Enheds-id",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.description": "Efter skift til høj opløsning kan kameraet have brug for nogle billeder til at tilpasse sig lyset igen. Brug det laveste antal billeder, der giver samme billede som før i forhåndsvisning. Er det for lavt, kan billederne blive mørkere eller lysere end ventet.",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.title": "Antal billeder der kasseres efter skift",
+  "app.GroupCameraV4l2.framerate.description": "Maksimalt antal billeder pr. sekund, der behandles til live preview og videooptagelse. Lavere værdier reducerer CPU-forbruget, men gør bevægelse mindre glat.",
+  "app.GroupCameraV4l2.framerate.title": "Ramme Rate",
   "app.GroupCameraV4l2.orientation.description": "Vælg kameraets orientering. 0° er standard og ændrer intet. Orienteringen gemmes i EXIF-data, så transformationerne sker uden tab.",
   "app.GroupCameraV4l2.orientation.title": "Orientering",
   "app.GroupCameraV4l2.pixel_format_fourcc.description": "MJPEG foretrækkes normalt. Nogle kameraer (især virtuelle) understøtter det ikke; så kan du vælge ukomprimeret YUYV her.",

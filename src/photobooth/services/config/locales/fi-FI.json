@@ -214,6 +214,8 @@
   "app.GroupCameraV4l2.device_identifier.title": "Laitteen tunniste",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.description": "Kun on vaihdettu korkeaan tarkkuuteen, kamera saattaa tarvita muutaman ruudun sopeutuakseen taas valoon. Käytä pienintä ruutumäärää, joka antaa saman kuvan kuin esikatselutilassa. Jos arvo on liian pieni, kuvat voivat olla odotettua tummempia tai vaaleampia.",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.title": "Vaihdon jälkeen hylättävien ruutujen määrä",
+  "app.GroupCameraV4l2.framerate.description": "Enimmäismäärä kehyksiä sekunnissa käsitelty live esikatselu ja videon tallennus. Pienennä arvot vähentää suorittimen käyttöä, mutta tekevät liikkeestä sujuvampaa.",
+  "app.GroupCameraV4l2.framerate.title": "Kehysnopeus",
   "app.GroupCameraV4l2.orientation.description": "Valitse kameran suunta. 0° on oletus eikä muuta mitään. Suunta tallennetaan EXIF-tietoihin, joten muunnokset tehdään häviöttömästi.",
   "app.GroupCameraV4l2.orientation.title": "Suunta",
   "app.GroupCameraV4l2.pixel_format_fourcc.description": "MJPEG on yleensä paras. Jotkin kamerat (etenkin virtuaaliset) eivät tue sitä; silloin voit valita tässä pakkaamattoman YUYV-muodon.",

@@ -214,6 +214,8 @@
   "app.GroupCameraV4l2.device_identifier.title": "장치 식별자",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.description": "고해상도로 전환한 뒤 카메라가 빛에 다시 적응하려면 몇 프레임이 필요할 수 있어요. 미리보기 때와 같은 화면이 나오는 가장 적은 프레임 수를 사용하세요. 너무 적으면 사진이 예상보다 어둡거나 밝게 나올 수 있어요.",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.title": "전환 후 버릴 프레임 수",
+  "app.GroupCameraV4l2.framerate.description": "실시간 미리보기 및 동영상 녹화 시 초당 처리되는 최대 프레임 수입니다. 이 값을 낮추면 CPU 사용량은 줄어들지만, 움직임의 부드러움이 떨어집니다.",
+  "app.GroupCameraV4l2.framerate.title": "프레임 속도",
   "app.GroupCameraV4l2.orientation.description": "카메라 방향을 선택하세요. 0°가 기본값이며 아무것도 바꾸지 않아요. 방향은 EXIF 데이터에 기록되므로 변환은 화질 손실 없이 처리돼요.",
   "app.GroupCameraV4l2.orientation.title": "방향",
   "app.GroupCameraV4l2.pixel_format_fourcc.description": "보통 MJPEG를 권장해요. 일부 카메라(특히 가상 카메라)는 지원하지 않으므로, 그럴 때는 여기서 비압축 YUYV를 고를 수 있어요.",

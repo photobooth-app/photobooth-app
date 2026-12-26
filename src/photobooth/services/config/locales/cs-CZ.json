@@ -214,6 +214,8 @@
   "app.GroupCameraV4l2.device_identifier.title": "Identifikátor zařízení",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.description": "Po přepnutí na vysoké rozlišení může kamera potřebovat několik snímků, aby se znovu přizpůsobila světlu. Použij nejnižší počet snímků, který dává stejný obraz jako v režimu náhledu. Při příliš nízké hodnotě mohou být obrázky tmavší nebo světlejší, než čekáš.",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.title": "Počet zahozených snímků po přepnutí",
+  "app.GroupCameraV4l2.framerate.description": "Maximální počet snímků za sekundu zpracovaných pro nahrávání živého náhledu a videa. Nižší hodnoty snižují využití CPU, ale snižují plynulost pohybu.",
+  "app.GroupCameraV4l2.framerate.title": "Snímkovací frekvence",
   "app.GroupCameraV4l2.orientation.description": "Zvol orientaci fotoaparátu. 0° je výchozí a nic nemění. Orientace se zapíše do dat EXIF, takže transformace jsou bezeztrátové.",
   "app.GroupCameraV4l2.orientation.title": "Orientace",
   "app.GroupCameraV4l2.pixel_format_fourcc.description": "Obvykle je vhodnější MJPEG. Některé kamery (hlavně virtuální) ho nepodporují; pak tu můžeš zvolit nekomprimovaný YUYV.",

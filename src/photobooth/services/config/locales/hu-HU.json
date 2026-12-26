@@ -214,6 +214,8 @@
   "app.GroupCameraV4l2.device_identifier.title": "Eszközazonosító",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.description": "Nagy felbontásra váltás után a kamerának szüksége lehet néhány képkockára, hogy újra alkalmazkodjon a fényhez. Használd a legkisebb képkockaszámot, amely ugyanazt a képet adja, mint előtte az előnézetben. Ha túl kicsi, a képek a vártnál sötétebbek vagy világosabbak lehetnek.",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.title": "Váltás után eldobott képkockák száma",
+  "app.GroupCameraV4l2.framerate.description": "Az élő előnézet és a videofelvétel során feldolgozott képkockák maximális száma másodpercenként. Az alacsonyabb értékek csökkentik a CPU-terhelést, de a mozgás kevésbé lesz folyékony.",
+  "app.GroupCameraV4l2.framerate.title": "Képkockasebesség",
   "app.GroupCameraV4l2.orientation.description": "Válaszd ki a kamera tájolását. A 0° az alapértelmezett, és nem változtat semmit. A tájolás az EXIF adatokba kerül, így az átalakítások veszteségmentesek.",
   "app.GroupCameraV4l2.orientation.title": "Tájolás",
   "app.GroupCameraV4l2.pixel_format_fourcc.description": "Általában az MJPEG a jobb választás. Egyes kamerák (főleg virtuálisak) nem támogatják; ilyenkor itt tömörítetlen YUYV-t választhatsz.",

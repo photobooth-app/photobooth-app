@@ -214,6 +214,8 @@
   "app.GroupCameraV4l2.device_identifier.title": "Identyfikator urządzenia",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.description": "Po przełączeniu na wysoką rozdzielczość kamera może potrzebować kilku klatek, aby ponownie dostosować się do światła. Użyj najmniejszej liczby klatek, która daje taki sam obraz jak w trybie podglądu. Przy zbyt małej obrazy mogą być ciemniejsze lub jaśniejsze niż oczekiwano.",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.title": "Liczba klatek odrzucanych po przełączeniu",
+  "app.GroupCameraV4l2.framerate.description": "Maksymalna liczba klatek na sekundę przetwarzanych dla podglądu i nagrywania wideo na żywo. Niższe wartości zmniejszają użycie procesora ale zmniejszają płynność ruchu.",
+  "app.GroupCameraV4l2.framerate.title": "Stawka klatek",
   "app.GroupCameraV4l2.orientation.description": "Wybierz orientację aparatu. 0° to wartość domyślna i nic nie zmienia. Orientacja jest zapisywana w danych EXIF, więc przekształcenia są bezstratne.",
   "app.GroupCameraV4l2.orientation.title": "Orientacja",
   "app.GroupCameraV4l2.pixel_format_fourcc.description": "Zwykle najlepszy jest MJPEG. Niektóre kamery (zwłaszcza wirtualne) go nie obsługują; wtedy możesz tu wybrać nieskompresowany YUYV.",

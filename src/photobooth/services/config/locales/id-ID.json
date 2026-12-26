@@ -214,6 +214,8 @@
   "app.GroupCameraV4l2.device_identifier.title": "Pengenal perangkat",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.description": "Setelah beralih ke format resolusi tinggi, kamera mungkin memerlukan beberapa frame untuk menyesuaikan diri lagi dengan cahaya. Gunakan jumlah frame paling sedikit yang menghasilkan gambar sama seperti di mode pratinjau. Jika terlalu sedikit, gambar bisa tampak lebih gelap atau lebih terang dari yang diharapkan.",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.title": "Jumlah frame yang dibuang setelah beralih",
+  "app.GroupCameraV4l2.framerate.description": "Jumlah maksimum bingkai per detik yang diproses untuk pratinjau langsung dan perekaman video. Nilai yang lebih rendah akan mengurangi penggunaan CPU, tetapi membuat gerakan menjadi kurang lancar.",
+  "app.GroupCameraV4l2.framerate.title": "Kecepatan Bingkai",
   "app.GroupCameraV4l2.orientation.description": "Pilih orientasi kamera. 0° adalah default dan tidak mengubah apa pun. Orientasi disimpan di data EXIF, sehingga transformasi diterapkan tanpa mengurangi kualitas.",
   "app.GroupCameraV4l2.orientation.title": "Orientasi",
   "app.GroupCameraV4l2.pixel_format_fourcc.description": "MJPEG biasanya lebih disarankan. Beberapa kamera (terutama kamera virtual) tidak mendukungnya, sehingga di sini kamu bisa beralih ke YUYV tanpa kompresi.",

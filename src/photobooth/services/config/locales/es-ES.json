@@ -214,6 +214,8 @@
   "app.GroupCameraV4l2.device_identifier.title": "Identificador del dispositivo",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.description": "Tras cambiar el formato a alta resolución, la cámara puede necesitar algunos fotogramas para volver a adaptarse a la luz. Usa el menor número de fotogramas que dé la misma imagen que antes en el modo de vista previa. Si es demasiado bajo, las imágenes pueden salir más oscuras o más claras de lo esperado.",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.title": "Fotogramas descartados tras el cambio",
+  "app.GroupCameraV4l2.framerate.description": "Número máximo de fotogramas por segundo procesados para previsualización en vivo y grabación de vídeo. Los valores más bajos reducen el uso de CPU pero hacen que el movimiento sea menos suave.",
+  "app.GroupCameraV4l2.framerate.title": "Tasa de fotogramas",
   "app.GroupCameraV4l2.orientation.description": "Elige la orientación de la cámara. 0° es el valor predeterminado y no cambia nada. La orientación se guarda en los datos EXIF, así que las transformaciones se aplican sin pérdidas.",
   "app.GroupCameraV4l2.orientation.title": "Orientación",
   "app.GroupCameraV4l2.pixel_format_fourcc.description": "Normalmente se prefiere MJPEG. Algunas cámaras (sobre todo las virtuales) no lo admiten; en ese caso puedes elegir aquí YUYV sin comprimir.",

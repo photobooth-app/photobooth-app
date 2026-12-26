@@ -214,6 +214,8 @@
   "app.GroupCameraV4l2.device_identifier.title": "Enhetsidentifierare",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.description": "Efter byte till hög upplösning kan kameran behöva några bildrutor för att anpassa sig till ljuset igen. Använd det lägsta antal rutor som ger samma bild som tidigare i förhandsvisningen. Är det för lågt kan bilderna bli mörkare eller ljusare än väntat.",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.title": "Antal rutor som kastas efter byte",
+  "app.GroupCameraV4l2.framerate.description": "Maximalt antal bildrutor per sekund bearbetas för live-förhandsvisning och videoinspelning. Lägre värden minskar CPU-användning, men gör rörelse mindre smidig.",
+  "app.GroupCameraV4l2.framerate.title": "Ram hastighet",
   "app.GroupCameraV4l2.orientation.description": "Välj kamerans orientering. 0° är standard och ändrar ingenting. Orienteringen sparas i EXIF-data, så transformationerna görs förlustfritt.",
   "app.GroupCameraV4l2.orientation.title": "Orientering",
   "app.GroupCameraV4l2.pixel_format_fourcc.description": "MJPEG är oftast att föredra. Vissa kameror (särskilt virtuella) stöder det inte; då kan du välja okomprimerat YUYV här.",

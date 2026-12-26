@@ -214,6 +214,8 @@
   "app.GroupCameraV4l2.device_identifier.title": "Apparaat-ID",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.description": "Na het omschakelen naar hoge resolutie heeft de camera soms enkele beelden nodig om zich weer aan het licht aan te passen. Gebruik het kleinste aantal beelden dat hetzelfde resultaat geeft als eerder in de voorbeeldmodus. Is het te laag, dan kunnen afbeeldingen donkerder of lichter lijken dan verwacht.",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.title": "Aantal te wissen beelden na omschakelen",
+  "app.GroupCameraV4l2.framerate.description": "Maximaal aantal frames per seconde verwerkt voor live preview en video opname. Lagere waarden verminderen het CPU-gebruik maar maken beweging minder vloeiend.",
+  "app.GroupCameraV4l2.framerate.title": "Frame Rate",
   "app.GroupCameraV4l2.orientation.description": "Kies de oriëntatie van de camera. 0° is de standaard en verandert niets. De oriëntatie wordt in de EXIF-gegevens opgeslagen, zodat bewerkingen zonder kwaliteitsverlies worden toegepast.",
   "app.GroupCameraV4l2.orientation.title": "Oriëntatie",
   "app.GroupCameraV4l2.pixel_format_fourcc.description": "MJPEG heeft meestal de voorkeur. Sommige camera's (vooral virtuele) ondersteunen dit niet; dan kun je hier terugvallen op ongecomprimeerd YUYV.",
