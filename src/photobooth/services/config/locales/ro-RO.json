@@ -218,6 +218,8 @@
   "app.GroupCameraV4l2.device_identifier.title": "Identificatorul dispozitivului",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.description": "După trecerea la rezoluție înaltă, camera poate avea nevoie de câteva cadre ca să se adapteze din nou la lumină. Folosește cel mai mic număr de cadre care dă aceeași imagine ca înainte în previzualizare. Dacă este prea mic, pozele pot ieși mai întunecate sau mai luminoase decât te aștepți.",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.title": "Cadre ignorate după comutare",
+  "app.GroupCameraV4l2.framerate.description": "Numărul maxim de cadre pe secundă procesate pentru previzualizare live şi înregistrare video. Valorile mai mici reduc utilizarea procesorului, dar fac mişcarea mai puţin lină.",
+  "app.GroupCameraV4l2.framerate.title": "Rată de cadre",
   "app.GroupCameraV4l2.orientation.description": "Alege orientarea camerei. 0° este valoarea implicită și nu schimbă nimic. Orientarea se scrie în datele EXIF, deci transformările se fac fără pierderi.",
   "app.GroupCameraV4l2.orientation.title": "Orientare",
   "app.GroupCameraV4l2.pixel_format_fourcc.description": "MJPEG este de obicei preferat. Unele camere (mai ales virtuale) nu îl acceptă; atunci poți alege aici YUYV necomprimat.",

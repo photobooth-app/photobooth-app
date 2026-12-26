@@ -218,6 +218,8 @@
   "app.GroupCameraV4l2.device_identifier.title": "Cihaz tanımlayıcısı",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.description": "Yüksek çözünürlüğe geçtikten sonra kameranın ışığa yeniden uyum sağlaması için birkaç kare gerekebilir. Önizlemedekiyle aynı görüntüyü veren en düşük kare sayısını kullan. Çok düşükse fotoğraflar beklenenden karanlık veya parlak çıkabilir.",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.title": "Geçişten sonra atılacak kare sayısı",
+  "app.GroupCameraV4l2.framerate.description": "Canlı önizleme ve video kaydı için saniyede işlenen maksimum kare sayısı. Daha düşük değerler CPU kullanımını azaltır, ancak hareketlerin akıcılığını düşürür.",
+  "app.GroupCameraV4l2.framerate.title": "Kare Hızı",
   "app.GroupCameraV4l2.orientation.description": "Kameranın yönünü seç. 0° varsayılandır ve hiçbir şeyi değiştirmez. Yön EXIF verisine yazılır, böylece dönüşümler kayıpsız yapılır.",
   "app.GroupCameraV4l2.orientation.title": "Yön",
   "app.GroupCameraV4l2.pixel_format_fourcc.description": "Genellikle MJPEG tercih edilir. Bazı kameralar (özellikle sanal olanlar) bunu desteklemez; o zaman burada sıkıştırılmamış YUYV seçebilirsin.",
