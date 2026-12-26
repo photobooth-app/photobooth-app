@@ -1,0 +1,64 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Photobooth audio delay calibration</title>
+<style>
+  body { margin: 0; background: #000; color: #eee; font: 18px/1.4 system-ui, sans-serif; text-align: center; }
+  video { width: 100%; background: #000; }
+  button { font-size: 22px; padding: 16px 28px; margin: 16px; border-radius: 12px; border: 0; }
+  p { margin: 12px; }
+</style>
+<p id="status"></p>
+<video id="video" loop preload="auto"></video>
+<button id="start" disabled></button>
+<p id="hint"></p>
+<script>
+  // the page is served by the booth and by the documentation, without any framework
+  const texts = {
+    en: {
+      title: 'Audio delay calibration',
+      loading: 'Loading the test video …',
+      ready: 'Ready',
+      failed: 'The test video could not be loaded: ',
+      start: 'Start (full screen)',
+      hint: 'Turn the volume up, then hold the screen in front of the camera. It flashes and says “ta”.'
+    },
+    de: {
+      title: 'Tonverzögerung kalibrieren',
+      loading: 'Lade das Testvideo …',
+      ready: 'Bereit',
+      failed: 'Das Testvideo konnte nicht geladen werden: ',
+      start: 'Start (Vollbild)',
+      hint: 'Lautstärke aufdrehen, dann den Bildschirm vor die Kamera halten. Er blinkt und sagt „ta“.'
+    }
+  }
+  const text = texts[navigator.language.slice(0, 2)] || texts.en
+  const video = document.getElementById('video')
+  const button = document.getElementById('start')
+  const status = document.getElementById('status')
+  document.documentElement.lang = text === texts.de ? 'de' : 'en'
+  document.title = text.title
+  status.textContent = text.loading
+  button.textContent = text.start
+  document.getElementById('hint').textContent = text.hint
+
+  // loaded completely first: no stalls while playing
+  fetch('calibration.mp4')
+    .then(response => {
+      if (!response.ok) throw new Error(response.status)
+      return response.blob()
+    })
+    .then(blob => {
+      video.src = URL.createObjectURL(blob)
+      button.disabled = false
+      status.textContent = text.ready
+    })
+    .catch(error => (status.textContent = text.failed + error))
+
+  button.onclick = () => {
+    video.currentTime = 0
+    video.play()
+    if (video.webkitEnterFullscreen) video.webkitEnterFullscreen()
+    else video.requestFullscreen()
+  }
+</script>

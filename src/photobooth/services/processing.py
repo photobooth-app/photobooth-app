@@ -1,5 +1,6 @@
 import logging
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
 from queue import Empty, Full, Queue
 from threading import Event as threadingEvent
 from threading import Lock, Thread
@@ -169,6 +170,17 @@ class ProcessingService(BaseService):
 
     def is_occupied(self) -> bool:
         return self._job_lock.locked()
+
+    @contextmanager
+    def reserved(self) -> Generator[None, None, None]:
+        """no job can start meanwhile, for tools which need the camera outside of a job"""
+        if not self._job_lock.acquire(blocking=False):
+            raise ProcessMachineOccupiedError("the photobooth is busy")
+
+        try:
+            yield
+        finally:
+            self._job_lock.release()
 
     def is_user_input_requested(self) -> bool:
         """if queue is initialized on _external_cmd_queue, a user request is waited for."""

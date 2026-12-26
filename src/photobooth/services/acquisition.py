@@ -264,13 +264,15 @@ class AcquisitionService(BaseService):
 
         return await capture()
 
-    def start_recording(self, video_framerate: int = 25, with_audio: bool = False) -> Path:
+    def start_recording(self, video_framerate: int = 25, with_audio: bool = False, audio_delay: int | None = None) -> Path:
+        """audio_delay in ms, the setting of the cameras if None"""
         assert self._recorder, "service needs to be started before using the recorder"
 
         pluggy_pm.hook.acq_before_shot()
         pluggy_pm.hook.acq_before_get_video()
 
-        file = self._recorder.start_recording(video_framerate, with_audio, appconfig.cameras.audio_delay / 1000)
+        delay = appconfig.cameras.audio_delay if audio_delay is None else audio_delay
+        file = self._recorder.start_recording(video_framerate, with_audio, delay / 1000)
         return file
 
     def stop_recording(self) -> bool:
