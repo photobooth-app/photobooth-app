@@ -1,0 +1,1 @@
+import{Cr as e,Yn as t}from"./index-fWg3RgcK.js";var n=t({name:`QSpace`,setup(){let t=e(`div`,{class:`q-space`});return()=>t}});export{n as t};
