@@ -100,9 +100,21 @@ def test_audio_is_in_step_with_the_pictures(sounddevice: FakeSounddevice, jpeg: 
 
 def test_portaudio_is_available():
     """Linux needs the system library, the wheels for Windows and macOS bring their own."""
-    import sounddevice
+    try:
+        import sounddevice  # noqa: F401
+    except Exception as exc:
+        # loading the library worked, but it cannot start without an audio server, as on the Linux CI runners
+        assert type(exc).__name__ == "PortAudioError", exc
 
-    assert sounddevice.get_portaudio_version()
+
+def test_microphone_works_again_once_the_audio_server_is_back(sounddevice: FakeSounddevice, jpeg: bytes):
+    recorder = SoftwareVideoRecorder(Camera(jpeg).next_frame, "MockCamera")
+    sounddevice.server_runs = False
+    assert_silent_video(*record(recorder, 0.3, with_audio=True))
+
+    sounddevice.server_runs = True
+
+    assert record(recorder, 0.3, with_audio=True)[1] is True
 
 
 def test_digital_silence_counts_as_no_audio(sounddevice: FakeSounddevice, jpeg: bytes):

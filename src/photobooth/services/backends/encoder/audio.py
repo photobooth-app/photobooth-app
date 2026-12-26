@@ -80,7 +80,8 @@ class Microphone:
         import sounddevice  # PortAudio is a system library on Linux, it may be missing
 
         # PortAudio lists the devices once. Restarted, it finds a microphone plugged in since.
-        sounddevice._terminate()
+        if sounddevice._initialized:  # not if the last restart failed, for example without audio server
+            sounddevice._terminate()
         sounddevice._initialize()
 
         if sys.platform == "linux" and not _default_source_is_a_microphone():

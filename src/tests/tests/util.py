@@ -219,13 +219,19 @@ class FakeSounddevice:
         self.tone_from = 0.0  # silence before this time, clock of time.monotonic()
         self.delivers = True
         self.supported_rates = {48000}
+        self.server_runs = True
         self.streams: list[_FakeInputStream] = []
+        self._initialized = 1  # by the import
 
     def _terminate(self):
-        pass
+        if not self._initialized:
+            raise self.PortAudioError("PortAudio not initialized")
+        self._initialized -= 1
 
     def _initialize(self):
-        pass
+        if not self.server_runs:
+            raise self.PortAudioError("Can't connect to server")
+        self._initialized += 1
 
     def query_devices(self, kind=None):
         return {"default_samplerate": 44100.0}
