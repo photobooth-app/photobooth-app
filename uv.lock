@@ -1356,7 +1356,7 @@ requires-dist = [
     { name = "simplejpeg", specifier = ">=1.8.2" },
     { name = "sqlalchemy", specifier = ">=2.0.37" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.50.0" },
-    { name = "wigglecam", specifier = "~=0.5.0b1" },
+    { name = "wigglecam", specifier = "~=0.5.0b2" },
 ]
 
 [package.metadata.requires-dev]
@@ -2679,11 +2679,11 @@ wheels = [
 
 [[package]]
 name = "wigglecam"
-version = "0.5.0b1"
+version = "0.5.0b2"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/ef/b4/1c13dcc52978428ed4b2dc450e22cb9f5b2368f7bb0c7e2293ed66f51e63/wigglecam-0.5.0b1.tar.gz", hash = "sha256:3e5627d0e3cac6202fd617909f8ce3e92907e64aeac314117ad04a9d4b6cde41", size = 15279, upload-time = "2026-12-25T16:11:50.314Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/60/4d/e8101db8c114eff198ec99f9c9483f8784c28cc4b381fd107aedba6fbfc3/wigglecam-0.5.0b2.tar.gz", hash = "sha256:972e16a5f6bd296a390cf2a60cc4b3344453d7642391fc565e976db86a9c4ed2", size = 15756, upload-time = "2026-12-25T22:31:05.04Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/18/64/83c91991746cff552c2826e54ff833723857143f6cc567a013e152e4ffe3/wigglecam-0.5.0b1-py3-none-any.whl", hash = "sha256:7689354297931f63af0f7c55f786f294a43a127bdf07cef699d8c3c56e273af7", size = 20328, upload-time = "2026-12-25T16:11:49.515Z" },
+    { url = "https://files.pythonhosted.org/packages/33/45/ae502bd0134ca9aa87fc6ed378bd0930adabd4021a4f09d72157f61d7122/wigglecam-0.5.0b2-py3-none-any.whl", hash = "sha256:d8e3d25850677ef7cb1347df1c8b87136438de83df842a1d52ab45be6cbca2aa", size = 20845, upload-time = "2026-12-25T22:31:04.094Z" },
 ]
 
 [package.optional-dependencies]

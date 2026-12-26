@@ -625,7 +625,8 @@ def test_slow_conversion_does_not_slow_down_reading():
         reads = driver.reads
         time.sleep(0.5)
 
-        assert driver.reads - reads > 20
+        # a reader waiting for the conversion would manage 3. Up to 50 are possible, far less on the slow macOS runners.
+        assert driver.reads - reads > 10
 
 
 def test_hanging_driver_is_reported_and_does_not_block_stop():

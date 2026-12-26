@@ -181,6 +181,7 @@ class _Link:
     """between driver and a node, to cut the connections like a node losing power: they stay open, but nothing arrives anymore"""
 
     def __init__(self, port: int, node_port: int):
+        self.powered = True  # without, new connections are closed right away
         self._connections: list[threading.Event] = []  # set once cut
         self._closed = threading.Event()
         self._threads = [threading.Thread(target=self._accept, args=(port + offset, node_port + offset)) for offset in range(4)]
@@ -210,7 +211,14 @@ class _Link:
                 except TimeoutError:
                     continue
                 driver_side.settimeout(None)
-                node_side = socket.create_connection(("127.0.0.1", node_port))
+                if not self.powered:
+                    driver_side.close()
+                    continue
+                try:
+                    node_side = socket.create_connection(("127.0.0.1", node_port))
+                except ConnectionRefusedError:
+                    driver_side.close()  # the node does not listen yet, nng connects again
+                    continue
                 cut = threading.Event()
                 self._connections.append(cut)
                 for source, target in ((driver_side, node_side), (node_side, driver_side)):
@@ -261,12 +269,15 @@ def test_only_a_silent_node_is_connected_again(nodes, live_view: bool):
             if live_view:
                 times = _read_live_view(driver, 3.0)
                 assert _longest_gap(cut_at, times[0]) < driver.stall_timeout  # the other node is not disturbed
-                assert _longest_gap(cut_at, times[1]) > driver.stall_timeout
+                # silent until connected again. Shorter than the stall_timeout, which counts from its last frame before the cut.
+                assert _longest_gap(cut_at, times[1]) > driver.stall_timeout / 2
                 assert times[1][-1] > time.monotonic() - driver.stall_timeout  # and the cut one is back
             else:
+                link.powered = False  # gone for this photo, however fast the driver connects again
                 time.sleep(1.5)
                 with pytest.raises(CaptureFailed, match=r"\[1\]"):
                     driver.capture_multicam()
+                link.powered = True
                 trigger, hires = driver._trigger, driver._hires
                 assert trigger and hires
                 assert wait_until(lambda: not driver._frame_times.missing_nodes(time.monotonic_ns()))

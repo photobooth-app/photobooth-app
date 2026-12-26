@@ -1,6 +1,7 @@
 import errno
 import io
 import logging
+import sys
 from collections.abc import Generator
 from types import SimpleNamespace
 from typing import Literal
@@ -304,7 +305,10 @@ def test_discover_finds_nothing_if_directshow_fails_on_windows(monkeypatch: pyte
         ("linux", "nv12", "input_format", "nv12"),
         ("win32", "nv12", "pixel_format", "nv12"),
         ("win32", "auto", "pixel_format", None),  # dshow cannot be asked for mjpeg
-        ("win32", "mjpeg", "pixel_format", None),
+        pytest.param(
+            *("win32", "mjpeg", "pixel_format", None),
+            marks=pytest.mark.skipif(sys.platform == "darwin", reason="the settings on macOS do not offer mjpeg"),
+        ),
     ],
 )
 def test_pixel_format_is_requested(

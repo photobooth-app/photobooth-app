@@ -1,5 +1,6 @@
 import logging
 import os
+import time
 from collections.abc import Generator
 from pathlib import Path
 from types import SimpleNamespace
@@ -81,11 +82,15 @@ def test_discover_while_taking_photos(virtual_camera):
     driver = Gphoto2Driver(GroupCameraGphoto2(camera_model=camera.value))
 
     with running_session(driver) as (session, loop):
+        # connected before the searching starts, which slows that down so much on macOS that the photo would time out
+        loop.run(session.capture_still(None), timeout=15).unlink()
+
         photo = loop.submit(session.capture_still(None))
         searches = 0
         while not photo.done():
             assert Gphoto2Driver.discover() == [camera]
             searches += 1
+            time.sleep(0.05)  # without a pause the camera hardly gets its turn
 
         assert searches
         photo.result(timeout=0).unlink()
