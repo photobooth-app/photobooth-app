@@ -411,6 +411,7 @@ def test_photos_can_be_taken_without_streaming(idle_timeout: float | None, mode:
     driver = FakeDriver(idle_timeout)
     driver.stream_for_stills = False
     with running_session(driver) as (session, loop):
+        session.AFTER_PHOTO_HOLD = 0.2
         session.prepare_still()
         for _ in range(2):
             _capture(session, loop)
@@ -423,6 +424,21 @@ def test_photos_can_be_taken_without_streaming(idle_timeout: float | None, mode:
 
         session.request_mode(Mode.STANDBY)  # always possible if asked for
         assert wait_until(lambda: session.stats().mode == "standby")
+
+
+def test_camera_stays_ready_for_the_next_photo_of_a_series():
+    driver = FakeDriver(idle_timeout=10)
+    driver.stream_for_stills = False
+    with running_session(driver) as (session, loop):
+        session.AFTER_PHOTO_HOLD = 0.5
+        session.prepare_still()
+        _capture(session, loop)
+        time.sleep(0.05)  # the next countdown starts a moment later
+        session.prepare_still()
+        _capture(session, loop)
+
+        assert "STANDBY" not in driver.calls[driver.calls.index("capture") :]
+        assert wait_until(lambda: session.stats().mode == "standby")  # no further photo
 
 
 def test_countdown_prepares_a_camera_without_streaming():

@@ -51,6 +51,7 @@ def test_virtual_camera_takes_photos(virtual_camera):
     driver = Gphoto2Driver(GroupCameraGphoto2())
 
     with running_session(driver) as (session, loop):
+        session.AFTER_PHOTO_HOLD = 0.2
         for _ in range(2):
             path = loop.run(session.capture_still(None), timeout=15)
             try:
@@ -181,6 +182,7 @@ def test_camera_without_live_view_support(standby: bool, monkeypatch: pytest.Mon
     driver = Gphoto2Driver(GroupCameraGphoto2(camera_standby_when_inactive=standby))
 
     with running_session(driver) as (session, loop):
+        session.AFTER_PHOTO_HOLD = 0.2
         session.prepare_still()
         loop.run(session.capture_still(None), timeout=15).unlink()
         assert wait_until(lambda: session.stats().mode == ("standby" if standby else "still"))

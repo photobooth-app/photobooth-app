@@ -88,6 +88,7 @@ class CameraSession(Camera):
     STABLE_AFTER = 30.0  # a connection lasting this long starts over with the short delay
     MAX_BROKEN_PICTURES = 5  # in a row, fewer are skipped
     PREPARE_HOLD = 30.0  # back to the preview or standby if no photo follows prepare_still
+    AFTER_PHOTO_HOLD = 3.0  # stays ready that long after a photo, the next countdown of a series follows at once
     STOP_TIMEOUT = 10.0  # a call into hardware may never return, that must not hang the app
     INTERRUPTION_GRACE = 30.0  # seconds of reconnecting before missing frames count as failure
 
@@ -452,7 +453,7 @@ class CameraSession(Camera):
             self._active = None
             self._prepared_at = None
             self._last_picture = time.monotonic()
-            self._stay_ready(0)
+            self._stay_ready(self.AFTER_PHOTO_HOLD)
             self._demand(for_still=True)  # another photo might follow
 
         if request.is_open:

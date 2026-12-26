@@ -69,6 +69,7 @@ def test_photo_from_standby_does_not_keep_the_live_view(fake: FakeOlympus):
     driver = _driver(fake)
 
     with running_session(driver) as (session, loop):
+        session.AFTER_PHOTO_HOLD = 0.2
         loop.run(session.capture_still(None), timeout=20).unlink()
 
         assert wait_until(lambda: session.stats().mode == "standby")

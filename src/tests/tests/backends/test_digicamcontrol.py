@@ -79,6 +79,7 @@ def test_live_view_and_photos(fake: FakeDigicamcontrol):
 
 def test_photo_from_standby_does_not_start_the_live_view(fake: FakeDigicamcontrol):
     with running_session(_driver(fake)) as (session, loop):
+        session.AFTER_PHOTO_HOLD = 0.2
         loop.run(session.capture_still(None), timeout=20).unlink()
 
         assert wait_until(lambda: session.stats().mode == "standby")
