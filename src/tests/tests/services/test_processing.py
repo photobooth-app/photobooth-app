@@ -379,19 +379,21 @@ def test_stop_while_recording_aborts_video(_container: Container, monkeypatch: p
 
 def test_video_fails_if_camera_is_lost_while_recording(_container: Container, monkeypatch: pytest.MonkeyPatch):
     number_of_images_before = _container.mediacollection_service.count()
-    next_frame = _container.acquisition_service.next_frame_blocking
+    recorder = _container.acquisition_service._recorder
+    assert recorder
+    next_frame = recorder._next_frame
     lost_at = None
 
-    def camera_lost_shortly_after_start(**kwargs):
+    def camera_lost_shortly_after_start(after: int | None):
         nonlocal lost_at
         lost_at = lost_at or time.monotonic() + 0.3
         if time.monotonic() < lost_at:
-            return next_frame(**kwargs)
+            return next_frame(after)
 
         time.sleep(0.1)
         raise TimeoutError("camera lost")
 
-    monkeypatch.setattr(_container.acquisition_service, "next_frame_blocking", camera_lost_shortly_after_start)
+    monkeypatch.setattr(recorder, "_next_frame", camera_lost_shortly_after_start)
 
     _container.processing_service.trigger_action(appconfig.actions.video[0].id)
     wait_for_user_input_requested()

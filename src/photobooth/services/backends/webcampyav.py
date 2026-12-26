@@ -11,15 +11,16 @@ from typing import cast
 
 import av
 import av.error
+import simplejpeg
 from av.codec import Capabilities, Codec
 from av.codec.codec import UnknownCodecError
 from av.container import InputContainer
 from av.video.codeccontext import VideoCodecContext
 from av.video.reformatter import ColorRange, Interpolation, VideoReformatter
-from simplejpeg import encode_jpeg_yuv_planes
 
 from ...utils.exceptions import CameraConfigError
 from ..camera.driver import CameraDriver, DiscoveredCamera, JpegPicture, Mode, Picture, device_timestamp
+from ..camera.video import decode_jpeg, yuv420
 from ..config.groups.cameras import GroupCameraPyav
 
 logger = logging.getLogger(__name__)
@@ -56,23 +57,24 @@ _thread_local = threading.local()
 
 
 def decode_packet(data: bytes, stream: StreamFormat) -> av.VideoFrame:
+    if stream.codec_name == "mjpeg":
+        return decode_jpeg(data)
+
     decoders: dict[StreamFormat, VideoCodecContext] = _thread_local.__dict__.setdefault("decoders", {})
 
     decoder = decoders.get(stream)
     if decoder is None:
         decoder = decoders[stream] = cast(VideoCodecContext, av.CodecContext.create(stream.codec_name, "r"))
         decoder.thread_count = 1  # no frame delay
-        if stream.codec_name == "rawvideo":
-            assert stream.pix_fmt
-            decoder.width = stream.width
-            decoder.height = stream.height
-            decoder.pix_fmt = stream.pix_fmt
-            decoder.codec_tag = stream.codec_tag
-            decoder.extradata = stream.extradata
-            decoder.color_range = stream.color_range  # MJPEG tells its range itself
+        assert stream.pix_fmt
+        decoder.width = stream.width
+        decoder.height = stream.height
+        decoder.pix_fmt = stream.pix_fmt
+        decoder.codec_tag = stream.codec_tag
+        decoder.extradata = stream.extradata
+        decoder.color_range = stream.color_range
 
     try:
-        # for the rawvideo types and the mjpeg type, the camera packets consist of always 1 frame.
         return decoder.decode(av.Packet(data))[0]
     except Exception as exc:
         del decoders[stream]
@@ -111,7 +113,7 @@ def encode_preview_frame(reformatter: VideoReformatter, frame: av.VideoFrame, sr
     out_frame = reformatted.to_ndarray()
 
     # compress raw YUV420p to JPEG
-    return encode_jpeg_yuv_planes(
+    return simplejpeg.encode_jpeg_yuv_planes(
         Y=out_frame[:out_h],
         U=out_frame.reshape(out_h * 3, out_w // 2)[out_h * 2 : out_h * 2 + out_h // 2],
         V=out_frame.reshape(out_h * 3, out_w // 2)[out_h * 2 + out_h // 2 :],
@@ -120,8 +122,30 @@ def encode_preview_frame(reformatter: VideoReformatter, frame: av.VideoFrame, sr
     )
 
 
+def _scaled_mjpeg_preview(data: bytes, reduce_factor: int) -> bytes | None:
+    """Use JPEG decoder scaling only when it can produce the exact preview size."""
+    if reduce_factor not in (2, 4, 8):
+        return None
+
+    try:
+        # Camera packets can differ from the negotiated stream dimensions.
+        height, width, *_ = simplejpeg.decode_jpeg_header(data)
+        target_w, target_h = target_preview_dimensions(width, height, reduce_factor)
+        if (target_w * reduce_factor, target_h * reduce_factor) != (width, height):
+            return None
+
+        rgb = simplejpeg.decode_jpeg(data, colorspace="RGB", min_width=target_w, min_height=target_h)
+        if rgb.shape[:2] != (target_h, target_w):
+            return None
+        return simplejpeg.encode_jpeg(rgb, colorspace="RGB", colorsubsampling="420", quality=85, fastdct=True)
+    except (ValueError, RuntimeError):
+        # PyAV can handle some camera JPEGs rejected by libjpeg.
+        logger.debug("SimpleJPEG preview failed, retrying with PyAV", exc_info=True)
+        return None
+
+
 class PyavPreviewPicture(Picture):
-    """decoded and scaled down later"""
+    """Keep the original packet until a consumer requests a conversion."""
 
     def __init__(self, data: bytes, stream: StreamFormat, reduce_factor: int, timestamp: float | None = None):
         super().__init__(timestamp=timestamp)
@@ -130,9 +154,23 @@ class PyavPreviewPicture(Picture):
         self.reduce_factor = reduce_factor
 
     def to_jpeg(self) -> bytes:
+        if self.stream.codec_name == "mjpeg":
+            if self.reduce_factor == 1:
+                return self.data
+            # SimpleJPEG assumes full range. Leave explicit video-range conversion to PyAV.
+            if self.stream.color_range != ColorRange.MPEG:
+                preview = _scaled_mjpeg_preview(self.data, self.reduce_factor)
+                if preview is not None:
+                    return preview
+
         reformatter: VideoReformatter = _thread_local.__dict__.setdefault("reformatter", VideoReformatter())
 
         return encode_preview_frame(reformatter, decode_packet(self.data, self.stream), self.stream.color_range, self.reduce_factor)
+
+    def to_video_frame(self) -> av.VideoFrame:
+        frame = decode_packet(self.data, self.stream)
+        width, height = target_preview_dimensions(frame.width, frame.height, self.reduce_factor)
+        return yuv420(frame, width, height)
 
 
 class PyavRawStillPicture(Picture):
@@ -186,7 +224,6 @@ class WebcamPyavDriver(CameraDriver):
         self._stream: av.VideoStream | None = None
         self._demuxer: Generator[av.Packet] | None = None
         self._format: StreamFormat | None = None
-        self._frame_index = 0
 
         # for debugging purposes output some information about underlying libs
         self._version_codec_info()
@@ -232,11 +269,6 @@ class WebcamPyavDriver(CameraDriver):
 
     def read_preview(self, timeout: float) -> Picture | None:
         packet = self._next_packet()
-
-        skip_count = max(1, self._config.frame_skip_count)
-        self._frame_index += 1
-        if (self._frame_index - 1) % skip_count != 0:
-            return None
 
         assert self._format
         return PyavPreviewPicture(bytes(packet), self._format, self._config.preview_resolution_reduce_factor, self._timestamp(packet))
@@ -326,7 +358,6 @@ class WebcamPyavDriver(CameraDriver):
         logger.info(f"livestream resolution: {preview_w}x{preview_h}")
 
         self._demuxer = self._demux()
-        self._frame_index = 0
         self._next_packet()  # some cameras send garbage right after opening (here Insta360 Link 2C Pro)
 
     def _close_stream(self):

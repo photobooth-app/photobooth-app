@@ -1,9 +1,5 @@
-import logging
-
 import pytest
 from PIL import Image, ImageChops
-
-logger = logging.getLogger(name=None)
 
 
 def recenter_image(img: Image.Image, offset: tuple[int, int]):
@@ -15,19 +11,19 @@ def recenter_image(img: Image.Image, offset: tuple[int, int]):
 
 def recenter_image_chops(img, offset: tuple[int, int]):
     dx, dy = offset
-    return ImageChops.offset(img, -dx, -dy)
+    out = ImageChops.offset(img, -dx, -dy)
+    # Both offsets in this benchmark are positive, so clear the wrapped edges.
+    out.paste(0, (img.width - dx, 0, img.width, img.height))
+    out.paste(0, (0, img.height - dy, img.width, img.height))
+    return out
 
 
-@pytest.fixture()
-def image_hires_rgb():
-    yield Image.new("RGB", (1920, 1020), "red")
-
-
+@pytest.mark.parametrize("shift", [recenter_image, recenter_image_chops])
 @pytest.mark.benchmark(group="offset_image")
-def test_recenter_image(image_hires_rgb, benchmark):
-    benchmark(recenter_image, image_hires_rgb, (100, 20))
-
-
-@pytest.mark.benchmark(group="offset_image")
-def test_recenter_image_chops(image_hires_rgb, benchmark):
-    benchmark(recenter_image_chops, image_hires_rgb, (100, 20))
+def test_recenter_image(benchmark, shift):
+    with Image.open("src/tests/assets/input.jpg") as img:
+        img.load()
+        offset = (100, 20)
+        result = benchmark(shift, img, offset)
+        expected = img.crop((*offset, img.width + offset[0], img.height + offset[1]))
+        assert result.size == expected.size and result.tobytes() == expected.tobytes()

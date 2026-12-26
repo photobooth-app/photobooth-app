@@ -36,6 +36,6 @@ def test_encode_boomerang_pyav(benchmark):
     benchmark(video_boomerangPyav_stage)
 
 
-@pytest.mark.benchmark(group="create_boomerang")
+@pytest.mark.benchmark(group="create_loop")
 def test_loop_pyav(benchmark):
     benchmark(video_loopPyav_stage)

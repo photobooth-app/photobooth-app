@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ...utils.exceptions import CameraUnavailable
 from .driver import Mode
-from .framehub import Frame
+from .framehub import Frame, SourceFrame
 
 
 @dataclass
@@ -44,6 +44,9 @@ class Camera(ABC):
 
     @abstractmethod
     async def next_frame(self, view: int | None, after: int | None, timeout: float) -> Frame: ...
+
+    @abstractmethod
+    async def next_source(self, after: int | None, timeout: float) -> SourceFrame: ...
 
     def request_mode(self, mode: Mode):  # noqa: B027, optional
         """switching is done automatically, this is to hint what comes next"""
@@ -83,6 +86,10 @@ class UnavailableCamera(Camera):
         raise CameraUnavailable(self._error)
 
     async def next_frame(self, view: int | None, after: int | None, timeout: float) -> Frame:
+        await asyncio.sleep(timeout)
+        raise TimeoutError(self._error)
+
+    async def next_source(self, after: int | None, timeout: float) -> SourceFrame:
         await asyncio.sleep(timeout)
         raise TimeoutError(self._error)
 

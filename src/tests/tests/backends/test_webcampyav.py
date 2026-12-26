@@ -111,16 +111,17 @@ def test_read_error_reopens_camera(monkeypatch: pytest.MonkeyPatch, error: Excep
         loop.run(session.next_frame(None, None, 5), timeout=10)
 
 
-def test_rejected_frame_reopens_camera(monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize("factor", [1, 2])
+def test_rejected_frame_reopens_camera(monkeypatch: pytest.MonkeyPatch, factor: Literal[1, 2]):
     opened = _fake_open(monkeypatch, _FakeInput(b"not a jpeg"), _FakeInput(_jpeg((320, 240))))
 
-    with running_session(WebcamPyavDriver(GroupCameraPyav(preview_resolution_reduce_factor=1))) as (session, loop):
+    with running_session(WebcamPyavDriver(GroupCameraPyav(preview_resolution_reduce_factor=factor))) as (session, loop):
         frame = loop.run(session.next_frame(None, None, 5), timeout=10)
 
         assert len(opened) == 2
         assert opened[0].closed
         with Image.open(io.BytesIO(frame.data)) as img:
-            assert img.size == (320, 240)
+            assert img.size == (320 // factor, 240 // factor)
 
 
 def test_unsupported_codec_is_a_config_error(monkeypatch: pytest.MonkeyPatch):
@@ -163,14 +164,14 @@ def test_preview_continues_in_still_mode(monkeypatch: pytest.MonkeyPatch):
         assert len(opened) == 1
 
 
-def test_preview_honors_frame_skip_count(monkeypatch: pytest.MonkeyPatch):
+def test_preview_offers_every_packet(monkeypatch: pytest.MonkeyPatch):
     _fake_open(monkeypatch, _FakeInput(b"jpeg"))
-    driver = WebcamPyavDriver(GroupCameraPyav(frame_skip_count=3))
+    driver = WebcamPyavDriver(GroupCameraPyav())
     driver.set_mode(Mode.PREVIEW)
 
     pictures = [driver.read_preview(1.0) for _ in range(7)]
 
-    assert [picture is not None for picture in pictures] == [True, False, False, True, False, False, True]
+    assert all(picture is not None for picture in pictures)
 
 
 def test_mjpeg_photo_is_passed_through(monkeypatch: pytest.MonkeyPatch):
@@ -185,6 +186,46 @@ def test_mjpeg_photo_is_passed_through(monkeypatch: pytest.MonkeyPatch):
     assert picture.to_jpeg() == jpeg
 
 
+def test_unscaled_mjpeg_preview_skips_decoding(monkeypatch: pytest.MonkeyPatch):
+    jpeg = _jpeg((64, 48))
+    stream = StreamFormat("mjpeg", 64, 48, "yuvj420p", ColorRange.JPEG)
+    decode = MagicMock()
+    monkeypatch.setattr(webcampyav, "decode_packet", decode)
+
+    monkeypatch.setattr(webcampyav, "_scaled_mjpeg_preview", MagicMock(side_effect=AssertionError))
+    assert PyavPreviewPicture(jpeg, stream, reduce_factor=1).to_jpeg() is jpeg
+    decode.assert_not_called()
+
+
+@pytest.mark.parametrize("factor", [2, 4, 8])
+@pytest.mark.parametrize("color_range", [ColorRange.JPEG, ColorRange.UNSPECIFIED])
+def test_scaled_mjpeg_preview_uses_packet_dimensions_without_pyav(monkeypatch: pytest.MonkeyPatch, factor: int, color_range: ColorRange):
+    stream = StreamFormat("mjpeg", 320, 240, "yuvj420p", color_range)
+    monkeypatch.setattr(webcampyav, "decode_packet", MagicMock(side_effect=AssertionError))
+    picture = PyavPreviewPicture(_jpeg((128, 96)), stream, factor)
+    with Image.open(io.BytesIO(picture.to_jpeg())) as img:
+        assert img.size == (128 // factor, 96 // factor)
+        assert img.getpixel((0, 0)) == pytest.approx((10, 20, 30), abs=3)
+
+
+@pytest.mark.parametrize("operation", ["decode_jpeg_header", "decode_jpeg", "encode_jpeg"])
+def test_mjpeg_preview_retries_with_pyav(monkeypatch: pytest.MonkeyPatch, operation: str):
+    stream = StreamFormat("mjpeg", 64, 48, "yuvj420p", ColorRange.JPEG)
+    failure = MagicMock(side_effect=ValueError("unsupported JPEG"))
+    monkeypatch.setattr(webcampyav.simplejpeg, operation, failure)
+    with Image.open(io.BytesIO(PyavPreviewPicture(_jpeg((64, 48)), stream, 2).to_jpeg())) as img:
+        assert img.size == (32, 24)
+    failure.assert_called_once()
+
+
+@pytest.mark.parametrize("size,color_range", [((642, 482), ColorRange.JPEG), ((640, 480), ColorRange.MPEG)])
+def test_mjpeg_preview_uses_pyav_for_even_rounding_or_limited_range(monkeypatch: pytest.MonkeyPatch, size: tuple[int, int], color_range: ColorRange):
+    stream = StreamFormat("mjpeg", *size, "yuvj420p", color_range)
+    monkeypatch.setattr(webcampyav.simplejpeg, "decode_jpeg", MagicMock(side_effect=AssertionError))
+    with Image.open(io.BytesIO(PyavPreviewPicture(_jpeg(size), stream, 2).to_jpeg())) as img:
+        assert img.size == (320, 240)
+
+
 @pytest.mark.parametrize(
     ("stream", "data"),
     [
@@ -193,6 +234,10 @@ def test_mjpeg_photo_is_passed_through(monkeypatch: pytest.MonkeyPatch):
     ],
 )
 def test_pictures_are_converted(stream: StreamFormat, data: bytes):
+    video = PyavPreviewPicture(data, stream, reduce_factor=2).to_video_frame()
+    assert (video.width, video.height, video.format.name) == (32, 24, "yuv420p")
+    assert video.color_range == ColorRange.MPEG
+
     for picture, size in ((PyavPreviewPicture(data, stream, reduce_factor=2), (32, 24)), (PyavRawStillPicture(data, stream), (64, 48))):
         with Image.open(io.BytesIO(picture.to_jpeg())) as img:
             assert img.size == size
@@ -256,6 +301,10 @@ def test_raw_stream_has_correct_colors_and_orientation(
 
     for picture in (driver.read_preview(1.0), driver.capture_still(0)):
         assert picture
+        if isinstance(picture, PyavPreviewPicture):
+            video = picture.to_video_frame().to_ndarray(format="rgb24")
+            assert tuple(video[8, 32].tolist()) == pytest.approx((200, 40, 40), abs=8)
+            assert tuple(video[40, 32].tolist()) == pytest.approx((40, 40, 200), abs=8)
         with Image.open(io.BytesIO(picture.to_jpeg())) as img:
             assert img.getpixel((32, 8)) == pytest.approx((200, 40, 40), abs=8)
             assert img.getpixel((32, 40)) == pytest.approx((40, 40, 200), abs=8)

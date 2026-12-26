@@ -25,6 +25,7 @@ from photobooth.appconfig import appconfig
 from photobooth.services.camera.driver import DiscoveredCamera, JpegPicture, Mode
 from photobooth.services.camera.loop import CameraLoop
 from photobooth.services.camera.session import CameraSession
+from photobooth.services.camera.video import prepare_video_frame
 from photobooth.services.config.groups.cameras import GroupCameraV4l2
 from photobooth.utils.exceptions import CameraConfigError
 
@@ -272,7 +273,10 @@ def test_busy_camera_is_no_config_error():
 def test_raw_frames_are_converted(pixel_format: PixelFormat, bytes_per_pixel: float):
     data = numpy.full(int(64 * 48 * bytes_per_pixel), 128, dtype=numpy.uint8).tobytes()
 
-    jpeg = V4l2RawPicture(data, 64, 48, pixel_format).to_jpeg()
+    picture = V4l2RawPicture(data, 64, 48, pixel_format)
+    video = prepare_video_frame(picture.to_video_frame(), 1)
+    assert (video.width, video.height, video.format.name) == (64, 48, "yuv420p")
+    jpeg = picture.to_jpeg()
 
     with Image.open(io.BytesIO(jpeg)) as img:
         assert img.size == (64, 48)
@@ -292,7 +296,10 @@ def test_raw_frames_are_converted(pixel_format: PixelFormat, bytes_per_pixel: fl
 def test_yuv420_uses_the_full_range_of_the_jpeg(full_range: bool, y: int, u: int, v: int, expected: tuple[int, int, int]):
     data = bytes([y]) * (64 * 48) + bytes([u]) * (32 * 24) + bytes([v]) * (32 * 24)
 
-    jpeg = V4l2RawPicture(data, 64, 48, PixelFormat.YUV420, full_range).to_jpeg()
+    picture = V4l2RawPicture(data, 64, 48, PixelFormat.YUV420, full_range)
+    video = prepare_video_frame(picture.to_video_frame(), 1)
+    assert tuple(video.to_ndarray(format="rgb24")[24, 32].tolist()) == pytest.approx(expected, abs=5)
+    jpeg = picture.to_jpeg()
 
     with Image.open(io.BytesIO(jpeg)) as img:
         assert img.getpixel((32, 24)) == pytest.approx(expected, abs=3)

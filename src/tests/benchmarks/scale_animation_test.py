@@ -1,203 +1,100 @@
-import logging
-from pathlib import Path
-from subprocess import PIPE, Popen
+import subprocess
+from fractions import Fraction
 
 import av
+import cv2
+import numpy as np
 import pytest
 from PIL import Image, ImageSequence
-from turbojpeg import TurboJPEG
 
-from ..tests.util import dummy_animation
-
-turbojpeg = TurboJPEG()
-logger = logging.getLogger(name=None)
+SIZE = (1000, 562)
+FPS = 5
+DELAY_MS = 1000 // FPS
 
 
-def ffmpeg_hq_optimizedquality_scale(gif_filepath: Path, tmp_path):
-    # https://engineering.giphy.com/how-to-make-gifs-with-ffmpeg/
-    ffmpeg_subprocess = Popen(
-        [
-            "ffmpeg",
-            "-y",  # overwrite with no questions
-            "-i",
-            str(gif_filepath),
-            "-vf",
-            "scale=1000:-1:flags=lanczos,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse",
-            str(tmp_path / "ffmpeg_hq_optimizedquality_scale.gif"),  # https://docs.python.org/3/library/pathlib.html#operators
-        ]
-    )
-    code = ffmpeg_subprocess.wait()
-    if code != 0:
-        raise AssertionError("process fail")
+@pytest.fixture
+def animation(tmp_path):
+    path = tmp_path / "input.gif"
+    with Image.open("src/tests/assets/input.jpg") as source:
+        base = source.resize((1920, 1080))
+    frames = [base, base.rotate(180)] * 3
+    base.save(path, save_all=True, append_images=frames[1:], duration=DELAY_MS, loop=0)
+    return path
 
 
-def ffmpeg_hq_optimizedspeed_scale(gif_filepath: Path, tmp_path):
-    # https://engineering.giphy.com/how-to-make-gifs-with-ffmpeg/
-    ffmpeg_subprocess = Popen(
-        [
-            "ffmpeg",
-            "-y",  # overwrite with no questions
-            "-i",
-            str(gif_filepath),
-            "-vf",
-            "scale=1000:-1:flags=bicubic,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse",
-            str(tmp_path / "ffmpeg_hq_optimizedspeed_scale.gif"),  # https://docs.python.org/3/library/pathlib.html#operators
-        ]
-    )
-    code = ffmpeg_subprocess.wait()
-    if code != 0:
-        raise AssertionError("process fail")
-
-
-def ffmpeg_stdin_scale(gif_filepath: Path, tmp_path):
-    ffmpeg_subprocess = Popen(
-        [
-            "ffmpeg",
-            "-y",  # overwrite with no questions
-            "-f",  # force input or output format
-            "image2pipe",
-            "-i",
-            "-",
-            "-vf",
-            "scale=1000:-1:flags=bicubic,split[s0][s1];[s0]palettegen[p];[s1][p]paletteuse",
-            str(tmp_path / "ffmpeg_stdin_scale.gif"),  # https://docs.python.org/3/library/pathlib.html#operators
-        ],
-        stdin=PIPE,
-    )
-    assert ffmpeg_subprocess.stdin
-    ffmpeg_subprocess.stdin.write(gif_filepath.read_bytes())
-    ffmpeg_subprocess.stdin.close()
-    code = ffmpeg_subprocess.wait()
-    if code != 0:
-        raise AssertionError("process fail")
-
-
-def pil_scale(gif_filepath: Path, tmp_path):
-    gif_image = Image.open(gif_filepath, formats=["gif"])
-
-    # Wrap on-the-fly thumbnail generator
-    def thumbnails(frames: ImageSequence.Iterator):
-        for frame in frames:
-            thumbnail = frame.copy()
-            thumbnail.thumbnail(size=target_size, resample=Image.Resampling.BICUBIC)
-            yield thumbnail
-
-    # to recover the original durations in scaled versions
-    durations = []
-    for frame in ImageSequence.Iterator(gif_image):
-        frame.load()
-        duration = frame.info.get("duration", 1000)  # fallback 1sec if info not avail.
-        durations.append(duration)
-
-    # determine target size
-    target_size = (1000, 800)
-
-    # Get sequence iterator
-    frames = ImageSequence.Iterator(gif_image)
-    resized_frames = thumbnails(frames)
-
-    # Save output
-    om = next(resized_frames)  # Handle first frame separately
-    om.info = gif_image.info  # Copy original information (duration is only for first frame so on save handled separately)
-    om.save(
-        str(tmp_path / "out_animation.gif"),
-        format="gif",
-        save_all=True,
-        append_images=list(resized_frames),
-        duration=durations,
-        optimize=True,
-        loop=0,  # loop forever
-    )
-
-
-def pyav_rescale_gif(gif_filepath: Path, tmp_path: Path, target_max_size=1000):
-    # --- INPUT ---
-    container_in = av.open(gif_filepath)
-    stream_in = container_in.streams.video[0]
-    tb_in = stream_in.time_base  # GIF timebase (usually 1/100)
-    assert tb_in
-
-    # --- Determine output size from first frame only ---
-    first_frame = next(container_in.decode(stream_in))
-    w, h = first_frame.width, first_frame.height
-
-    scale = target_max_size / max(w, h)
-    if scale < 1.0:
-        new_w = int(w * scale)
-        new_h = int(h * scale)
-    else:
-        new_w, new_h = w, h
-
-    # Rewind
-    container_in.seek(0)
-
-    # --- OUTPUT ---
-    out_path = tmp_path / "out_animation.gif"
-    container_out = av.open(out_path, mode="w")
-
-    stream_out = container_out.add_stream("gif", rate=25)
-    stream_out.time_base = tb_in
-    stream_out.codec_context.time_base = tb_in
-    stream_out.codec_context.width = new_w
-    stream_out.codec_context.height = new_h
-    stream_out.codec_context.pix_fmt = "rgb8"
-
-    last_pts = 0
-    last_rescaled = None
-
-    # --- STREAMING DECODE → RESCALE → ENCODE ---
-    for frame in container_in.decode(stream_in):
-        # Extract duration from GIF frame
-        dur = frame.duration
-        frame.pts = last_pts
-        last_pts += dur
-
-        # Rescale + convert to rgb8 using libswscale
-        rescaled = frame.reformat(width=new_w, height=new_h, format="rgb8", interpolation="BICUBIC")
-        last_rescaled = rescaled
-
-        for packet in stream_out.encode(rescaled):
-            container_out.mux(packet)
-
-    # --- Duplicate last frame ---
-    if last_rescaled is not None:
-        dup = last_rescaled
-        dup.pts = last_pts
-        for packet in stream_out.encode(dup):
-            container_out.mux(packet)
-
-    # --- Flush ---
-    for packet in stream_out.encode():
-        container_out.mux(packet)
-
-    container_out.close()
-    container_in.close()
-
-
-@pytest.fixture(
-    params=[
-        "pil_scale",
-        "ffmpeg_stdin_scale",
-        "ffmpeg_hq_optimizedquality_scale",
-        "ffmpeg_hq_optimizedspeed_scale",
-        "pyav_rescale_gif",
+def ffmpeg_scale(source, output, interpolation="bicubic", pipe=False):
+    filters = f"scale={SIZE[0]}:{SIZE[1]}:flags={interpolation},split[a][b];[a]palettegen[p];[b][p]paletteuse"
+    command = [
+        "ffmpeg",
+        "-loglevel",
+        "error",
+        "-y",
+        "-f",
+        "gif",
+        "-i",
+        "pipe:0" if pipe else str(source),
+        "-vf",
+        filters,
+        "-loop",
+        "0",
+        str(output),
     ]
+    subprocess.run(command, input=source.read_bytes() if pipe else None, check=True)
+
+
+def pil_scale(source, output):
+    with Image.open(source) as gif:
+        frames = [frame.convert("RGB").resize(SIZE, Image.Resampling.BICUBIC) for frame in ImageSequence.Iterator(gif)]
+    frames[0].save(output, save_all=True, append_images=frames[1:], duration=DELAY_MS, loop=0)
+
+
+def pyav_rescale_gif(source, output):
+    with av.open(source) as gif, av.open(output, mode="w") as container:
+        stream = container.add_stream("gif", rate=FPS)
+        stream.codec_context.width, stream.codec_context.height = SIZE
+        stream.codec_context.pix_fmt = "rgb8"
+        stream.codec_context.time_base = Fraction(1, FPS)
+        for index, frame in enumerate(gif.decode(video=0)):
+            scaled = frame.reformat(width=SIZE[0], height=SIZE[1], format="rgb8", interpolation="BICUBIC")
+            scaled.pts = index
+            scaled.time_base = Fraction(1, FPS)
+            container.mux(stream.encode(scaled))
+        container.mux(stream.encode())
+
+
+@pytest.mark.parametrize(
+    "scale,options",
+    [
+        pytest.param(ffmpeg_scale, {}, id="ffmpeg"),
+        pytest.param(ffmpeg_scale, {"pipe": True}, id="ffmpeg_stdin"),
+        pytest.param(pil_scale, {}, id="pillow"),
+    ],
 )
-def library(request):
-    # yield fixture instead return to allow for cleanup:
-    yield request.param
+@pytest.mark.benchmark(group="scalegif_bicubic_adaptive_palette")
+def test_scalegif(benchmark, animation, tmp_path, scale, options):
+    check_scale(benchmark, animation, tmp_path, scale, options)
 
 
-def image(file) -> bytes:
-    with open(file, "rb") as file:
-        in_file_read = file.read()
-
-    return in_file_read
+@pytest.mark.benchmark(group="scalegif_bicubic_fixed_palette")
+def test_scalegif_pyav(benchmark, animation, tmp_path):
+    check_scale(benchmark, animation, tmp_path, pyav_rescale_gif, {})
 
 
-@pytest.mark.benchmark(group="scalegif")
-def test_libraries_scalegif(library, benchmark, tmp_path):
-    dummy_animation_file = tmp_path / "in_animation.gif"
-    dummy_animation(dummy_animation_file, (1920, 1080))
-    benchmark(eval(library), gif_filepath=dummy_animation_file, tmp_path=tmp_path)
-    assert True
+@pytest.mark.benchmark(group="scalegif_lanczos_adaptive_palette")
+def test_scalegif_lanczos(benchmark, animation, tmp_path):
+    check_scale(benchmark, animation, tmp_path, ffmpeg_scale, {"interpolation": "lanczos"})
+
+
+def check_scale(benchmark, animation, tmp_path, scale, options):
+    output = tmp_path / "output.gif"
+    benchmark(scale, animation, output, **options)
+    benchmark.extra_info["output_bytes"] = output.stat().st_size
+    with Image.open(output) as gif, Image.open(animation) as source:
+        assert gif.size == SIZE
+        scores = []
+        for original, frame in zip(ImageSequence.Iterator(source), ImageSequence.Iterator(gif), strict=True):
+            assert frame.info["duration"] == DELAY_MS
+            reference = original.convert("RGB").resize(SIZE, Image.Resampling.LANCZOS)
+            scores.append(cv2.PSNR(np.asarray(reference), np.asarray(frame.convert("RGB"))))
+        assert len(scores) == 6
+        benchmark.extra_info["mean_frame_psnr_db"] = sum(scores) / len(scores)

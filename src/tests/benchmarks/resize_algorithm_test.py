@@ -1,51 +1,38 @@
-import logging
-
 import cv2
+import numpy as np
 import pytest
 from PIL import Image
 from PIL.Image import Resampling
 
-logger = logging.getLogger(__name__)
-
-
-def pil_resize(img: Image.Image, mode: Resampling):
-    # Warm‑up to avoid first‑call overhead
-    img.resize((int(img.width / 2), int(img.height / 2)), resample=mode)
-
-
-def cv2_resize(img_np, mode):
-    scale_percent = 50  # percent of original size
-    width = int(img_np.shape[1] * scale_percent / 100)
-    height = int(img_np.shape[0] * scale_percent / 100)
-    dim = (width, height)
-
-    # resize image
-    cv2.resize(img_np, dim, interpolation=mode)  # bicubic
-
-
-@pytest.mark.parametrize("name,mode", Resampling.__members__.items())
-@pytest.mark.benchmark(group="resize_algo")
-def test_pil_resize(name, mode, benchmark):
-    img = Image.open("src/tests/assets/input.jpg")
-    img.load()
-    benchmark(pil_resize, img=img, mode=mode)
-
 
 @pytest.mark.parametrize(
-    "name,mode",
+    "backend,mode",
     [
-        ["INTER_NEAREST", cv2.INTER_NEAREST],
-        ["INTER_LINEAR", cv2.INTER_LINEAR],
-        ["INTER_CUBIC", cv2.INTER_CUBIC],
-        ["INTER_AREA", cv2.INTER_AREA],
-        ["INTER_LANCZOS4", cv2.INTER_LANCZOS4],
-        ["INTER_LINEAR_EXACT", cv2.INTER_LINEAR_EXACT],
-        ["INTER_NEAREST_EXACT", cv2.INTER_NEAREST_EXACT],
+        pytest.param(backend, mode, id=f"{backend}-{name}", marks=pytest.mark.benchmark(group=f"resize_{family}"))
+        for family, implementations in [
+            ("nearest", [("pillow", "NEAREST", Resampling.NEAREST), ("opencv", "NEAREST_EXACT", cv2.INTER_NEAREST_EXACT)]),
+            ("nearest_floor", [("opencv", "NEAREST", cv2.INTER_NEAREST)]),
+            (
+                "linear",
+                [("pillow", "BILINEAR", Resampling.BILINEAR), ("opencv", "LINEAR", cv2.INTER_LINEAR), ("opencv", "EXACT", cv2.INTER_LINEAR_EXACT)],
+            ),
+            ("cubic", [("pillow", "BICUBIC", Resampling.BICUBIC), ("opencv", "CUBIC", cv2.INTER_CUBIC)]),
+            ("area", [("pillow", "BOX", Resampling.BOX), ("opencv", "AREA", cv2.INTER_AREA)]),
+            ("lanczos3", [("pillow", "LANCZOS", Resampling.LANCZOS)]),
+            ("lanczos4", [("opencv", "LANCZOS4", cv2.INTER_LANCZOS4)]),
+            ("hamming", [("pillow", "HAMMING", Resampling.HAMMING)]),
+        ]
+        for backend, name, mode in implementations
     ],
 )
-@pytest.mark.benchmark(group="resize_algo")
-def test_cv2_resize(name, mode, benchmark):
-    img = "src/tests/assets/input.jpg"
-    img_np = cv2.imread(img, cv2.IMREAD_COLOR)
-    assert img_np is not None
-    benchmark(cv2_resize, img_np=img_np, mode=mode)
+def test_resize(benchmark, backend, mode):
+    with Image.open("src/tests/assets/input.jpg") as source:
+        image = source.convert("RGB")
+    size = (image.width // 2, image.height // 2)
+    if backend == "pillow":
+        result = np.asarray(benchmark(image.resize, size, resample=mode))
+    else:
+        result = benchmark(cv2.resize, np.asarray(image), size, interpolation=mode)
+    assert result.shape == (size[1], size[0], 3)
+    reference = np.asarray(image.resize(size, Resampling.LANCZOS))
+    benchmark.extra_info["psnr_vs_lanczos_db"] = cv2.PSNR(reference, result)

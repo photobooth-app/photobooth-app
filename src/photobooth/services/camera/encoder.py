@@ -1,8 +1,6 @@
 """Converting pictures happens here, never in the thread reading the camera."""
 
 import logging
-import threading
-from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -16,57 +14,20 @@ logger = logging.getLogger(__name__)
 
 
 class PreviewEncoder:
-    """
-    One thread with one waiting slot per view. A new picture replaces the waiting one,
-    so a slow encoder lowers the preview framerate but never stops the camera from being read.
-    """
+    """Run JPEG conversions on one worker. The FrameHub limits outstanding work per view."""
 
-    def __init__(
-        self,
-        name: str,
-        orientation: Orientation,
-        on_frame: Callable[[int, Picture, bytes], None],
-        on_error: Callable[[int, Picture, Exception], None],
-    ):
-        self._orientation: Orientation = orientation
-        self._on_frame = on_frame
-        self._on_error = on_error
-        self._waiting: dict[int | None, tuple[int, Picture]] = {}
-        self._condition = threading.Condition()
-        self._closed = False
+    def __init__(self, name: str, orientation: Orientation):
+        self._orientation = orientation
+        self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix=f"preview_encoder_{name}")
 
-        self._thread = threading.Thread(name=f"preview_encoder_{name}", target=self._run, daemon=True)
-        self._thread.start()
+    def encode(self, picture: Picture) -> Future[bytes]:
+        return self._pool.submit(self._encode, picture)
 
-    def offer(self, picture: Picture, generation: int):
-        """never blocks. generation is handed back to the callbacks, to tell apart pictures of an earlier connection."""
-        with self._condition:
-            self._waiting[picture.view] = (generation, picture)
-            self._condition.notify()
-
-    def clear(self):
-        with self._condition:
-            self._waiting.clear()
+    def _encode(self, picture: Picture) -> bytes:
+        return set_exif_orientation(picture.to_jpeg(), self._orientation)
 
     def close(self):
-        with self._condition:
-            self._closed = True
-            self._waiting.clear()
-            self._condition.notify()
-
-    def _run(self):
-        while True:
-            with self._condition:
-                self._condition.wait_for(lambda: self._waiting or self._closed)
-                if self._closed:
-                    return
-                generation, picture = self._waiting.pop(next(iter(self._waiting)))
-
-            try:
-                jpeg = set_exif_orientation(picture.to_jpeg(), self._orientation)
-                self._on_frame(generation, picture, jpeg)
-            except Exception as exc:
-                self._on_error(generation, picture, exc)
+        self._pool.shutdown(wait=False, cancel_futures=True)
 
 
 class StillEncoder:

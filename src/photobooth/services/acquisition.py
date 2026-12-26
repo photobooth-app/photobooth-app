@@ -17,7 +17,7 @@ from .backends.encoder.video import SoftwareVideoRecorder
 from .base import BaseService
 from .camera.base import Camera, UnavailableCamera
 from .camera.driver import CameraDriver, Mode
-from .camera.framehub import Frame
+from .camera.framehub import Frame, SourceFrame
 from .camera.loop import CameraLoop
 from .camera.session import CameraSession
 from .config.config_id import ConfigId
@@ -76,7 +76,7 @@ class AcquisitionService(BaseService):
             self._cameras[cfg.id] = camera
 
         self._recorder = SoftwareVideoRecorder(
-            next_frame=lambda after: self.next_frame_blocking(after=after),
+            next_frame=self._next_video_source,
             name=self._cameras[self._video_id].name,
         )
 
@@ -191,6 +191,10 @@ class AcquisitionService(BaseService):
         loop, camera = self._camera_for(camera_id, self._video_id)
 
         return await loop.run_async(camera.next_frame(view, after, timeout))
+
+    def _next_video_source(self, after: int | None) -> SourceFrame:
+        loop, camera = self._camera_for(None, self._video_id)
+        return loop.run(camera.next_source(after, self.FRAME_TIMEOUT))
 
     def next_frame_blocking(
         self,

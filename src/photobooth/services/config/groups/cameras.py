@@ -130,13 +130,6 @@ class GroupCameraPicamera2(BaseModelCamera):
         description="Frame rate of the camera when in video mode or idle.",
         json_schema_extra={"ui_schema_extra": {"slider": True}},
     )
-    frame_skip_count: int = Field(
-        default=2,
-        ge=1,
-        le=4,
-        description="Only every n-th frame is sent to the live preview: 1 = every frame, 2 = every second frame. Higher values save CPU/GPU on the photobooth and on client devices.",
-        json_schema_extra={"computeIntense": True, "ui_schema_extra": {"slider": True}},
-    )
     optimized_lowlight_short_exposure: bool = Field(
         default=False,
         description="In low light, raise the gain (ISO) before lengthening the exposure time, so moving people don't blur.",
@@ -267,13 +260,6 @@ class GroupCameraPyav(BaseModelCamera):
         default=2,
         description="Scale down the video and live preview resolution by this factor. Higher values save CPU.",
         json_schema_extra={"computeIntense": True},
-    )
-    frame_skip_count: int = Field(
-        default=3,
-        ge=1,
-        le=8,
-        description="Only every n-th frame is sent to the live preview: 1 = every frame, 2 = every second frame. Higher values save CPU/GPU on the photobooth and on client devices.",
-        json_schema_extra={"computeIntense": True, "ui_schema_extra": {"slider": True}},
     )
 
 

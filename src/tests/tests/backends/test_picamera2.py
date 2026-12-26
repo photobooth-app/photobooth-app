@@ -223,7 +223,7 @@ def test_many_mode_switches(camera, monkeypatch: pytest.MonkeyPatch):
 def test_video(camera):
     _, session, loop = camera
 
-    recorder = SoftwareVideoRecorder(lambda after: _frame(session, loop, after), "Picamera2Driver")
+    recorder = SoftwareVideoRecorder(lambda after: loop.run(session.next_source(after, 5.0)), "Picamera2Driver")
     path = recorder.start_recording(video_framerate=5)
     time.sleep(2)
     recorder.stop_recording()
