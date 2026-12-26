@@ -6,7 +6,7 @@ from typing import Any, get_args
 from sqlalchemy import UUID, Boolean, Enum, ForeignKey, Integer, String, event
 from sqlalchemy.dialects.sqlite import JSON
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
-from sqlalchemy.sql import func
+from sqlalchemy.sql import false, func
 
 from .types import DimensionTypes, MediaitemTypes, PathType, UtcDateTime
 
@@ -51,6 +51,7 @@ class Mediaitem(Base):
 
     pipeline_config: Mapped[dict[str, Any]] = mapped_column(JSON)  # json config of pipeline
     show_in_gallery: Mapped[bool] = mapped_column(Boolean, default=True)
+    has_audio: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
 
     def __repr__(self) -> str:
         return f"<{self.__class__.__name__}> ({self.processed.name})"

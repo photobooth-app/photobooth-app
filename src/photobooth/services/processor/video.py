@@ -12,6 +12,8 @@ from ...utils.helper import filename_str_time
 from ..acquisition import AcquisitionService
 from ..config.groups.actions import VideoConfigurationSet
 from ..mediaprocessing.processes import process_video
+from ..sse import sse_service
+from ..sse.sse_ import SseEventTranslateableFrontendNotification
 from .base import JobModelBase
 from .models import Capture, CaptureSet, UiFrameOverlay
 
@@ -23,6 +25,8 @@ class JobModelVideo(JobModelBase[VideoConfigurationSet]):
 
     def __init__(self, configuration_set: VideoConfigurationSet, acquisition_service: AcquisitionService):
         super().__init__(configuration_set, acquisition_service=acquisition_service)
+
+        self._has_audio = False
 
         # self._validate_job()
 
@@ -38,8 +42,16 @@ class JobModelVideo(JobModelBase[VideoConfigurationSet]):
     def frame_overlay(self) -> UiFrameOverlay | None:
         return None
 
+    @property
+    def records_audio(self) -> bool:
+        processing = self._configuration_set.processing
+        return processing.record_audio and not processing.boomerang  # audio played backwards is of no use
+
+    def close(self):
+        self._acquisition_service.release_microphone()
+
     def on_enter_counting(self):
-        self._acquisition_service.thrill_video()
+        self._acquisition_service.thrill_video(with_audio=self.records_audio)
 
         super().on_enter_counting()
 
@@ -47,7 +59,10 @@ class JobModelVideo(JobModelBase[VideoConfigurationSet]):
         super().on_exit_counting()
 
     def on_enter_capture(self):
-        video_file = self._acquisition_service.start_recording(video_framerate=self._configuration_set.processing.video_framerate)
+        video_file = self._acquisition_service.start_recording(
+            video_framerate=self._configuration_set.processing.video_framerate,
+            with_audio=self.records_audio,
+        )
         captureset = CaptureSet([Capture(video_file)])
 
         # add to tmp collection
@@ -58,7 +73,7 @@ class JobModelVideo(JobModelBase[VideoConfigurationSet]):
         aborted = event == self._status_sm.abort
 
         try:
-            self._acquisition_service.stop_recording()  # blocks until video is written...
+            self._has_audio = self._acquisition_service.stop_recording()  # blocks until video is written...
         except RecordingFailed as exc:
             if not aborted:
                 self.discard_captures()
@@ -69,6 +84,9 @@ class JobModelVideo(JobModelBase[VideoConfigurationSet]):
             logger.info("abort video job, remove recorded temp files")
             self.discard_captures()
             return
+
+        if self.records_audio and not self._has_audio:
+            sse_service.dispatch_event(SseEventTranslateableFrontendNotification(color="warning", message_key="processing.audio_missing"))
 
         logger.info(f"captureset {self._capture_sets} successful")
 
@@ -98,6 +116,7 @@ class JobModelVideo(JobModelBase[VideoConfigurationSet]):
             processed=Path(PATH_PROCESSED, original_filenamepath),
             captured_original=captured_original,
             pipeline_config=self._configuration_set.processing.model_dump(mode="json"),
+            has_audio=self._has_audio,
         )
 
         # apply video pipeline:

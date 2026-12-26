@@ -181,6 +181,7 @@ def resize_mp4(filepath_in: Path, filepath_out: Path, scaled_min_length: int):
 
     with av.open(filepath_in) as input, av.open(filepath_out, mode="w", options={"movflags": "faststart"}) as output:
         in_stream = input.streams.video[0]
+        in_audio = input.streams.audio[0] if input.streams.audio else None
 
         in_stream.codec_context.thread_type = av.codec.context.ThreadType.AUTO  # speed up decoding, see benchmark results.
         in_stream.codec_context.thread_count = 0
@@ -200,17 +201,27 @@ def resize_mp4(filepath_in: Path, filepath_out: Path, scaled_min_length: int):
         out_stream.codec_context.options["crf"] = "23"  # 23 default, 17-18 is visually lossless
         # output_stream.codec_context.bit_rate = 5000000  # 5000k==5Mbps seems reasonable for simple streams in the 1080range
 
-        for frame in input.decode(in_stream):
-            # Das Frame in der Zielgröße skalieren
-            scaled_frame = frame.reformat(
-                width=out_stream.codec_context.width,
-                height=out_stream.codec_context.height,
-                # interpolation=Interpolation.BILINEAR, # default is BILINEAR
-            )
+        # audio is copied as it is
+        out_audio = output.add_stream_from_template(in_audio) if in_audio else None
 
-            # Das skalierte Frame in den Ausgabestream codieren
-            for packet in out_stream.encode(scaled_frame):
-                output.mux(packet)
+        for packet in input.demux([stream for stream in (in_stream, in_audio) if stream]):
+            if out_audio and packet.stream is in_audio:
+                if packet.dts is not None:  # demux ends with an empty packet
+                    packet.stream = out_audio
+                    output.mux(packet)
+                continue
+
+            for frame in in_stream.decode(packet):
+                # Das Frame in der Zielgröße skalieren
+                scaled_frame = frame.reformat(
+                    width=out_stream.codec_context.width,
+                    height=out_stream.codec_context.height,
+                    # interpolation=Interpolation.BILINEAR, # default is BILINEAR
+                )
+
+                # Das skalierte Frame in den Ausgabestream codieren
+                for packet in out_stream.encode(scaled_frame):
+                    output.mux(packet)
 
         # Restliche Frames flushen
         for packet in out_stream.encode():

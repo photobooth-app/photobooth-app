@@ -236,6 +236,8 @@ class ProcessingService(BaseService):
             sse_service.dispatch_event(SseEventProcessStateinfo(source=None, target=None, jobmodel=None))
 
         finally:
+            if self._workflow_jobmodel:
+                self._workflow_jobmodel.close()
             self._workflow_jobmodel = None
             self._job_lock.release()
 

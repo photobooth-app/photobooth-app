@@ -92,7 +92,15 @@ class JobModelBase(ABC, Generic[T]):
             frame_overlay=self.frame_overlay,
             captures_definition=self.captures_definition,
             preview_capture_id=(str(self._capture_sets[-1].captures[-1].uuid) if self._media_type == "image" and self._capture_sets else None),
+            records_audio=self.records_audio,
         )
+
+    @property
+    def records_audio(self) -> bool:
+        return False
+
+    def close(self):
+        """the job is over, however it ended"""
 
     ## states logic to implement by the models
 

@@ -28,6 +28,7 @@ class UiJobModel:
     captures_definition: UiCaptureDefinition | None
     frame_overlay: UiFrameOverlay | None
     preview_capture_id: str | None = None
+    records_audio: bool = False
 
 
 @dataclass

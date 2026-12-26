@@ -1,19 +1,22 @@
 import logging
+import sys
 import time
 from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor
 from threading import Event
 from unittest.mock import Mock, patch
 
+import av
 import pytest
 from PIL import Image
 
 from photobooth.appconfig import appconfig
 from photobooth.container import Container, container
+from photobooth.services.backends.encoder import audio
 from photobooth.services.processing import ACTION_TO_MODEL, ProcessingMachine, ProcessingService
 from photobooth.utils.exceptions import ProcessMachineOccupiedError
 
-from ..util import block_until_device_is_running, video_duration
+from ..util import FakeSounddevice, block_until_device_is_running, video_duration
 
 logger = logging.getLogger(name=None)
 
@@ -235,6 +238,24 @@ def test_video(_container: Container):
     # ensure written video is about in tolerance duration
     assert out_dur == pytest.approx(desired_video_duration, abs=0.5)
     assert not _container.processing_service.is_user_input_requested()
+
+
+def test_video_with_audio(_container: Container, monkeypatch: pytest.MonkeyPatch):
+    sounddevice = FakeSounddevice()
+    monkeypatch.setitem(sys.modules, "sounddevice", sounddevice)
+    monkeypatch.setattr(audio, "_default_source_is_a_microphone", lambda: True)
+    monkeypatch.setattr(appconfig.actions.video[0].processing, "record_audio", True)
+    monkeypatch.setattr(appconfig.actions.video[0].processing, "boomerang", False)
+
+    _container.processing_service.trigger_action(appconfig.actions.video[0].id)
+    _container.processing_service.wait_until_job_finished()
+
+    video_item = _container.mediacollection_service.get_item_latest()
+    assert video_item.has_audio is True
+    with av.open(video_item.processed) as video:
+        assert video.streams.audio
+    assert len(sounddevice.streams) == 1  # opened during the countdown, used for the recording
+    assert sounddevice.streams[0].closed.wait(2)
 
 
 def test_request_user_input_timeout_clears_flag(_container: Container):

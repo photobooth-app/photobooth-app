@@ -37,3 +37,4 @@ class MediaitemPublic(BaseModel):
     processed: Path
 
     show_in_gallery: bool
+    has_audio: bool

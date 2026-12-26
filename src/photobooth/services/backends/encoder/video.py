@@ -16,6 +16,7 @@ from ....utils.exceptions import RecordingFailed
 from ....utils.helper import filename_str_time
 from ....utils.stoppablethread import StoppableThread
 from ...camera.framehub import Frame
+from .audio import AudioTrack, Microphone
 
 logger = logging.getLogger(__name__)
 
@@ -25,6 +26,8 @@ av.logging.set_level(av.logging.INFO)
 
 class _RecorderThread(StoppableThread):
     error: Exception | None = None  # why the video is of no use, raised when the recording is stopped
+    microphone: Microphone | None = None
+    has_audio: bool = False
 
 
 class SoftwareVideoRecorder:
@@ -32,12 +35,13 @@ class SoftwareVideoRecorder:
     A standalone video recorder that:
     - runs in its own thread
     - pulls lores frames from a camera
-    - writes them to ffmpeg
+    - writes them to ffmpeg, together with the audio of the microphone if wanted
     - is controlled externally
     """
 
     ABORT_JOIN_TIMEOUT = 3.0  # max seconds to wait for the thread to end if the recording did not start
     STOP_JOIN_TIMEOUT = 20.0  # finishing the file takes a moment, but a call never returning must not hang the job
+    MICROPHONE_TIMEOUT = 1.0  # max seconds to wait for the microphone before recording without audio
 
     def __init__(self, next_frame: Callable[[int | None], Frame], name: str):
         """next_frame(after) returns a frame newer than the seq given, or the next one if None."""
@@ -48,10 +52,42 @@ class SoftwareVideoRecorder:
         self._output_filepath: Path | None = None
         self._lock = Lock()
         self._capture_started = Event()
+        self._microphone: Microphone | None = None  # opened ahead of the next recording
 
-    def start_recording(self, video_framerate: int) -> Path:
+    def prepare_audio(self):
+        """Open the microphone ahead of a recording with audio, which takes a moment. Does not block."""
+        with self._lock:
+            if self._microphone is None:
+                self._microphone = Microphone()
+
+    def release_microphone(self):
+        """Close a microphone opened ahead, if no recording follows."""
+        with self._lock:
+            microphone, self._microphone = self._microphone, None
+
+            if microphone:
+                microphone.close()
+
+    def _microphone_for_recording(self, with_audio: bool) -> Microphone | None:
+        microphone, self._microphone = self._microphone, None
+
+        if not with_audio:
+            if microphone:
+                microphone.close()
+            return None
+
+        microphone = microphone or Microphone()
+        if microphone.wait_ready(self.MICROPHONE_TIMEOUT):
+            return microphone
+
+        logger.warning("no audio from the microphone, the video is recorded without")
+        microphone.close()
+        return None
+
+    def start_recording(self, video_framerate: int, with_audio: bool = False, audio_delay: float = 0.0) -> Path:
         """
         Start recording. Returns the output filepath.
+        audio_delay: seconds the audio is shifted back, to match a camera delivering its pictures late.
         """
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
@@ -64,9 +100,10 @@ class SoftwareVideoRecorder:
             thread = _RecorderThread(
                 name="SoftVideoRec",
                 target=self._thread_fun,
-                args=(video_framerate, output_filepath),
+                args=(video_framerate, output_filepath, audio_delay),
                 daemon=True,
             )
+            thread.microphone = self._microphone_for_recording(with_audio)
             self._thread = thread
             thread.start()
 
@@ -75,6 +112,8 @@ class SoftwareVideoRecorder:
             if not started:
                 thread.stop()
                 thread.join(timeout=self.ABORT_JOIN_TIMEOUT)
+                if thread.microphone:
+                    thread.microphone.close()
                 self._thread = None
                 self._output_filepath = None
                 output_filepath.unlink(missing_ok=True)
@@ -82,23 +121,27 @@ class SoftwareVideoRecorder:
 
         return output_filepath
 
-    def stop_recording(self):
-        """Stop and finish the video. Raises RecordingFailed if the video is of no use."""
+    def stop_recording(self) -> bool:
+        """Stop and finish the video. Returns True if it has audio. Raises RecordingFailed if the video is of no use."""
         with self._lock:
             thread, self._thread = self._thread, None
             self._capture_started.clear()
 
             if thread is None:
-                return
+                return False
 
             thread.stop()
             thread.join(timeout=self.STOP_JOIN_TIMEOUT)
 
             if thread.is_alive():
+                if thread.microphone:
+                    thread.microphone.close()
                 raise RecordingFailed(f"the recorder did not finish the video within {self.STOP_JOIN_TIMEOUT}s")
 
             if thread.error:
                 raise RecordingFailed(f"recording the video failed: {thread.error!r}") from thread.error
+
+            return thread.has_audio
 
     @staticmethod
     def _decode_frame(frame_bytes: bytes) -> Image.Image:
@@ -106,7 +149,7 @@ class SoftwareVideoRecorder:
             transposed = ImageOps.exif_transpose(pil_img)
             return transposed.convert("RGB")
 
-    def _thread_fun(self, video_framerate: int, output_filepath: Path):
+    def _thread_fun(self, video_framerate: int, output_filepath: Path, audio_delay: float):
         thread = cast(_RecorderThread, current_thread())
 
         logger.info("SoftwareVideoRecorder: start")
@@ -158,6 +201,11 @@ class SoftwareVideoRecorder:
                 start_timestamp = sync_frame.timestamp
                 last_seq = sync_frame.seq
                 last_pts = -1
+                video_end = 0.0  # seconds
+
+                audio: AudioTrack | None = None
+                if thread.microphone:
+                    audio = AudioTrack(container, thread.microphone, since=start_timestamp - audio_delay)
 
                 self._capture_started.set()
 
@@ -182,11 +230,22 @@ class SoftwareVideoRecorder:
                     for packet in stream.encode(video_frame):
                         container.mux(packet)
 
+                    video_end = pts_seconds + 1 / video_framerate
+                    if audio:
+                        audio.write(video_end)
+
                 # Flush stream
                 for packet in stream.encode():
                     container.mux(packet)
+
+                if audio:
+                    audio.finish(video_end)
+                    thread.has_audio = audio.has_audio
 
             logger.info("SoftwareVideoRecorder: finished")
         except Exception as exc:
             thread.error = exc
             logger.error(f"SoftwareVideoRecorder: recording failed: {exc!r}", exc_info=exc)
+        finally:
+            if thread.microphone:
+                thread.microphone.close()

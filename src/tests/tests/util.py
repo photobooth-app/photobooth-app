@@ -3,12 +3,14 @@ import itertools
 import logging
 import os
 import shutil
+import threading
 import time
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from datetime import timedelta
 from pathlib import Path
 from tempfile import NamedTemporaryFile
+from types import SimpleNamespace
 from uuid import uuid4
 
 import av
@@ -203,3 +205,74 @@ def get_impl_func_for_plugin(plugin, hook):
 
     # if no plugin matched, we raise an error
     raise AssertionError("Plugin's hook implementation was not found!")
+
+
+class FakeSounddevice:
+    """Stands in for the sounddevice module, so no PortAudio and no microphone is needed. Delivers a tone in real time."""
+
+    BLOCK = 0.01  # seconds
+
+    class PortAudioError(Exception):
+        pass
+
+    def __init__(self):
+        self.tone_from = 0.0  # silence before this time, clock of time.monotonic()
+        self.delivers = True
+        self.supported_rates = {48000}
+        self.streams: list[_FakeInputStream] = []
+
+    def _terminate(self):
+        pass
+
+    def _initialize(self):
+        pass
+
+    def query_devices(self, kind=None):
+        return {"default_samplerate": 44100.0}
+
+    def InputStream(self, samplerate, channels, dtype, callback):
+        if samplerate not in self.supported_rates:
+            raise self.PortAudioError("Invalid sample rate")
+
+        stream = _FakeInputStream(self, samplerate, callback)
+        self.streams.append(stream)
+        return stream
+
+
+class _FakeInputStream:
+    CLOCK_OFFSET = 1000.0  # PortAudio may have a clock of its own
+
+    def __init__(self, device: FakeSounddevice, samplerate: int, callback):
+        self.samplerate = samplerate
+        self.closed = threading.Event()
+        self._device = device
+        self._callback = callback
+        self._thread = threading.Thread(target=self._run, daemon=True)
+
+    def __enter__(self):
+        self._thread.start()
+        return self
+
+    def __exit__(self, *args):
+        self.closed.set()
+        self._thread.join(timeout=2)
+
+    def _run(self):
+        frames = round(self.samplerate * self._device.BLOCK)
+        start = time.monotonic()
+        position = 0
+        while not self.closed.wait(max(0.0, start + (position + frames) / self.samplerate - time.monotonic())):
+            captured = start + position / self.samplerate
+            position += frames
+
+            if not self._device.delivers:
+                continue
+
+            times = captured + np.arange(frames) / self.samplerate
+            tone = 8000 * np.sin(2 * np.pi * 1000 * times)
+            block = np.where(times >= self._device.tone_from, tone, 0).astype(np.int16)
+
+            now = time.monotonic()
+            clock = now + self.CLOCK_OFFSET
+            time_info = SimpleNamespace(currentTime=clock, inputBufferAdcTime=clock - (now - captured))
+            self._callback(block.reshape(-1, 1), frames, time_info, None)

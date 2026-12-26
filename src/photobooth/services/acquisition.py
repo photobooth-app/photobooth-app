@@ -86,6 +86,8 @@ class AcquisitionService(BaseService):
         """stop cameras"""
         super().stop()
 
+        self.release_microphone()
+
         for camera_id, camera in self._cameras.items():
             try:
                 camera.stop()
@@ -139,8 +141,10 @@ class AcquisitionService(BaseService):
         pluggy_pm.hook.acq_thrill()
         pluggy_pm.hook.acq_thrill_still()
 
-    def thrill_video(self):
+    def thrill_video(self, with_audio: bool = False):
         """called by job processor when a countdown for video is started"""
+        if with_audio:
+            self.prepare_recording()
         pluggy_pm.hook.acq_thrill()
         pluggy_pm.hook.acq_thrill_video()
 
@@ -155,6 +159,16 @@ class AcquisitionService(BaseService):
         camera_id = self._stills_id if camera_id is None else camera_id
         if camera_id and (camera := self._cameras.get(camera_id)):
             camera.prepare_still()
+
+    def prepare_recording(self):
+        """a video with audio follows soon, the microphone can open. Does not block."""
+        if self._recorder:
+            self._recorder.prepare_audio()
+
+    def release_microphone(self):
+        """close the microphone, if it was opened for a recording that does not follow"""
+        if self._recorder:
+            self._recorder.release_microphone()
 
     def request_mode(self, camera_id: ConfigId, mode: Mode):
         self._cameras[camera_id].request_mode(mode)
@@ -246,18 +260,19 @@ class AcquisitionService(BaseService):
 
         return await capture()
 
-    def start_recording(self, video_framerate: int = 25) -> Path:
+    def start_recording(self, video_framerate: int = 25, with_audio: bool = False) -> Path:
         assert self._recorder, "service needs to be started before using the recorder"
 
         pluggy_pm.hook.acq_before_shot()
         pluggy_pm.hook.acq_before_get_video()
 
-        file = self._recorder.start_recording(video_framerate)
+        file = self._recorder.start_recording(video_framerate, with_audio, appconfig.cameras.audio_delay / 1000)
         return file
 
-    def stop_recording(self):
+    def stop_recording(self) -> bool:
+        """returns True if the video has audio"""
         assert self._recorder, "service needs to be started before using the recorder"
 
         pluggy_pm.hook.acq_after_shot()
 
-        self._recorder.stop_recording()
+        return self._recorder.stop_recording()

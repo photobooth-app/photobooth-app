@@ -384,6 +384,10 @@ class VideoProcessing(BaseModel):
         le=30,
         description="Video frame rate (frames per second).",
     )
+    record_audio: bool = Field(
+        default=False,
+        description="Record audio with the default microphone of the system. Boomerang videos have no audio.",
+    )
 
 
 class MulticameraProcessing(BaseModel):

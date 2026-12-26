@@ -507,6 +507,13 @@ class GroupCameras(BaseModel):
         le=20,
         description="Trigger the camera this many seconds before the countdown reaches 0, to compensate for camera delay. 0 triggers exactly at 0.",
     )
+    audio_delay: int = Field(
+        title="Audio Delay",
+        default=0,
+        ge=-500,
+        le=1000,
+        description="Delays the audio of videos by this many milliseconds. Increase it if you hear something before you see it, because the camera delivers its pictures later than the microphone.",
+    )
 
     backend_stills_id: ConfigId = Field(
         default=_DEFAULT_ID,
