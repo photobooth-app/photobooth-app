@@ -218,6 +218,8 @@
   "app.GroupCameraV4l2.device_identifier.title": "機器の識別子",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.description": "高解像度に切り替えた後、カメラが明るさに慣れるまで数フレーム必要な場合があります。プレビュー時と同じ画になる最も少ないフレーム数にしてください。少なすぎると、写真が想定より暗くなったり明るくなったりします。",
   "app.GroupCameraV4l2.flush_number_frames_after_switch.title": "切り替え後に捨てるフレーム数",
+  "app.GroupCameraV4l2.framerate.description": "ライブプレビューとビデオ録画のために処理される1秒あたりの最大フレーム数。低い値はCPU使用率を低下させますが、動きがスムーズになります。",
+  "app.GroupCameraV4l2.framerate.title": "フレーム レート",
   "app.GroupCameraV4l2.orientation.description": "カメラの向きを選びます。0° が既定で、何も変更しません。向きは EXIF データに書き込まれるため、変換は劣化なしで行われます。",
   "app.GroupCameraV4l2.orientation.title": "向き",
   "app.GroupCameraV4l2.pixel_format_fourcc.description": "通常は MJPEG がおすすめです。一部のカメラ（特に仮想カメラ）は対応していないため、その場合はここで非圧縮の YUYV を選べます。",
