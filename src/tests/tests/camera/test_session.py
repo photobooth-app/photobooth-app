@@ -780,3 +780,19 @@ def test_only_damaged_pictures_are_taken_again(_service_with_fake, error: Except
 
     assert isinstance(failure.value, CaptureFailed) == (photos > 1)
     assert driver.calls.count("capture") == photos
+
+
+def test_traceback_of_a_repeated_error_is_logged_once(caplog: pytest.LogCaptureFixture):
+    driver = FakeDriver()
+    driver.open_errors = [RuntimeError("not there"), RuntimeError("not there"), RuntimeError("not there"), RuntimeError("busy")]
+
+    with running_session(driver) as (session, _):
+        assert wait_until(lambda: session.is_running())
+
+    records = [record for record in caplog.records if record.name.endswith("camera.session")]
+    tracebacks = [str(record.exc_info[1]) for record in records if record.exc_info and record.exc_info[1]]
+    attempts = [record.getMessage() for record in records if "trying again" in record.getMessage()]
+
+    assert tracebacks == ["not there", "busy"]
+    assert len(attempts) == 4
+    assert all(attempt.endswith(("not there", "busy")) for attempt in attempts)

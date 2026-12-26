@@ -316,7 +316,8 @@ class CameraSession(Camera):
                 await self._close_driver()
                 return
             except Exception as exc:
-                logger.error(f"{self} interrupted: {exc}", exc_info=exc)
+                if self.backoff.is_new_error(exc):  # a missing camera would fill the log with the same traceback
+                    logger.error(f"{self} interrupted: {exc}", exc_info=exc)
                 self._last_error = f"{exc.__class__.__name__}: {exc}"
 
             self._set_state(State.RECONNECTING)
@@ -329,7 +330,7 @@ class CameraSession(Camera):
             delay = self.backoff.next_delay()
             await self._close_driver()
 
-            logger.warning(f"{self} failed (attempt {self.backoff.attempts}), trying again in {delay}s")
+            logger.warning(f"{self} failed (attempt {self.backoff.attempts}), trying again in {delay}s: {self._last_error}")
             await asyncio.sleep(delay)
 
     async def _close_driver(self):

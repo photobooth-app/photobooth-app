@@ -29,3 +29,20 @@ def test_many_failures_do_not_overflow():
 
     for _ in range(2000):
         assert backoff.next_delay() <= 20
+
+
+def test_only_a_repeated_error_is_not_new():
+    backoff = Backoff(stable_after=0.05)
+
+    assert backoff.is_new_error(RuntimeError("not there"))
+    assert not backoff.is_new_error(RuntimeError("not there"))
+    assert backoff.is_new_error(OSError("not there"))
+    assert backoff.is_new_error(OSError("something else"))
+
+    backoff.connected()
+    assert not backoff.is_new_error(OSError("something else"))  # lost right away
+
+    backoff.connected()
+    time.sleep(0.1)
+    assert backoff.is_new_error(OSError("something else"))
+    backoff.next_delay()

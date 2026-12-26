@@ -27,7 +27,8 @@ class ResilientThread(StoppableThread):
                 self._function(self)
             except Exception as exc:
                 logger.warning(f"{self.name} failed: {exc!r}")
-                logger.debug(f"{self.name} failed", exc_info=exc)
+                if self._backoff.is_new_error(exc):
+                    logger.debug(f"{self.name} failed", exc_info=exc)
 
             if not self.stopped():
                 delay = self._backoff.next_delay()
