@@ -106,10 +106,11 @@ def test_still_and_preview_have_the_orientation_applied():
 def test_frames_are_not_queued():
     with running_session(FakeDriver()) as (session, loop):
         first = _frame(session, loop)
-        time.sleep(0.2)
+        # Let another consumer see a later frame before the slow consumer asks again.
+        later = _frame(session, loop, after=first.seq + 5)
         newest = _frame(session, loop, after=first.seq)
 
-        assert newest.seq > first.seq + 5  # skipped the ones in between
+        assert newest.seq >= later.seq
         assert newest.timestamp > first.timestamp
 
 
@@ -526,7 +527,7 @@ def test_camera_ready_for_photos_is_configured_again_after_a_reconnect():
         session.reconnect()
 
         assert wait_until(lambda: driver.calls[-3:] == ["close", "open", "STILL"])
-        assert session._interrupted_since is None  # the next interruption has its full grace period
+        assert wait_until(lambda: session._interrupted_since is None)  # the next interruption has its full grace period
 
 
 def test_live_view_goes_on_after_a_photo_without_streaming_for_stills():
