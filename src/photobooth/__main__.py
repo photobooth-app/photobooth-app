@@ -37,7 +37,8 @@ def main(args=None, run_server: bool = True):
     logger.info(f"photobooth directory: {Path(__file__).parent.resolve()}")
     logger.info(f"working directory: {Path.cwd().resolve()}")
 
-    server = uvicorn.Server(uvicorn.Config(app=app, host=host, port=port, log_level="info", workers=None))
+    # Preview frames are already JPEGs. Avoid compressing them again for each WebSocket client.
+    server = uvicorn.Server(uvicorn.Config(app=app, host=host, port=port, log_level="info", workers=None, ws_per_message_deflate=False))
 
     # adjust logging after uvicorn setup
     container.logging_service.uvicorn()
