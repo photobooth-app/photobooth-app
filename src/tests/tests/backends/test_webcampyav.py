@@ -192,8 +192,38 @@ def test_unscaled_mjpeg_preview_skips_decoding(monkeypatch: pytest.MonkeyPatch):
     decode = MagicMock()
     monkeypatch.setattr(webcampyav, "decode_packet", decode)
 
+    monkeypatch.setattr(webcampyav, "_scaled_mjpeg_preview", MagicMock(side_effect=AssertionError))
     assert PyavPreviewPicture(jpeg, stream, reduce_factor=1).to_jpeg() is jpeg
     decode.assert_not_called()
+
+
+@pytest.mark.parametrize("factor", [2, 4, 8])
+@pytest.mark.parametrize("color_range", [ColorRange.JPEG, ColorRange.UNSPECIFIED])
+def test_scaled_mjpeg_preview_uses_packet_dimensions_without_pyav(monkeypatch: pytest.MonkeyPatch, factor: int, color_range: ColorRange):
+    stream = StreamFormat("mjpeg", 320, 240, "yuvj420p", color_range)
+    monkeypatch.setattr(webcampyav, "decode_packet", MagicMock(side_effect=AssertionError))
+    picture = PyavPreviewPicture(_jpeg((128, 96)), stream, factor)
+    with Image.open(io.BytesIO(picture.to_jpeg())) as img:
+        assert img.size == (128 // factor, 96 // factor)
+        assert img.getpixel((0, 0)) == pytest.approx((10, 20, 30), abs=3)
+
+
+@pytest.mark.parametrize("operation", ["decode_jpeg_header", "decode_jpeg", "encode_jpeg"])
+def test_mjpeg_preview_retries_with_pyav(monkeypatch: pytest.MonkeyPatch, operation: str):
+    stream = StreamFormat("mjpeg", 64, 48, "yuvj420p", ColorRange.JPEG)
+    failure = MagicMock(side_effect=ValueError("unsupported JPEG"))
+    monkeypatch.setattr(webcampyav.simplejpeg, operation, failure)
+    with Image.open(io.BytesIO(PyavPreviewPicture(_jpeg((64, 48)), stream, 2).to_jpeg())) as img:
+        assert img.size == (32, 24)
+    failure.assert_called_once()
+
+
+@pytest.mark.parametrize("size,color_range", [((642, 482), ColorRange.JPEG), ((640, 480), ColorRange.MPEG)])
+def test_mjpeg_preview_uses_pyav_for_even_rounding_or_limited_range(monkeypatch: pytest.MonkeyPatch, size: tuple[int, int], color_range: ColorRange):
+    stream = StreamFormat("mjpeg", *size, "yuvj420p", color_range)
+    monkeypatch.setattr(webcampyav.simplejpeg, "decode_jpeg", MagicMock(side_effect=AssertionError))
+    with Image.open(io.BytesIO(PyavPreviewPicture(_jpeg(size), stream, 2).to_jpeg())) as img:
+        assert img.size == (320, 240)
 
 
 @pytest.mark.parametrize(

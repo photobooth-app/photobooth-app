@@ -3,6 +3,8 @@ import pytest
 from av.video.reformatter import Interpolation, VideoReformatter
 from simplejpeg import encode_jpeg_yuv_planes
 
+from photobooth.services.backends.webcampyav import PyavPreviewPicture, StreamFormat, decode_packet, encode_preview_frame
+
 from .jpeg import QUALITY, check_jpeg, cv2_encode, cv2_scale, pillow_scale, simplejpeg_scale, turbojpeg_native_scale, turbojpeg_scale
 
 SOURCE = "src/tests/assets/video4k.mjpg"
@@ -61,3 +63,30 @@ def test_scale_stream(benchmark, scale):
     count, last = benchmark(scale_stream, scale)
     assert count == expected > 0
     check_jpeg(last, size, reencoded=scale is not turbojpeg_native_scale)
+
+
+@pytest.mark.parametrize("implementation", ["simplejpeg", "pyav"])
+@pytest.mark.benchmark(group="mjpeg_preview_half_size")
+def test_mjpeg_preview(benchmark, implementation):
+    # The driver receives individual packets. Exclude file I/O and demuxing for both paths.
+    with av.open(SOURCE) as container:
+        stream = container.streams.video[0]
+        codec = stream.codec_context
+        fmt = StreamFormat("mjpeg", codec.width, codec.height, codec.pix_fmt, codec.color_range)
+        pictures = [PyavPreviewPicture(bytes(packet), fmt, 2) for packet in container.demux(stream) if packet.size]
+
+    scaler = VideoReformatter()
+
+    def pyav_preview(picture):
+        return encode_preview_frame(scaler, decode_packet(picture.data, fmt), fmt.color_range, picture.reduce_factor)
+
+    encode = PyavPreviewPicture.to_jpeg if implementation == "simplejpeg" else pyav_preview
+
+    def batch():
+        return [encode(picture) for picture in pictures]
+
+    results = benchmark(batch)
+    assert len(results) == len(pictures) > 0
+    for data in results:
+        check_jpeg(data, (fmt.width // 2, fmt.height // 2))
+    benchmark.extra_info.update(frames=len(results), output_bytes=sum(map(len, results)))

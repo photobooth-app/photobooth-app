@@ -11,12 +11,12 @@ from typing import cast
 
 import av
 import av.error
+import simplejpeg
 from av.codec import Capabilities, Codec
 from av.codec.codec import UnknownCodecError
 from av.container import InputContainer
 from av.video.codeccontext import VideoCodecContext
 from av.video.reformatter import ColorRange, Interpolation, VideoReformatter
-from simplejpeg import encode_jpeg_yuv_planes
 
 from ...utils.exceptions import CameraConfigError
 from ..camera.driver import CameraDriver, DiscoveredCamera, JpegPicture, Mode, Picture, device_timestamp
@@ -113,13 +113,35 @@ def encode_preview_frame(reformatter: VideoReformatter, frame: av.VideoFrame, sr
     out_frame = reformatted.to_ndarray()
 
     # compress raw YUV420p to JPEG
-    return encode_jpeg_yuv_planes(
+    return simplejpeg.encode_jpeg_yuv_planes(
         Y=out_frame[:out_h],
         U=out_frame.reshape(out_h * 3, out_w // 2)[out_h * 2 : out_h * 2 + out_h // 2],
         V=out_frame.reshape(out_h * 3, out_w // 2)[out_h * 2 + out_h // 2 :],
         quality=85,
         fastdct=True,
     )
+
+
+def _scaled_mjpeg_preview(data: bytes, reduce_factor: int) -> bytes | None:
+    """Use JPEG decoder scaling only when it can produce the exact preview size."""
+    if reduce_factor not in (2, 4, 8):
+        return None
+
+    try:
+        # Camera packets can differ from the negotiated stream dimensions.
+        height, width, *_ = simplejpeg.decode_jpeg_header(data)
+        target_w, target_h = target_preview_dimensions(width, height, reduce_factor)
+        if (target_w * reduce_factor, target_h * reduce_factor) != (width, height):
+            return None
+
+        rgb = simplejpeg.decode_jpeg(data, colorspace="RGB", min_width=target_w, min_height=target_h)
+        if rgb.shape[:2] != (target_h, target_w):
+            return None
+        return simplejpeg.encode_jpeg(rgb, colorspace="RGB", colorsubsampling="420", quality=85, fastdct=True)
+    except (ValueError, RuntimeError):
+        # PyAV can handle some camera JPEGs rejected by libjpeg.
+        logger.debug("SimpleJPEG preview failed, retrying with PyAV", exc_info=True)
+        return None
 
 
 class PyavPreviewPicture(Picture):
@@ -132,8 +154,14 @@ class PyavPreviewPicture(Picture):
         self.reduce_factor = reduce_factor
 
     def to_jpeg(self) -> bytes:
-        if self.stream.codec_name == "mjpeg" and self.reduce_factor == 1:
-            return self.data
+        if self.stream.codec_name == "mjpeg":
+            if self.reduce_factor == 1:
+                return self.data
+            # SimpleJPEG assumes full range. Leave explicit video-range conversion to PyAV.
+            if self.stream.color_range != ColorRange.MPEG:
+                preview = _scaled_mjpeg_preview(self.data, self.reduce_factor)
+                if preview is not None:
+                    return preview
 
         reformatter: VideoReformatter = _thread_local.__dict__.setdefault("reformatter", VideoReformatter())
 
