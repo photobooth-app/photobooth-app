@@ -1,10 +1,12 @@
 """The video a phone plays to calibrate the audio delay, and what it is made of.
 
-Render it again after a change: uv run python -m photobooth.services.recorder.audio_delay_calibration_video
-The same file belongs into the documentation (photobooth-docs, docs/public/audio-delay-calibration/).
+The video is part of the documentation only, the app does not ship it. Render it again after a change:
+uv run python -m photobooth.services.recorder.audio_delay_calibration_video \\
+    ../photobooth-docs/docs/assets/mediaprocessing/audio-delay-calibration.mp4
 The sound, audio_delay_calibration.wav, is the syllable "ta" spoken by ffmpeg's flite (voice slt), trimmed.
 """
 
+import argparse
 import wave
 from pathlib import Path
 
@@ -18,14 +20,13 @@ FLASH_PICTURES = 9  # 150 ms
 GAP_PICTURES = [31, 43, 35, 47, 33, 39, 45, 32, 41, 37, 46, 34, 44, 38]
 WORD_FILE = Path(__file__).with_name("audio_delay_calibration.wav")  # "ta": noise suppression removes beeps
 
-TARGET = Path(__file__).parents[3] / "web" / "audio_delay_calibration" / "calibration.mp4"
 SIZE = (90, 160)  # plain black and white, the phone scales it up
 RATE = 48000
 REPETITIONS = 6  # of the pattern, 54 s. The video loops, so it ends exactly where the pattern starts again
 FIRST = 12  # pictures before the first word
 
 
-def main():
+def render(target: Path):
     with wave.open(str(WORD_FILE)) as file:
         assert (file.getframerate(), file.getnchannels(), file.getsampwidth()) == (RATE, 1, 2)
         word = np.frombuffer(file.readframes(file.getnframes()), np.int16)
@@ -43,8 +44,8 @@ def main():
         flashing[event : event + FLASH_PICTURES] = True
 
     black, white = (av.VideoFrame.from_ndarray(np.full(SIZE, level, np.uint8), format="gray").reformat(format="yuv420p") for level in (0, 255))
-    TARGET.parent.mkdir(parents=True, exist_ok=True)
-    with av.open(str(TARGET), "w", options={"movflags": "faststart"}) as out:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with av.open(str(target), "w", options={"movflags": "faststart"}) as out:
         video = out.add_stream("libx264", rate=VIDEO_FPS, options={"crf": "20", "preset": "veryslow"})
         video.codec_context.width, video.codec_context.height, video.codec_context.pix_fmt = SIZE[1], SIZE[0], "yuv420p"
         sound = out.add_stream("aac", rate=RATE, layout="mono")
@@ -62,7 +63,13 @@ def main():
             out.mux(sound.encode(chunk))
         out.mux(sound.encode())
 
-    print(f"{TARGET}: {len(events)} words in {pictures_total / VIDEO_FPS:.1f} s, {TARGET.stat().st_size // 1024} KiB")
+    print(f"{target}: {len(events)} words in {pictures_total / VIDEO_FPS:.1f} s, {target.stat().st_size // 1024} KiB")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Render the test video for the audio delay calibration.")
+    parser.add_argument("target", type=Path, help="the mp4 file to write")
+    render(parser.parse_args().target)
 
 
 if __name__ == "__main__":

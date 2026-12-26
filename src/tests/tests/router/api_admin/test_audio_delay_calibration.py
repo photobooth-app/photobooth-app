@@ -4,7 +4,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from photobooth.container import container
-from photobooth.routers.api_admin import audio_delay_calibration as router
 from photobooth.services.recorder import audio_delay_calibration
 
 
@@ -15,20 +14,10 @@ def test_needs_login(client: TestClient):
     assert client.post("/admin/audio-delay-calibration").status_code == 401
 
 
-def test_test_video_is_served_without_login(client: TestClient):
-    client.headers = {}
+def test_info_points_to_the_documentation(client_authenticated: TestClient):
+    info = client_authenticated.get("/admin/audio-delay-calibration").json()
 
-    assert client.get("http://test/audio-delay-calibration/").status_code == 200
-    assert client.get("http://test/audio-delay-calibration/calibration.mp4").headers["content-type"] == "video/mp4"
-
-
-def test_booth_url_uses_the_hostname(client_authenticated: TestClient, monkeypatch: pytest.MonkeyPatch):
-    monkeypatch.setattr(router, "node", lambda: "mybooth")
-
-    info = client_authenticated.get("http://localhost:8000/api/admin/audio-delay-calibration").json()
-
-    assert info["booth_url"] == "http://mybooth:8000/audio-delay-calibration/"
-    assert info["docs_url"].startswith("https://")
+    assert info["docs_url"].startswith("https://photobooth-app.org/")
     assert info["seconds"] == audio_delay_calibration.RECORD_SECONDS
 
 

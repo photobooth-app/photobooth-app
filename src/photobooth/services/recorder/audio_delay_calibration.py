@@ -1,9 +1,9 @@
 """Find the value of the audio delay with a phone held in front of the camera.
 
-The phone plays web/audio_delay_calibration/calibration.mp4: the screen flashes white while a voice says "ta", in an irregular
-rhythm. A short video is recorded and the time between each flash seen and word heard is measured. The screen is
-found by its flashing in the rhythm of the words, so hands, monitors and the orientation of the phone do not matter.
-Anything doubtful gives no value but a reason.
+The phone plays the test video of the documentation (made by audio_delay_calibration_video.py): the screen flashes
+white while a voice says "ta", in an irregular rhythm. A short video is recorded and the time between each flash seen
+and word heard is measured. The screen is found by its flashing in the rhythm of the words, so hands, monitors and the
+orientation of the phone do not matter. Anything doubtful gives no value but a reason.
 """
 
 import logging

@@ -112,12 +112,6 @@ def _create_app() -> FastAPI:
     _app.mount(
         "/sharepage/", StaticFiles(directory=Path(__file__).parent.parent.resolve().joinpath("web/sharepage"), html=True), name="web_sharepage"
     )
-    # the test video a phone plays to calibrate the audio delay, public like the share page
-    _app.mount(
-        "/audio-delay-calibration/",
-        StaticFiles(directory=Path(__file__).parent.parent.resolve().joinpath("web/audio_delay_calibration"), html=True),
-        name="web_audio_delay_calibration",
-    )
     # serve the spa # this is last so it catches all if not found a match earlier.
     _app.mount("/", StaticFiles(directory=Path(__file__).parent.parent.resolve().joinpath("web/frontend"), html=True), name="web_spa")
 

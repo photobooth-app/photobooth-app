@@ -6,9 +6,8 @@ import av
 import numpy as np
 import pytest
 
-from photobooth.services.recorder import audio_delay_calibration
+from photobooth.services.recorder import audio_delay_calibration, audio_delay_calibration_video
 
-CALIBRATION_VIDEO = Path(__file__).parents[3] / "web" / "audio_delay_calibration" / "calibration.mp4"
 RATE = 48000
 
 
@@ -101,8 +100,10 @@ def test_gives_a_reason_instead_of_a_doubtful_value(tmp_path: Path, kwargs: dict
     assert result.audio_delay is None
 
 
-def test_shipped_video_has_the_rhythm_the_analysis_expects():
-    with av.open(str(CALIBRATION_VIDEO)) as container:
+def test_rendered_video_has_the_rhythm_the_analysis_expects(tmp_path: Path):
+    audio_delay_calibration_video.render(tmp_path / "calibration.mp4")
+
+    with av.open(str(tmp_path / "calibration.mp4")) as container:
         times, bright = zip(*((f.time, f.to_ndarray(format="gray")[::32, ::32].mean() > 128) for f in container.decode(video=0)), strict=True)
     flashes = np.array([t for t, before, now in zip(times[1:], bright, bright[1:], strict=False) if now and not before])
 

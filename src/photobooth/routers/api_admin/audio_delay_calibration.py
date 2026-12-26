@@ -1,7 +1,6 @@
 import logging
-from platform import node
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel
 
 from ...container import container
@@ -11,26 +10,18 @@ from ...utils.exceptions import ProcessMachineOccupiedError
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/audio-delay-calibration", tags=["admin"])
 
-# the same page and video as the booth serves, for phones which cannot reach the booth
-DOCS_URL = "https://photobooth-app.org/audio-delay-calibration/"
+# the page of the documentation with the test video, the booth does not serve it
+DOCS_URL = "https://photobooth-app.org/setup/configuration/audio_delay_calibration"
 
 
 class AudioDelayInfo(BaseModel):
-    booth_url: str  # test video served by this booth
     docs_url: str
     seconds: int  # length of the recording
 
 
 @router.get("")
-def api_get_audio_delay_info(request: Request) -> AudioDelayInfo:
-    hostname = node()
-    port = f":{request.url.port}" if request.url.port else ""
-
-    return AudioDelayInfo(
-        booth_url=f"{request.url.scheme}://{hostname}{port}/audio-delay-calibration/",
-        docs_url=DOCS_URL,
-        seconds=RECORD_SECONDS,
-    )
+def api_get_audio_delay_info() -> AudioDelayInfo:
+    return AudioDelayInfo(docs_url=DOCS_URL, seconds=RECORD_SECONDS)
 
 
 @router.post("")
