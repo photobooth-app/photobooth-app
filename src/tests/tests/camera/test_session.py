@@ -441,6 +441,68 @@ def test_camera_stays_ready_for_the_next_photo_of_a_series():
         assert wait_until(lambda: session.stats().mode == "standby")  # no further photo
 
 
+@pytest.mark.parametrize("idle_timeout", [30, None])
+def test_preview_stays_in_still_mode_between_photos(idle_timeout: float | None):
+    driver = FakeDriver(idle_timeout)
+    driver.can_preview_in_still_mode = True
+    now = 1000.0
+    with patch("photobooth.services.camera.session.time", SimpleNamespace(monotonic=lambda: now)), running_session(driver) as (session, loop):
+        _frame(session, loop)
+        session.prepare_still()
+        assert wait_until(lambda: session.stats().mode == "still")
+        _capture(session, loop)
+        _frame(session, loop)
+        assert not session.is_interrupted()
+
+        # The next countdown starts inside the hold but lasts longer than it.
+        now += 1
+        session.prepare_still()
+        assert wait_until(lambda: session._ready_until == now + session.PREPARE_HOLD)
+        now += session.AFTER_PHOTO_HOLD
+        _frame(session, loop)
+        _capture(session, loop)
+        _frame(session, loop)
+        assert driver.calls[driver.calls.index("STILL") :] == ["STILL", "capture", "capture"]
+
+        now += session.AFTER_PHOTO_HOLD + 0.1
+        assert wait_until(lambda: session.stats().mode == "video")
+        _frame(session, loop)
+
+
+def test_countdown_can_start_in_still_mode_from_standby():
+    driver = FakeDriver()
+    driver.can_preview_in_still_mode = True
+    with running_session(driver) as (session, loop):
+        assert wait_until(lambda: session.stats().mode == "standby")
+        session.prepare_still()
+        _frame(session, loop)
+        assert driver.calls[-2:] == ["STANDBY", "STILL"]
+
+        session.request_mode(Mode.STANDBY)
+        assert wait_until(lambda: session.stats().mode == "standby")
+        _frame(session, loop)
+        assert session.stats().mode == "video"
+
+
+def test_preview_leaves_still_mode_if_no_photo_follows():
+    driver = FakeDriver()
+    driver.can_preview_in_still_mode = True
+    with running_session(driver) as (session, loop):
+        session.PREPARE_HOLD = 0.2
+        session.prepare_still()
+        assert wait_until(lambda: "STILL" in driver.calls)
+        assert wait_until(lambda: session.stats().mode == "video")
+        _frame(session, loop)
+
+
+def test_preview_switches_back_immediately_without_still_mode_support():
+    driver = FakeDriver()
+    with running_session(driver) as (session, loop):
+        _capture(session, loop)
+        _frame(session, loop)
+        assert driver.calls[-2:] == ["capture", "PREVIEW"]
+
+
 def test_countdown_prepares_a_camera_without_streaming():
     driver = FakeDriver(idle_timeout=10)
     driver.stream_for_stills = False

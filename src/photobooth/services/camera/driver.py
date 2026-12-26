@@ -77,6 +77,8 @@ class CameraDriver(ABC):
     # stream the preview before and after photos as well, so the next one is quick. False: only if the live view is asked for,
     # otherwise the camera is in the mode STILL during a countdown, and after a photo if the standby is disabled.
     stream_for_stills: bool = True
+    # read_preview also works in STILL, so the session can keep the photo configuration between shots.
+    can_preview_in_still_mode: bool = False
 
     def __init__(self, orientation: Orientation, idle_timeout: float | None):
         self.orientation: Orientation = orientation

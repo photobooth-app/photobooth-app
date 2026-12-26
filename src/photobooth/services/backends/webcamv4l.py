@@ -100,6 +100,9 @@ class WebcamV4lDriver(CameraDriver):
             idle_timeout=config.camera_standby_when_inactive_time if config.camera_standby_when_inactive else None,
         )
         self._config: GroupCameraV4l2 = config
+        self.can_preview_in_still_mode = not config.switch_to_high_resolution_for_stills or (
+            config.CAM_RESOLUTION_WIDTH == config.HIRES_CAM_RESOLUTION_WIDTH and config.CAM_RESOLUTION_HEIGHT == config.HIRES_CAM_RESOLUTION_HEIGHT
+        )
 
         self._device: Device | None = None
         self._capture: VideoCapture | None = None
@@ -163,19 +166,19 @@ class WebcamV4lDriver(CameraDriver):
         if self._capture is None:
             self.open()
 
+        hires = mode is Mode.STILL and self._config.switch_to_high_resolution_for_stills
+        self._skip_frames_after_switch = 1 + self._config.flush_number_frames_after_switch if hires else 1
+
+        # Keep the live view running across the countdown. capture_still starts a fresh stream at the trigger.
+        if self.can_preview_in_still_mode and self._frames is not None:
+            return
+
         # the format can only be changed while not streaming
         self._stop_stream()
-
-        if mode is Mode.PREVIEW:
+        if hires:
+            self._set_format(self._config.HIRES_CAM_RESOLUTION_WIDTH, self._config.HIRES_CAM_RESOLUTION_HEIGHT)
+        else:
             self._set_format(self._config.CAM_RESOLUTION_WIDTH, self._config.CAM_RESOLUTION_HEIGHT)
-            self._skip_frames_after_switch = 1
-        elif mode is Mode.STILL:
-            if self._config.switch_to_high_resolution_for_stills:
-                self._set_format(self._config.HIRES_CAM_RESOLUTION_WIDTH, self._config.HIRES_CAM_RESOLUTION_HEIGHT)
-                self._skip_frames_after_switch = 1 + self._config.flush_number_frames_after_switch
-            else:
-                self._set_format(self._config.CAM_RESOLUTION_WIDTH, self._config.CAM_RESOLUTION_HEIGHT)
-                self._skip_frames_after_switch = 1
 
     def read_preview(self, timeout: float) -> Picture | None:
         frame = self._next_frame(timeout)

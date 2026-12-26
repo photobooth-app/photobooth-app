@@ -111,6 +111,38 @@ def test_still_uses_the_configured_resolution(monkeypatch: pytest.MonkeyPatch, s
     assert not capture.streaming
 
 
+@pytest.mark.parametrize(("width", "height"), [(1280, 480), (640, 720)])
+def test_preview_requires_both_dimensions_to_match(width: int, height: int):
+    driver = WebcamV4lDriver(GroupCameraV4l2(HIRES_CAM_RESOLUTION_WIDTH=width, HIRES_CAM_RESOLUTION_HEIGHT=height))
+    assert not driver.can_preview_in_still_mode
+
+
+@pytest.mark.parametrize(("switch_to_hires", "width", "height", "first_frame"), [(False, 1920, 1080, 1), (True, 640, 480, 3)])
+def test_same_resolution_restarts_only_at_capture(monkeypatch: pytest.MonkeyPatch, switch_to_hires: bool, width: int, height: int, first_frame: int):
+    capture = _FakeCapture()
+    driver = _driver(
+        monkeypatch,
+        capture,
+        switch_to_high_resolution_for_stills=switch_to_hires,
+        HIRES_CAM_RESOLUTION_WIDTH=width,
+        HIRES_CAM_RESOLUTION_HEIGHT=height,
+    )
+    assert driver.can_preview_in_still_mode
+    driver.set_mode(Mode.PREVIEW)
+    for _ in range(5):
+        driver.read_preview(1.0)
+    driver.set_mode(Mode.STILL)
+    assert capture.streaming
+    assert driver.capture_still(0).to_jpeg() == f"640x480 frame {first_frame}".encode()
+    assert not capture.streaming
+
+    driver.read_preview(1.0)
+    driver.set_mode(Mode.PREVIEW)
+    assert capture.streaming
+    assert capture.formats == [(640, 480)]
+    driver.close()
+
+
 def test_still_skips_corrupted_frames(monkeypatch: pytest.MonkeyPatch):
     capture = _FakeCapture(flags=lambda frame_nb: BufferFlag.ERROR if frame_nb < 3 else BufferFlag(0))
     driver = _driver(monkeypatch, capture, switch_to_high_resolution_for_stills=False, flush_number_frames_after_switch=0)
@@ -329,9 +361,9 @@ def test_discover_tells_identical_cameras_apart(monkeypatch: pytest.MonkeyPatch)
 
 @pytest.fixture(scope="module")
 def webcam_v4l() -> Generator[tuple[CameraSession, CameraLoop]]:
-    driver = WebcamV4lDriver(GroupCameraV4l2(device_identifier=connected_camera(WebcamV4lDriver)))
-    driver._config.HIRES_CAM_RESOLUTION_WIDTH = 640
-    driver._config.HIRES_CAM_RESOLUTION_HEIGHT = 480
+    driver = WebcamV4lDriver(
+        GroupCameraV4l2(device_identifier=connected_camera(WebcamV4lDriver), HIRES_CAM_RESOLUTION_WIDTH=640, HIRES_CAM_RESOLUTION_HEIGHT=480)
+    )
 
     with running_session(driver) as running:
         yield running
