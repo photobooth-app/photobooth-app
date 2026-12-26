@@ -20,7 +20,7 @@ from simplejpeg import encode_jpeg_yuv_planes
 
 from ...utils.exceptions import CameraConfigError
 from ..camera.driver import CameraDriver, DiscoveredCamera, JpegPicture, Mode, Picture, device_timestamp
-from ..camera.video import yuv420
+from ..camera.video import decode_jpeg, yuv420
 from ..config.groups.cameras import GroupCameraPyav
 
 logger = logging.getLogger(__name__)
@@ -57,23 +57,24 @@ _thread_local = threading.local()
 
 
 def decode_packet(data: bytes, stream: StreamFormat) -> av.VideoFrame:
+    if stream.codec_name == "mjpeg":
+        return decode_jpeg(data)
+
     decoders: dict[StreamFormat, VideoCodecContext] = _thread_local.__dict__.setdefault("decoders", {})
 
     decoder = decoders.get(stream)
     if decoder is None:
         decoder = decoders[stream] = cast(VideoCodecContext, av.CodecContext.create(stream.codec_name, "r"))
         decoder.thread_count = 1  # no frame delay
-        if stream.codec_name == "rawvideo":
-            assert stream.pix_fmt
-            decoder.width = stream.width
-            decoder.height = stream.height
-            decoder.pix_fmt = stream.pix_fmt
-            decoder.codec_tag = stream.codec_tag
-            decoder.extradata = stream.extradata
-            decoder.color_range = stream.color_range  # MJPEG tells its range itself
+        assert stream.pix_fmt
+        decoder.width = stream.width
+        decoder.height = stream.height
+        decoder.pix_fmt = stream.pix_fmt
+        decoder.codec_tag = stream.codec_tag
+        decoder.extradata = stream.extradata
+        decoder.color_range = stream.color_range
 
     try:
-        # for the rawvideo types and the mjpeg type, the camera packets consist of always 1 frame.
         return decoder.decode(av.Packet(data))[0]
     except Exception as exc:
         del decoders[stream]

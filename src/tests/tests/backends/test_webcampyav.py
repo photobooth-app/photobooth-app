@@ -111,16 +111,17 @@ def test_read_error_reopens_camera(monkeypatch: pytest.MonkeyPatch, error: Excep
         loop.run(session.next_frame(None, None, 5), timeout=10)
 
 
-def test_rejected_frame_reopens_camera(monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize("factor", [1, 2])
+def test_rejected_frame_reopens_camera(monkeypatch: pytest.MonkeyPatch, factor: Literal[1, 2]):
     opened = _fake_open(monkeypatch, _FakeInput(b"not a jpeg"), _FakeInput(_jpeg((320, 240))))
 
-    with running_session(WebcamPyavDriver(GroupCameraPyav(preview_resolution_reduce_factor=1))) as (session, loop):
+    with running_session(WebcamPyavDriver(GroupCameraPyav(preview_resolution_reduce_factor=factor))) as (session, loop):
         frame = loop.run(session.next_frame(None, None, 5), timeout=10)
 
         assert len(opened) == 2
         assert opened[0].closed
         with Image.open(io.BytesIO(frame.data)) as img:
-            assert img.size == (320, 240)
+            assert img.size == (320 // factor, 240 // factor)
 
 
 def test_unsupported_codec_is_a_config_error(monkeypatch: pytest.MonkeyPatch):

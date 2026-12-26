@@ -1,6 +1,7 @@
 import io
 import threading
 import time
+import weakref
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -226,3 +227,31 @@ def test_recorder_limits_before_conversion_and_uses_capture_times():
         assert len(frames) == 15
         assert sum(frame.key_frame for frame in frames) == 1
         assert [frame.time for frame in frames] == pytest.approx([ts - 1 / 25 for ts in converted[1:]], abs=0.00002)
+
+
+@pytest.mark.usefixtures("_in_tmp_path")
+def test_recorder_releases_startup_pictures():
+    jpeg = _make_jpeg_bytes((64, 48))
+    startup = []
+    recording = threading.Event()
+    release = threading.Event()
+
+    def source(after: int | None) -> SourceFrame:
+        seq = 0 if after is None else after + 1
+        picture = JpegPicture(jpeg, timestamp=seq / 25)
+        if seq < 2:
+            startup.append(weakref.ref(picture))
+        else:
+            recording.set()
+            release.wait(5)
+        return SourceFrame(picture, seq, 1)
+
+    recorder = SoftwareVideoRecorder(source, "MockCamera")
+    recorder.start_recording(25)
+    try:
+        assert recording.wait(5)
+        assert len(startup) == 2
+        assert all(ref() is None for ref in startup)
+    finally:
+        release.set()
+        recorder.stop_recording()

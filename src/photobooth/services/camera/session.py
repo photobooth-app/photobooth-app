@@ -18,6 +18,7 @@ from pathlib import Path
 
 from ...utils.backoff import Backoff
 from ...utils.exceptions import BackendNotRunning, CameraBusy, CameraConfigError, CameraUnavailable, CaptureFailed
+from ..backends.utils.rotate_exif import parse_orientation
 from .base import Camera, CameraStats
 from .driver import CameraDriver, Mode, Picture
 from .encoder import PreviewEncoder, StillEncoder
@@ -102,7 +103,6 @@ class CameraSession(Camera):
         self._host: DriverHost
         self._hub: FrameHub
         self._still_encoder: StillEncoder
-        self._preview_encoder: PreviewEncoder
         self._task: asyncio.Task | None = None
         self._save_tasks: set[asyncio.Task] = set()
         self._saving: list[_Request] = []  # taken, not yet written to disk
@@ -140,7 +140,6 @@ class CameraSession(Camera):
 
         self._host = DriverHost(self.name)
         self._still_encoder = StillEncoder(self.name, self.driver.orientation, self.driver.file_prefix)
-        self._preview_encoder = PreviewEncoder(self.name, self.driver.orientation, self._on_preview_frame, self._on_preview_error)
         self._loop.run(self._start())
 
     def stop(self):
@@ -150,7 +149,8 @@ class CameraSession(Camera):
         self._loop.run(self._shutdown())
 
     async def _start(self):
-        self._hub = FrameHub(self.driver.num_views, self._preview_encoder, int(self.driver.orientation.split(":")[0]))
+        encoder = PreviewEncoder(self.name, self.driver.orientation)
+        self._hub = FrameHub(self.driver.num_views, encoder, parse_orientation(self.driver.orientation), self._on_preview)
         self.backoff = Backoff(self.RETRY_DELAY, self.MAX_RETRY_DELAY, self.STABLE_AFTER)
         self._mode = None
         self._last_demand = None
@@ -183,7 +183,6 @@ class CameraSession(Camera):
             logger.warning(f"error closing {self}: {exc!r}")
 
         self._host.close()
-        self._preview_encoder.close()
         self._still_encoder.close()
 
     # ---------------------------------------------------------
@@ -524,18 +523,7 @@ class CameraSession(Camera):
         """multiple views may have their own pictures, the one of the video view tells if the camera is fine"""
         return view is None or view == self.driver.video_view
 
-    # called by the preview encoder thread
-
-    def _on_preview_frame(self, seq: int, picture: Picture, jpeg: bytes):
-        self._loop.call_soon(self._finish_preview, seq, picture, jpeg, None)
-
-    def _on_preview_error(self, seq: int, picture: Picture, exc: Exception):
-        self._loop.call_soon(self._finish_preview, seq, picture, None, exc)
-
-    def _finish_preview(self, seq: int, picture: Picture, jpeg: bytes | None, exc: Exception | None):
-        if not self._hub.finish(seq, picture, jpeg):
-            return
-        view = picture.view
+    def _on_preview(self, view: int | None, exc: Exception | None):
         if exc is None:
             self._broken_pictures[view] = 0
             if self._is_live_view(view):

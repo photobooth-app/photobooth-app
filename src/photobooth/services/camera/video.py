@@ -1,4 +1,4 @@
-"""Frame conversions owned by the recording thread."""
+"""Frame conversions with separate codec instances for preview and recording threads."""
 
 import threading
 

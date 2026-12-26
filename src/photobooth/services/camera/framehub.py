@@ -2,6 +2,7 @@
 
 import asyncio
 import itertools
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from ...utils.exceptions import BackendNotRunning
@@ -37,13 +38,15 @@ class SourceFrame:
 class FrameHub:
     """One latest picture per view. Only JPEG consumers trigger encoding, on the camera loop."""
 
-    def __init__(self, num_views: int, encoder: PreviewEncoder, orientation: int):
+    def __init__(self, num_views: int, encoder: PreviewEncoder, orientation: int, on_preview: Callable[[int | None, Exception | None], None]):
+        self._on_preview = on_preview
+        self._generation = 0
         self._encoder = encoder
         self._orientation = orientation
         self._latest: list[SourceFrame | None] = [None] * num_views
         self._published = [asyncio.Event() for _ in range(num_views)]
         # A picture with view=None is shared across all views, including its encoding.
-        self._jobs: dict[int | None, tuple[int, asyncio.Future[Frame | None]]] = {}
+        self._jobs: dict[int | None, tuple[int, asyncio.Task[Frame | None]]] = {}
         self._closed = False
 
     def publish(self, picture: Picture):
@@ -53,25 +56,28 @@ class FrameHub:
             published, self._published[index] = self._published[index], asyncio.Event()
             published.set()
 
-    def finish(self, seq: int, picture: Picture, jpeg: bytes | None) -> bool:
-        """Ignore results from before a reconnect. A failed conversion makes consumers try the next picture."""
-        job = self._jobs.get(picture.view)
-        if job is None or job[0] != seq:
-            return False
-        job[1].set_result(Frame(jpeg, seq, picture.timestamp) if jpeg is not None else None)
-        return True
+    async def _encode(self, source: SourceFrame) -> Frame | None:
+        """Report success or failure once, even when several clients await this picture."""
+        try:
+            jpeg = await asyncio.wrap_future(self._encoder.encode(source.picture))
+        except Exception as exc:
+            self._on_preview(source.picture.view, exc)
+            return None
+
+        self._on_preview(source.picture.view, None)
+        return Frame(jpeg, source.seq, source.timestamp)
 
     def clear(self):
-        self._encoder.clear()
+        self._generation += 1
         self._latest = [None] * len(self._latest)
-        for _, result in self._jobs.values():
-            if not result.done():
-                result.set_result(None)
+        for _, task in self._jobs.values():
+            task.cancel()
         self._jobs.clear()
 
     def close(self):
         self._closed = True
         self.clear()
+        self._encoder.close()
         for published in self._published:
             published.set()
 
@@ -98,18 +104,21 @@ class FrameHub:
         async with asyncio.timeout(timeout):
             while True:
                 source = await self._source(view, after)
+                generation = self._generation
                 key = source.picture.view
                 job = self._jobs.get(key)
                 if job is None or (job[0] != source.seq and job[1].done()):
-                    job = self._jobs[key] = (source.seq, asyncio.get_running_loop().create_future())
-                    self._encoder.offer(source.picture, source.seq)
+                    job = self._jobs[key] = (source.seq, asyncio.create_task(self._encode(source)))
 
-                # A client timing out must not cancel another client's conversion.
-                seq, result = job
-                frame = await asyncio.shield(result)
+                # wait() keeps the shared job alive if a client disconnects or times out.
+                seq, task = job
+                if not task.done():
+                    await asyncio.wait([task])
                 if self._closed:
                     raise BackendNotRunning("camera stopped")
-                if seq == source.seq and frame is not None:
-                    return frame
-                # A failed or older job finished. Ask for the latest picture after that job.
+                # clear() may have run after the job finished but before this client resumed.
+                if generation == self._generation and seq == source.seq:
+                    frame = task.result()
+                    if frame is not None:
+                        return frame
                 after = seq

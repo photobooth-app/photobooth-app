@@ -100,58 +100,60 @@ class SoftwareVideoRecorder:
             if thread.error:
                 raise RecordingFailed(f"recording the video failed: {thread.error!r}") from thread.error
 
+    def _startup_frame(self, thread: _RecorderThread, after: int | None) -> SourceFrame | None:
+        """Only retry timeouts while the camera is waking up."""
+        while not thread.stopped():
+            try:
+                frame = self._next_frame(after)
+            except TimeoutError:
+                continue
+            return None if thread.stopped() else frame
+        return None
+
+    def _start_stream(
+        self, thread: _RecorderThread, container: av.container.OutputContainer, video_framerate: int
+    ) -> tuple[av.VideoStream, int, float] | None:
+        first = self._startup_frame(thread, None)
+        if first is None:
+            return None
+
+        image = prepare_video_frame(first.picture.to_video_frame(), first.orientation)
+        stream = container.add_stream("h264", rate=video_framerate, options={})
+        stream.codec_context.width = image.width
+        stream.codec_context.height = image.height
+        timebase_res = 90000  # 90000 is a default value in mp4/mjpeg
+        stream.time_base = Fraction(1, timebase_res)
+        stream.codec_context.time_base = Fraction(1, timebase_res)  # Critical to sync timebase for stream/codec!
+        stream.codec_context.max_b_frames = 0
+        stream.codec_context.options["tune"] = "zerolatency"  # Optional: faster encoding for real-time
+        stream.codec_context.options["preset"] = "superfast"
+        stream.codec_context.thread_type = av.codec.context.ThreadType.AUTO
+        stream.codec_context.thread_count = 0
+        stream.codec_context.bit_rate = appconfig.mediaprocessing.video_bitrate * 1000
+        if appconfig.mediaprocessing.video_compatibility_mode:
+            stream.codec_context.pix_fmt = "yuv420p"
+
+        # Synchronize only after setup. Neither startup picture is needed by the recording loop.
+        sync = self._startup_frame(thread, first.seq)
+        if sync is None:
+            return None
+        return stream, sync.seq, sync.timestamp
+
     def _thread_fun(self, video_framerate: int, output_filepath: Path):
         thread = cast(_RecorderThread, current_thread())
 
         logger.info("SoftwareVideoRecorder: start")
 
         try:
-            first_frame: SourceFrame | None = None
-            while not thread.stopped() and first_frame is None:
-                try:
-                    first_frame = self._next_frame(None)
-                except TimeoutError:
-                    continue
-
-            if thread.stopped() or first_frame is None:
-                return
-
-            first_img = prepare_video_frame(first_frame.picture.to_video_frame(), first_frame.orientation)
-            width, height = first_img.width, first_img.height
-            del first_img
-            limiter = FrameRateLimiter(video_framerate)
-
             with av.open(output_filepath, mode="w", options={"movflags": "faststart"}) as container:
-                stream = container.add_stream("h264", rate=video_framerate, options={})
-                stream.codec_context.width = width
-                stream.codec_context.height = height
-                timebase_res = 90000  # 90000 is a default value in mp4/mjpeg
-                stream.time_base = Fraction(1, timebase_res)
-                stream.codec_context.time_base = Fraction(1, timebase_res)  # Critical to sync timebase for stream/codec!
-                stream.codec_context.max_b_frames = 0
-                stream.codec_context.options["tune"] = "zerolatency"  # Optional: faster encoding for real-time
-                stream.codec_context.options["preset"] = "superfast"
-                stream.codec_context.thread_type = av.codec.context.ThreadType.AUTO
-                stream.codec_context.thread_count = 0
-                stream.codec_context.bit_rate = appconfig.mediaprocessing.video_bitrate * 1000
-                if appconfig.mediaprocessing.video_compatibility_mode:
-                    stream.codec_context.pix_fmt = "yuv420p"
-
-                sync_frame: SourceFrame | None = None
-                while not thread.stopped() and sync_frame is None:
-                    try:
-                        sync_frame = self._next_frame(first_frame.seq)
-                    except TimeoutError:
-                        continue
-
-                if thread.stopped() or sync_frame is None:
+                startup = self._start_stream(thread, container, video_framerate)
+                if startup is None:
                     return
 
-                # timestamps of capture, so the video is not affected by the time converting the frames took
-                start_timestamp = sync_frame.timestamp
-                last_seq = sync_frame.seq
+                stream, last_seq, start_timestamp = startup
+                width, height = stream.codec_context.width, stream.codec_context.height
+                limiter = FrameRateLimiter(video_framerate)
                 last_pts = -1
-
                 self._capture_started.set()
 
                 while not thread.stopped():
