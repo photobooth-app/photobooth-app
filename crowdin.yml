@@ -11,6 +11,8 @@ files: [
       # written by: uv run python -m photobooth.services.config.translation_export
       "source": "/src/photobooth/services/config/locales/en-US.json",
       "translation": "/src/photobooth/services/config/locales/%locale%.json",
+      # Crowdin's "Norwegian" is Bokmål
+      "languages_mapping": { "locale": { "no": "nb-NO" } },
       # keys name the field, so a reworded text keeps its translation until it is reviewed
       "update_option": "update_as_unapproved",
     },
