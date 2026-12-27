@@ -5,6 +5,8 @@ from ..appconfig import appconfig
 from .base import BaseService
 from .config.baseconfig import BaseConfig
 from .pluginmanager import PluginManagerService
+from .sse import sse_service
+from .sse.sse_ import SseEventConfigChanged
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +35,7 @@ class ConfigurationService(BaseService):
         appconfig_or_plugin_config = self._get_appconfig_or_pluginconfig(configurable)
         appconfig_or_plugin_config.deleteconfig()
         appconfig_or_plugin_config.__init__()  # reload in place (defaults because config is deleted)
+        self._notify_clients(configurable)
 
     def list_configurables(self) -> list[str]:
         configurable_elements = ["app"] + self._pms.list_configurable_plugins()
@@ -74,6 +77,12 @@ class ConfigurationService(BaseService):
 
         # reload in-place https://docs.pydantic.dev/latest/concepts/pydantic_settings/#in-place-reloading
         appconfig_or_plugin_config.__init__()
+        self._notify_clients(configurable)
+
+    def _notify_clients(self, configurable: str):
+        # clients use the public part of the app config only, plugin configs do not concern them.
+        if configurable == "app":
+            sse_service.dispatch_event(SseEventConfigChanged())
 
     def _get_appconfig_or_pluginconfig(self, configurable: str) -> BaseConfig:
         if not configurable:

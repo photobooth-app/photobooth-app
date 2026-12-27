@@ -137,7 +137,7 @@ def test_sse_openapi_models():
     schema = app.openapi()
     response = schema["paths"]["/api/sse"]["get"]["responses"]["200"]["content"]["text/event-stream"]
     models = [model["$ref"].split("/")[-1] for model in response["schema"]["anyOf"]]
-    assert len(models) == 7
+    assert len(models) == 8
     assert all(model in schema["components"]["schemas"] for model in models)
     # DbInsert, DbUpdate and DbRemove transmit the bare item, so the item is documented instead of the event classes.
     assert "MediaitemPublic" in models

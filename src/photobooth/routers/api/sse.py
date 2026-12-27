@@ -11,6 +11,7 @@ from ...database.schemas import MediaitemPublic
 from ...services.sse import sse_service
 from ...services.sse.sse_ import (
     Client,
+    SseEventConfigChanged,
     SseEventDbClear,
     SseEventIntervalInformationRecord,
     SseEventLogRecord,
@@ -28,6 +29,7 @@ SseEventModel = (
     | SseEventProcessStateinfo
     | MediaitemPublic  # DbInsert, DbUpdate and DbRemove transmit the item itself
     | SseEventDbClear
+    | SseEventConfigChanged
     | SseEventLogRecord
     | SseEventOnetimeInformationRecord
     | SseEventIntervalInformationRecord

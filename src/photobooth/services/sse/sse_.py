@@ -122,6 +122,19 @@ class SseEventDbClear(SseEventBase):
         return json.dumps({})
 
 
+class SseEventConfigChanged(SseEventBase):
+    """the app configuration was saved or reset, clients shall reload the public config"""
+
+    @property
+    def event(self) -> str:
+        return "ConfigChanged"
+
+    @property
+    def data(self) -> str:
+        # browsers drop events without data
+        return json.dumps({})
+
+
 class SseEventLogRecord(SseEventBase):
     """basic class for sse events"""
 

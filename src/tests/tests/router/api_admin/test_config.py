@@ -4,6 +4,7 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 
 from photobooth.appconfig import AppConfig, appconfig
+from photobooth.services.sse import sse_service
 
 
 def test_admin_config_includes_signing_secret(client_authenticated: TestClient):
@@ -55,6 +56,33 @@ def test_config_reset(mock_remove, client_authenticated: TestClient):
 
     # check os.remove was invoked
     mock_remove.assert_called()
+
+
+def test_app_config_changes_notify_clients(client_authenticated: TestClient):
+    # the active config, a freshly built one would change the signing secret and invalidate the token
+    config_dict = client_authenticated.get("/admin/config/app").json()
+    plugin = client_authenticated.get("/admin/config/list").json()[1]
+
+    with patch.object(sse_service, "dispatch_event") as mock_dispatch:
+
+        def notifications() -> int:
+            return sum(call.args[0].event == "ConfigChanged" for call in mock_dispatch.call_args_list)
+
+        assert client_authenticated.patch("/admin/config/app", json=config_dict).status_code == 200
+        assert notifications() == 1
+
+        with patch("os.remove"):  # resetting shall not delete config files
+            assert client_authenticated.delete("/admin/config/app").status_code == 200
+            assert notifications() == 2
+            assert client_authenticated.delete(f"/admin/config/{plugin}").status_code == 200
+
+        # neither a plugin config nor a rejected config changes what the clients use
+        config_dict["common"]["logging_level"] = "illegalsetting"
+        assert client_authenticated.patch("/admin/config/app", json=config_dict).status_code == 422
+        assert notifications() == 2
+
+    # config is changed by this test - revert it to avoid affecting other tests.
+    AppConfig().deleteconfig()
 
 
 def test_config_patch_rejects_legacy_camera_indices(client_authenticated: TestClient):
