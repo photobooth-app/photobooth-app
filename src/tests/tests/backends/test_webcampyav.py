@@ -45,6 +45,7 @@ class _Packet:
 
     def __init__(self, data: bytes):
         self.data = data
+        self.size = len(data)
 
     def __bytes__(self):
         return self.data
@@ -172,6 +173,35 @@ def test_preview_offers_every_packet(monkeypatch: pytest.MonkeyPatch):
     pictures = [driver.read_preview(1.0) for _ in range(7)]
 
     assert all(picture is not None for picture in pictures)
+
+
+def test_empty_packet_is_no_picture(monkeypatch: pytest.MonkeyPatch):
+    # v4l2 delivers one when the camera is unplugged, and now and then a damaged one
+    jpeg = _jpeg((320, 240))
+    camera = _FakeInput(jpeg)
+    monkeypatch.setattr(camera, "demux", lambda stream: (_Packet(data) for data in (jpeg, b"", jpeg)))  # the first is dropped on opening
+    _fake_open(monkeypatch, camera)
+    driver = WebcamPyavDriver(GroupCameraPyav())
+    driver.set_mode(Mode.STILL)
+
+    assert driver.capture_still(0).to_jpeg() == jpeg
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (av.error.FileNotFoundError(errno.ENOENT, "No such file or directory"), "not found, is it plugged in?"),
+        (av.error.OSError(errno.EIO, "I/O error"), "not plugged in"),  # Windows does not tell that it is missing
+    ],
+)
+def test_camera_that_cannot_be_opened(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, error: Exception, message: str):
+    monkeypatch.setattr(av, "open", MagicMock(side_effect=error))
+    driver = WebcamPyavDriver(GroupCameraPyav())
+
+    with pytest.raises(type(error)):
+        driver.set_mode(Mode.PREVIEW)
+
+    assert message in caplog.text
 
 
 def test_mjpeg_photo_is_passed_through(monkeypatch: pytest.MonkeyPatch):

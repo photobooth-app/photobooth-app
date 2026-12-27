@@ -325,8 +325,14 @@ class WebcamPyavDriver(CameraDriver):
         try:
             logger.info(f"trying to open camera '{self._config.device_identifier}'")
             self._input = av.open(self._device_name_platform(), format=input_ffmpeg_device, options=self._options())
+        except FileNotFoundError:
+            logger.error(f"camera '{self._config.device_identifier}' not found, is it plugged in? Otherwise check the camera name in the settings.")
+            raise
         except Exception as exc:
-            logger.critical(f"cannot open camera, error {exc}. Likely the parameter set are not supported by the camera or camera name wrong.")
+            logger.critical(
+                f"cannot open camera, error {exc}. Likely the camera is not plugged in, the camera name is wrong "
+                "or the parameter set is not supported by the camera."
+            )
             raise
 
         input_stream = self._stream = self._input.streams.video[0]
@@ -378,7 +384,10 @@ class WebcamPyavDriver(CameraDriver):
         for _ in range(200):
             assert self._demuxer
             try:
-                return next(self._demuxer)
+                packet = next(self._demuxer)
+                if packet.size:
+                    return packet
+                continue  # v4l2 delivers empty ones when the camera is unplugged, they are no picture
             except StopIteration as exc:  # EOFError in FFmpeg is raised by demux() as StopIteration
                 # macOS seems it exhausts the iterator mid-stream, elsewhere the camera is gone.
                 if sys.platform != "darwin":
