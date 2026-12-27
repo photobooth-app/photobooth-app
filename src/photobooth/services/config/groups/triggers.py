@@ -103,7 +103,7 @@ def default_triggers() -> GroupTriggers:
         (ids.IMAGE, "Image", "photo_camera", "i", "27"),
         (ids.COLLAGE, "Collage", "auto_awesome_mosaic", "c", "22"),
         (ids.ANIMATION, "Animation", "animated_images", "g", "24"),
-        (ids.VIDEO, "Boomerang", "movie", "v", "25"),
+        (ids.VIDEO, "Video", "movie", "v", "25"),
         (ids.MULTICAMERA, "Wigglegram", "3d", "w", "12"),
         (ids.PRINT, "Direct Print", "print", "p", "23"),
         (ids.COPIES, "Print Copies", "print", "", ""),
