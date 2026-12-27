@@ -14,6 +14,22 @@ def test_read_web_spa(client: TestClient):
     assert "cache-control" in response.headers and "no-cache" == response.headers["cache-control"]
 
 
+def test_frontend_assets_are_cached_for_good(client: TestClient):
+    asset = next(Path(__file__).parents[3].joinpath("web/frontend/assets").glob("index-*.js"))
+
+    response = client.get(f"../assets/{asset.name}")
+
+    assert response.status_code == 200
+    assert "immutable" in response.headers["cache-control"]
+
+
+def test_missing_asset_is_not_cached(client: TestClient):
+    response = client.get("../assets/nonexistant.js")
+
+    assert response.status_code == 404
+    assert "cache-control" not in response.headers
+
+
 def test_read_web_sharepage(client: TestClient):
     response = client.get("../sharepage/")
     assert response.status_code == 200

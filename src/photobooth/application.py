@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from .container import container
 from .routers import api, api_admin
 from .routers.media import media_router
-from .routers.static import static_router
+from .routers.static import ImmutableStaticFiles, static_router
 from .routers.userdata import userdata_router
 from .services.sse import sse_service
 
@@ -111,6 +111,10 @@ def _create_app() -> FastAPI:
     # also for convenience serve the share file so when a local hotspot is open it works just out of the box.
     _app.mount(
         "/sharepage/", StaticFiles(directory=Path(__file__).parent.parent.resolve().joinpath("web/sharepage"), html=True), name="web_sharepage"
+    )
+    # the names of the frontend assets contain a hash, so they can be cached for good
+    _app.mount(
+        "/assets", ImmutableStaticFiles(directory=Path(__file__).parent.parent.resolve().joinpath("web/frontend/assets")), name="web_spa_assets"
     )
     # serve the spa # this is last so it catches all if not found a match earlier.
     _app.mount("/", StaticFiles(directory=Path(__file__).parent.parent.resolve().joinpath("web/frontend"), html=True), name="web_spa")

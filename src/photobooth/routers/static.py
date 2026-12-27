@@ -3,11 +3,21 @@ from pathlib import Path
 
 from fastapi import APIRouter
 from fastapi.responses import FileResponse, Response
+from fastapi.staticfiles import StaticFiles
 
 from .. import USERDATA_PATH
 
 logger = logging.getLogger(__name__)
 static_router = APIRouter(tags=["static"])
+
+
+class ImmutableStaticFiles(StaticFiles):
+    """for files having a content hash in their name: a changed file gets a new name, so browsers never need to ask again"""
+
+    def file_response(self, *args, **kwargs) -> Response:
+        response = super().file_response(*args, **kwargs)
+        response.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+        return response
 
 
 @static_router.get("/private.css")
