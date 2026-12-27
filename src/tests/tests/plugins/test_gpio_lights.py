@@ -5,7 +5,7 @@ from unittest.mock import patch
 
 import pytest
 from gpiozero import Device
-from gpiozero.pins.mock import MockPin
+from gpiozero.pins.mock import MockFactory, MockPin
 
 from photobooth.appconfig import appconfig
 from photobooth.container import Container, container
@@ -27,9 +27,11 @@ def test_disabled_light_leaves_pin_unused():
 
     try:
         plugin.start()
-        assert Device.pin_factory.pin(5).function == "input"
-        assert Device.pin_factory.pin(6).function == "output"
-        assert Device.pin_factory.pin(6).state
+        pin_factory = Device.pin_factory
+        assert isinstance(pin_factory, MockFactory)
+        assert pin_factory.pin(5).function == "input"
+        assert pin_factory.pin(6).function == "output"
+        assert pin_factory.pin(6).state
     finally:
         plugin.stop()
 
