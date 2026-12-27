@@ -129,13 +129,15 @@ def test_invalid_filter_ids_still_rejected(value):
 def test_patch_rejects_bad_file_combinations_before_persist_or_reload(monkeypatch):
     from fastapi.exceptions import RequestValidationError
 
+    from photobooth.container import container
     from photobooth.routers.api_admin.config import api_post_config_current
 
     config = AppConfig().get_current(True)
     config["actions"]["image"][0]["processing"]["img_background_file"] = None
     monkeypatch.setattr(AppConfig, "persist", lambda self: pytest.fail("invalid update persisted"))
+    monkeypatch.setattr(container, "reload", lambda: pytest.fail("invalid update applied"))
     with pytest.raises(RequestValidationError) as exc:
-        api_post_config_current("app", config, reload=True)
+        api_post_config_current("app", config)
     error = exc.value.errors()[0]
     assert error["loc"] == ("actions", "image", 0, "processing", "img_background_file")
     assert error["ctx"]["depends_on"] == (("actions", "image", 0, "processing", "img_background_enable"),)

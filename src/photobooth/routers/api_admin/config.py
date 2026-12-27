@@ -1,4 +1,3 @@
-import logging
 from typing import Any
 
 from fastapi import APIRouter
@@ -9,7 +8,6 @@ from ...container import container
 from ...services.config.action_ids import ACTION_SOURCES
 from ...services.config.translation import translate_message
 
-logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/config", tags=["admin", "config"])
 
 
@@ -25,7 +23,9 @@ def api_get_config_labels(lang: str | None = None):
 
 @router.delete("/{configurable}")
 def api_reset_config(configurable: str):
+    """Reset the configuration to the defaults and reload all services to apply them."""
     container.config_service.reset(configurable)
+    container.reload()
 
 
 @router.get("/{configurable}/schema")
@@ -39,9 +39,9 @@ def api_get_config_current_active(configurable: str):
 
 
 @router.patch("/{configurable}")
-def api_post_config_current(configurable: str, updated_config: dict[str, Any], reload: bool = False, lang: str | None = None):
+def api_post_config_current(configurable: str, updated_config: dict[str, Any], lang: str | None = None):
     """Update the configuration for appconfig (configurable=app) or a plugin (example configurable="photobooth.plugins.gpio_lights")
-    The configuration is persisted also after update.
+    The configuration is persisted also after update, then all services are reloaded to apply it, which may take some time.
     updated_config is a generic type valid to receive json objects instead of a pydantic model because depending on the configurable
     the model is different.
 
@@ -88,6 +88,4 @@ def api_post_config_current(configurable: str, updated_config: dict[str, Any], r
             error["msg"] = translate_message(error["msg"], lang)
         raise RequestValidationError(errors) from exc
 
-    if reload:
-        logger.info("reload parameter is set, so all registered services are reloaded now. This may take some time...")
-        container.reload()
+    container.reload()
