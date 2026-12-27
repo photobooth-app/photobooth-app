@@ -324,13 +324,19 @@ class DigicamcontrolDriver(CameraDriver):
                 break
             time.sleep(self.POLL_INTERVAL)
 
-        if any(folder.iterdir()):
+        files = list(folder.iterdir())  # listed once, a file may arrive any moment
+        if any(map(self._is_jpeg, files)):  # it may have arrived just now, after "lastcaptured" was asked
+            raise CaptureFailed(f"digiCamControl had not finished storing the photo within {self.PHOTO_TIMEOUT}s")
+        if files:
             raise CaptureFailed("no jpeg captured, shooting in raw-only mode?")
         raise CaptureFailed(f"digiCamControl stored no photo within {self.PHOTO_TIMEOUT}s")
 
     @staticmethod
-    def _jpeg_in(folder: Path) -> Path | None:
-        return next((file for file in folder.glob("*") if file.suffix.lower() in (".jpg", ".jpeg")), None)
+    def _is_jpeg(file: Path) -> bool:
+        return file.suffix.lower() in (".jpg", ".jpeg")
+
+    def _jpeg_in(self, folder: Path) -> Path | None:
+        return next(filter(self._is_jpeg, folder.glob("*")), None)
 
     @staticmethod
     def _read(file: Path) -> bytes:

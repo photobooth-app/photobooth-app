@@ -279,6 +279,15 @@ def test_missing_jpeg_is_told(fake: FakeDigicamcontrol, files: list[tuple[str, b
         driver.capture_still(0)
 
 
+def test_jpeg_still_being_stored_is_not_taken_for_raw_only(fake: FakeDigicamcontrol):
+    fake.tells_last_captured = False  # the file is there, but digiCamControl is not done with it
+    driver = _opened(fake)
+    driver.PHOTO_TIMEOUT = 0.5
+
+    with pytest.raises(CaptureFailed, match="not finished storing"):
+        driver.capture_still(0)
+
+
 @pytest.mark.parametrize(
     ("names", "transfer_time", "message"),
     [
@@ -355,6 +364,7 @@ def test_photo_without_camera_connects_again(fake: FakeDigicamcontrol):
 
         fake.cameras = ["1234567"]
         assert wait_until(session.is_running)
+        driver.PHOTO_TIMEOUT = 5.0  # it was short for the photo that cannot arrive only
         loop.run(session.capture_still(None), timeout=20).unlink()
 
 

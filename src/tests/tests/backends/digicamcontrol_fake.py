@@ -41,6 +41,7 @@ class FakeDigicamcontrol:
         self.capture_error = ""
         self.files = [("DSC_0001.JPG", jpeg("green", (640, 480)))]  # stored in this order for each photo
         self.transfer_time = 0.05  # for each file
+        self.tells_last_captured = True  # False: the file is stored, but "lastcaptured" stays "-"
         self.live_view_survives_photo = True
         self.window_command_time = 0.0
 
@@ -134,4 +135,5 @@ class FakeDigicamcontrol:
             folder = self.folder
             folder.mkdir(exist_ok=True)
             (folder / name).write_bytes(data)
-            self.last_captured = name
+            if self.tells_last_captured:
+                self.last_captured = name

@@ -25,27 +25,33 @@ def test_cpu_percent_thread_ends_on_quick_restart():
         service.stop()
 
 
+# the two tests of the timer callback use a service of their own: the one of the container may have been started by an earlier
+# test, and then its timer calls the callback as well.
+
+
 def test_interval_timer_skips_when_no_sse_clients(monkeypatch: pytest.MonkeyPatch):
+    service = information_module.InformationService(MagicMock())
     gather_mock = MagicMock()
-    monkeypatch.setattr(container.information_service, "get_interval_inforecord", gather_mock)
+    monkeypatch.setattr(service, "get_interval_inforecord", gather_mock)
     monkeypatch.setattr(sse_service, "has_clients", lambda: False)
 
-    container.information_service._on_stats_interval_timer()
+    service._on_stats_interval_timer()
 
     gather_mock.assert_not_called()
 
 
 def test_interval_timer_emits_when_sse_clients_connected(monkeypatch: pytest.MonkeyPatch):
+    service = information_module.InformationService(MagicMock())
     sentinel = object()
     gather_mock = MagicMock(return_value=sentinel)
     dispatch_mock = MagicMock()
-    monkeypatch.setattr(container.information_service, "get_interval_inforecord", gather_mock)
+    monkeypatch.setattr(service, "get_interval_inforecord", gather_mock)
 
     client = Client(Request({"type": "http"}), asyncio.Queue())
     sse_service.setup_client(client)
     try:
         monkeypatch.setattr(sse_service, "dispatch_event", dispatch_mock)
-        container.information_service._on_stats_interval_timer()
+        service._on_stats_interval_timer()
     finally:
         monkeypatch.undo()
         sse_service.remove_client(client)

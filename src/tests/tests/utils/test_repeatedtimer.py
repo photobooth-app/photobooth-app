@@ -3,6 +3,10 @@ import time
 
 from photobooth.utils.repeatedtimer import RepeatedTimer
 
+# Only so a broken timer cannot hang the tests, the waits return as soon as the callback ran. Not the time a tick takes:
+# on a busy runner a single logger.exception() of the timer thread took more than a second.
+HANG_GUARD = 10
+
 
 def test_repeated_timer_does_not_overlap_slow_callbacks():
     in_flight = 0
@@ -26,7 +30,7 @@ def test_repeated_timer_does_not_overlap_slow_callbacks():
     timer = RepeatedTimer(0.02, slow_cb)
     timer.start()
     try:
-        assert done.wait(timeout=2)
+        assert done.wait(timeout=HANG_GUARD)
     finally:
         timer.stop()
 
@@ -46,7 +50,7 @@ def test_repeated_timer_stop_prevents_zombie_ticks_and_allows_restart():
 
     timer = RepeatedTimer(0.02, cb)
     timer.start()
-    assert started_cb.wait(timeout=1)
+    assert started_cb.wait(timeout=HANG_GUARD)
 
     # Stop while callback is executing; stop() waits for it and no further ticks occur
     timer.stop()
@@ -59,7 +63,7 @@ def test_repeated_timer_stop_prevents_zombie_ticks_and_allows_restart():
     timer.function = restarted.set
     timer.start()
     try:
-        assert restarted.wait(timeout=1)
+        assert restarted.wait(timeout=HANG_GUARD)
     finally:
         timer.stop()
 
@@ -78,7 +82,7 @@ def test_repeated_timer_continues_after_callback_exception():
     timer = RepeatedTimer(0.02, flaky_cb)
     timer.start()
     try:
-        assert recovered.wait(timeout=1)
+        assert recovered.wait(timeout=HANG_GUARD)
     finally:
         timer.stop()
 
