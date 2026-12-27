@@ -3,6 +3,7 @@ import io
 import logging
 import sys
 from collections.abc import Generator
+from fractions import Fraction
 from types import SimpleNamespace
 from typing import Literal
 from unittest.mock import MagicMock
@@ -56,6 +57,24 @@ def test_directshow_buffer_is_enlarged(platform: str, size: str | None, monkeypa
     monkeypatch.setattr(webcampyav.sys, "platform", platform)
 
     assert WebcamPyavDriver(GroupCameraPyav())._options().get("rtbufsize") == size
+
+
+@pytest.mark.parametrize("offset", [0.165, 2.5])  # both seen on one machine
+def test_windows_device_time_is_put_on_the_clock_of_the_app(offset: float, monkeypatch: pytest.MonkeyPatch):
+    captured = [100.0, 100.1, 100.2, 100.3, 100.4, 100.5]
+    read = [100.0, 100.1, 100.2, 100.55, 100.55, 100.55]  # the reader stalled, three pictures waited in the buffer
+    now = [0.0]
+    monkeypatch.setattr(webcampyav.sys, "platform", "win32")
+    monkeypatch.setattr(webcampyav.time, "monotonic", lambda: now[0])
+    driver = WebcamPyavDriver(GroupCameraPyav())
+
+    timestamps = []
+    for capture_time, read_time in zip(captured, read, strict=True):
+        now[0] = read_time
+        packet = MagicMock(pts=round((capture_time - offset) * 10_000_000), time_base=Fraction(1, 10_000_000))
+        timestamps.append(driver._timestamp(packet))
+
+    assert timestamps == pytest.approx(captured)
 
 
 class _FakeInput:

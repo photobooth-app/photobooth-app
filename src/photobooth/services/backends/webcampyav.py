@@ -5,6 +5,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from collections.abc import Generator
 from dataclasses import dataclass, replace
 from typing import cast
@@ -224,6 +225,8 @@ class WebcamPyavDriver(CameraDriver):
         self._stream: av.VideoStream | None = None
         self._demuxer: Generator[av.Packet] | None = None
         self._format: StreamFormat | None = None
+        # time.monotonic() minus the device time of the last few seconds of pictures, used on Windows
+        self._clock_offsets: deque[float] = deque(maxlen=150)
 
         # for debugging purposes output some information about underlying libs
         self._version_codec_info()
@@ -283,12 +286,18 @@ class WebcamPyavDriver(CameraDriver):
 
         return PyavRawStillPicture(bytes(packet), self._format, self._timestamp(packet))
 
-    @staticmethod
-    def _timestamp(packet: av.Packet) -> float:
+    def _timestamp(self, packet: av.Packet) -> float:
         if packet.pts is None or packet.time_base is None:
             return time.monotonic()
 
-        return device_timestamp(float(packet.pts * packet.time_base))
+        seconds = float(packet.pts * packet.time_base)
+        if sys.platform == "win32":
+            # DirectShow counts from a zero of its own, which may be anywhere near that of time.monotonic().
+            # A picture that did not wait in the buffer tells the offset between the two best.
+            self._clock_offsets.append(time.monotonic() - seconds)
+            seconds += min(self._clock_offsets)
+
+        return device_timestamp(seconds)
 
     def _options(self) -> dict[str, str]:
         options = {
@@ -365,6 +374,7 @@ class WebcamPyavDriver(CameraDriver):
         logger.info(f"color_range: {ColorRange(self._format.color_range).name} (Range JPEG=full, MPEG=limited)")
         logger.info(f"livestream resolution: {preview_w}x{preview_h}")
 
+        self._clock_offsets.clear()  # a new stream may count from another zero
         self._demuxer = self._demux()
         self._next_packet()  # some cameras send garbage right after opening (here Insta360 Link 2C Pro)
 
