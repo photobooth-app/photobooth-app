@@ -127,7 +127,8 @@ class AudioTrack:
         self._microphone = microphone
         self._since = since
         self._written = 0  # samples
-        self._stream = container.add_stream("aac", rate=microphone.rate, layout="mono")
+        # AAC goes up to 96 kHz only, the encoder converts what a faster microphone delivers
+        self._stream = container.add_stream("aac", rate=Microphone.RATE, layout="mono")
         self._stream.codec_context.bit_rate = self.BIT_RATE
         self.has_audio = False  # digital silence does not count: a muted microphone or a missing permission
 

@@ -137,14 +137,17 @@ def test_microphone_that_stops_delivering_is_filled_with_silence(sounddevice: Fa
     assert audio_of(path)[0] == pytest.approx(video_duration_of(path), abs=0.1)
 
 
-def test_other_sample_rate_if_the_microphone_refuses_48000(sounddevice: FakeSounddevice, jpeg: bytes):
-    sounddevice.supported_rates = {44100}
+@pytest.mark.parametrize("rate", [44100, 192000])  # AAC goes up to 96000 only
+def test_other_sample_rate_if_the_microphone_refuses_48000(sounddevice: FakeSounddevice, jpeg: bytes, rate: int):
+    sounddevice.supported_rates = {rate}
+    sounddevice.default_rate = rate
 
     path, has_audio = record(SoftwareVideoRecorder(Camera(jpeg).next_frame, "MockCamera"), 0.3, with_audio=True)
 
     assert has_audio is True
+    assert audio_of(path)[0] == pytest.approx(video_duration_of(path), abs=0.1)
     with av.open(path) as container:
-        assert container.streams.audio[0].codec_context.sample_rate == 44100
+        assert container.streams.audio[0].codec_context.sample_rate == 48000
 
 
 def assert_silent_video(path: Path, has_audio: bool):

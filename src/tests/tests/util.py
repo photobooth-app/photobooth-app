@@ -220,6 +220,7 @@ class FakeSounddevice:
         self.tone_from = 0.0  # silence before this time, clock of time.monotonic()
         self.delivers = True
         self.supported_rates = {48000}
+        self.default_rate = 44100
         self.server_runs = True
         self.streams: list[_FakeInputStream] = []
         self._initialized = 1  # by the import
@@ -235,7 +236,7 @@ class FakeSounddevice:
         self._initialized += 1
 
     def query_devices(self, kind=None):
-        return {"default_samplerate": 44100.0}
+        return {"default_samplerate": float(self.default_rate)}
 
     def InputStream(self, samplerate, channels, dtype, callback):
         if samplerate not in self.supported_rates:
