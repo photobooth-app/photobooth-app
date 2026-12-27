@@ -46,7 +46,7 @@ def test_sse_stream1(client: TestClient, monkeypatch: pytest.MonkeyPatch):
             if line.startswith("id:"):
                 UUID(line[len("id:") :].strip())
             if line.startswith("retry:"):
-                assert line[len("retry:") :].strip() == "10000"
+                assert line[len("retry:") :].strip() == "2000"
             if line.startswith("event:"):
                 event = line[len("event:") :].lstrip()
 
@@ -114,7 +114,7 @@ async def test_sse_disconnect_and_reconnect(monkeypatch: pytest.MonkeyPatch):
         await asyncio.wait_for(app(scope, receive, send), timeout=3)
 
         assert chunks and b"data: {}\n" in chunks[0]
-        assert b"retry: 10000\n" in chunks[0]
+        assert b"retry: 2000\n" in chunks[0]
         assert not sse_service._clients
 
     await connect_and_disconnect()
@@ -136,9 +136,12 @@ async def test_sse_shutdown():
 def test_sse_openapi_models():
     schema = app.openapi()
     response = schema["paths"]["/api/sse"]["get"]["responses"]["200"]["content"]["text/event-stream"]
-    assert len(response["schema"]["anyOf"]) == 9
-    for model in response["schema"]["anyOf"]:
-        assert model["$ref"].split("/")[-1] in schema["components"]["schemas"]
+    models = [model["$ref"].split("/")[-1] for model in response["schema"]["anyOf"]]
+    assert len(models) == 7
+    assert all(model in schema["components"]["schemas"] for model in models)
+    # DbInsert, DbUpdate and DbRemove transmit the bare item, so the item is documented instead of the event classes.
+    assert "MediaitemPublic" in models
+    assert not {"SseEventDbInsert", "SseEventDbUpdate", "SseEventDbRemove"} & set(models)
 
 
 def test_sse_module_importable_standalone():

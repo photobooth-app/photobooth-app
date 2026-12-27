@@ -270,7 +270,7 @@ class SseService:
                 id=str(uuid.uuid4()),
                 event=event_name,
                 raw_data=raw_data,
-                retry=10000,
+                retry=2000,
             )
 
             if target.loop is not None and target.loop is not running_loop:

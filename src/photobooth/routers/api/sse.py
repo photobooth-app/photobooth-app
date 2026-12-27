@@ -7,13 +7,11 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.sse import EventSourceResponse, ServerSentEvent
 
 from ...container import container
+from ...database.schemas import MediaitemPublic
 from ...services.sse import sse_service
 from ...services.sse.sse_ import (
     Client,
     SseEventDbClear,
-    SseEventDbInsert,
-    SseEventDbRemove,
-    SseEventDbUpdate,
     SseEventIntervalInformationRecord,
     SseEventLogRecord,
     SseEventOnetimeInformationRecord,
@@ -24,17 +22,16 @@ from ...services.sse.sse_ import (
 router = APIRouter(tags=["home"])
 
 
+# The data each event transmits, used to include it in the api doc for the typescript type generator of the client.
 SseEventModel = (
     SseEventTranslateableFrontendNotification
     | SseEventProcessStateinfo
-    | SseEventDbInsert
-    | SseEventDbUpdate
-    | SseEventDbRemove
+    | MediaitemPublic  # DbInsert, DbUpdate and DbRemove transmit the item itself
     | SseEventDbClear
     | SseEventLogRecord
     | SseEventOnetimeInformationRecord
     | SseEventIntervalInformationRecord
-)  # used to include in the api doc for typescript-opentype generator use in client.
+)
 
 
 async def _subscribe_client(request: Request) -> AsyncIterator[Client]:
