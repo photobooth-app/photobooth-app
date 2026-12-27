@@ -51,6 +51,13 @@ class _Packet:
         return self.data
 
 
+@pytest.mark.parametrize("platform,size", [("win32", "16M"), ("linux", None)])
+def test_directshow_buffer_is_enlarged(platform: str, size: str | None, monkeypatch: pytest.MonkeyPatch):
+    monkeypatch.setattr(webcampyav.sys, "platform", platform)
+
+    assert WebcamPyavDriver(GroupCameraPyav())._options().get("rtbufsize") == size
+
+
 class _FakeInput:
     """what av.open returns"""
 
@@ -418,7 +425,7 @@ def test_pixel_format_is_requested(
     options = WebcamPyavDriver(GroupCameraPyav(pixel_format=pixel_format))._options()
 
     assert options.get(option) == value
-    assert set(options) <= {"video_size", option}
+    assert set(options) <= {"video_size", "rtbufsize", option}
 
 
 @pytest.mark.parametrize(

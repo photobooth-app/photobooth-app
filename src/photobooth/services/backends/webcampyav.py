@@ -305,6 +305,8 @@ class WebcamPyavDriver(CameraDriver):
             # that has the resolution and framerate asked for, which may be MJPEG.
             if self._config.pixel_format not in ("auto", "mjpeg"):
                 options["pixel_format"] = self._config.pixel_format
+            # the default of 3 MB is smaller than one 1080p yuyv422 picture, so every short stall logs "frame dropped"
+            options["rtbufsize"] = "16M"
         else:
             if self._config.pixel_format == "auto":
                 options["input_format"] = "mjpeg"
