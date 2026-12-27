@@ -66,6 +66,9 @@ class GpioLights(BasePlugin[GpioLightsConfig]):
 
     def init_io(self):
         for cfg_gpio_light in self._config.gpio_lights:
+            if not cfg_gpio_light.enable:
+                continue
+
             self._digital_output_devices.append(
                 AppDigitalOutputDevice(
                     cfg_gpio_light.events,

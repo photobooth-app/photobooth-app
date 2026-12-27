@@ -4,15 +4,34 @@ from typing import cast
 from unittest.mock import patch
 
 import pytest
+from gpiozero import Device
 from gpiozero.pins.mock import MockPin
 
 from photobooth.appconfig import appconfig
 from photobooth.container import Container, container
+from photobooth.plugins.gpio_lights.config import GpioLight
 from photobooth.plugins.gpio_lights.gpio_lights import GpioLights
 
 from ..util import get_impl_func_for_plugin
 
 logger = logging.getLogger(name=None)
+
+
+def test_disabled_light_leaves_pin_unused():
+    plugin = GpioLights()
+    plugin._config.enabled = True
+    plugin._config.gpio_lights = [
+        GpioLight(enable=False, gpio_pin=5, events=["on@start"]),
+        GpioLight(enable=True, gpio_pin=6, active_high=True, events=["on@start"]),
+    ]
+
+    try:
+        plugin.start()
+        assert Device.pin_factory.pin(5).function == "input"
+        assert Device.pin_factory.pin(6).function == "output"
+        assert Device.pin_factory.pin(6).state
+    finally:
+        plugin.stop()
 
 
 # need fixture on module scope otherwise tests fail because GPIO lib gets messed up
