@@ -627,7 +627,7 @@ class GroupActions(BaseModel):
                     video_duration=5,
                     boomerang=True,
                     boomerang_speed=2,
-                    video_framerate=15,
+                    video_framerate=12,
                 ),
                 name="Boomerang",
                 id=action_ids.VIDEO,
