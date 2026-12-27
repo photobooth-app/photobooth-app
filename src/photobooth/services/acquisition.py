@@ -277,8 +277,12 @@ class AcquisitionService(BaseService):
         pluggy_pm.hook.acq_before_get_video()
 
         delay = appconfig.cameras.audio_delay if audio_delay is None else audio_delay
-        file = self._recorder.start_recording(video_framerate, with_audio, delay / 1000)
-        return file
+        try:
+            return self._recorder.start_recording(video_framerate, with_audio, delay / 1000)
+        except Exception:
+            # no video, so no stop_recording() that would set the wled to standby again
+            pluggy_pm.hook.acq_after_shot()
+            raise
 
     def stop_recording(self) -> bool:
         """returns True if the video has audio"""

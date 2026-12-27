@@ -10,6 +10,7 @@ import pytest
 from PIL import Image
 
 from photobooth.appconfig import appconfig
+from photobooth.plugins import pm as pluggy_pm
 from photobooth.services.acquisition import AcquisitionService
 from photobooth.services.camera.base import Camera, CameraStats
 from photobooth.services.camera.session import CameraSession
@@ -74,6 +75,18 @@ def test_getvideo(_acqs: AcquisitionService):
 
     logger.info(f"video stored to file {videopath}")
     assert videopath and videopath.is_file()
+
+
+def test_failed_video_start_sets_the_lights_back(_acqs: AcquisitionService):
+    """without a video there is no stop_recording(), which sends acq_after_shot otherwise"""
+    with (
+        patch.object(_acqs._recorder, "start_recording", side_effect=RuntimeError("no picture")),
+        patch.object(pluggy_pm.hook, "acq_after_shot") as after_shot,
+        pytest.raises(RuntimeError, match="no picture"),
+    ):
+        _acqs.start_recording()
+
+    after_shot.assert_called_once_with()
 
 
 def test_simulated_init_exceptions(_acqs: AcquisitionService):
