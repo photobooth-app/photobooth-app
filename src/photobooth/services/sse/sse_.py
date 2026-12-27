@@ -109,6 +109,19 @@ class SseEventDbRemove(SseEventBase):
         return self.mediaitem.model_dump_json()
 
 
+class SseEventDbClear(SseEventBase):
+    """all mediaitems were deleted at once, clients shall reload their collection"""
+
+    @property
+    def event(self) -> str:
+        return "DbClear"
+
+    @property
+    def data(self) -> str:
+        # browsers drop events without data
+        return json.dumps({})
+
+
 class SseEventLogRecord(SseEventBase):
     """basic class for sse events"""
 

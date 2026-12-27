@@ -136,7 +136,7 @@ async def test_sse_shutdown():
 def test_sse_openapi_models():
     schema = app.openapi()
     response = schema["paths"]["/api/sse"]["get"]["responses"]["200"]["content"]["text/event-stream"]
-    assert len(response["schema"]["anyOf"]) == 8
+    assert len(response["schema"]["anyOf"]) == 9
     for model in response["schema"]["anyOf"]:
         assert model["$ref"].split("/")[-1] in schema["components"]["schemas"]
 

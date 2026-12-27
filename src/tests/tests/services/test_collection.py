@@ -168,10 +168,10 @@ def test_on_start_maintain_removes_orphaned_cached_items(cs: MediacollectionServ
 
 def test_clear_all_notifies_plugins_and_sse_and_preserves_tmp(cs: MediacollectionService):
     from photobooth import TMP_PATH
-    from photobooth.services.sse.sse_ import SseEventDbRemove
 
     item = dummy_mediaitem()
     cs.add_item(item)
+    cs.add_item(dummy_mediaitem())
     tmp_sentinel = Path(TMP_PATH, f"keep_me_{uuid4().hex}.tmp")
     tmp_sentinel.write_bytes(b"in-flight")
 
@@ -188,8 +188,9 @@ def test_clear_all_notifies_plugins_and_sse_and_preserves_tmp(cs: Mediacollectio
         assert item.processed in files
         assert item.captured_original in files
         assert None not in files
-        removed_ids = [call.args[0].mediaitem.id for call in mock_sse.call_args_list if isinstance(call.args[0], SseEventDbRemove)]
-        assert item.id in removed_ids
+        # a single event regardless of the number of items, otherwise the clients' queues overflow
+        db_events = [call.args[0].event for call in mock_sse.call_args_list if call.args[0].event.startswith("Db")]
+        assert db_events == ["DbClear"]
     finally:
         tmp_sentinel.unlink(missing_ok=True)
 

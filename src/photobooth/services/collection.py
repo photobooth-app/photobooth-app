@@ -20,7 +20,7 @@ from .mediacollection.cache import Cache
 from .mediacollection.database import Database
 from .mediacollection.files import Files
 from .sse import sse_service
-from .sse.sse_ import SseEventDbInsert, SseEventDbRemove, SseEventDbUpdate
+from .sse.sse_ import SseEventDbClear, SseEventDbInsert, SseEventDbRemove, SseEventDbUpdate
 
 logger = logging.getLogger(__name__)
 
@@ -113,8 +113,8 @@ class MediacollectionService(BaseService):
 
         if existing_items:
             pluggy_pm.hook.collection_files_deleted(files=[file for item in existing_items for file in _media_files(item)])
-            for item in existing_items:
-                sse_service.dispatch_event(SseEventDbRemove(mediaitem=MediaitemPublic.model_validate(item)))
+            # one event for all, because one per item would overflow the clients' queues.
+            sse_service.dispatch_event(SseEventDbClear())
 
     def count(self) -> int:
         return self.db.count()

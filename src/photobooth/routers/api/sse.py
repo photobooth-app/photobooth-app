@@ -10,6 +10,7 @@ from ...container import container
 from ...services.sse import sse_service
 from ...services.sse.sse_ import (
     Client,
+    SseEventDbClear,
     SseEventDbInsert,
     SseEventDbRemove,
     SseEventDbUpdate,
@@ -29,6 +30,7 @@ SseEventModel = (
     | SseEventDbInsert
     | SseEventDbUpdate
     | SseEventDbRemove
+    | SseEventDbClear
     | SseEventLogRecord
     | SseEventOnetimeInformationRecord
     | SseEventIntervalInformationRecord
