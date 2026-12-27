@@ -43,6 +43,8 @@ class PrioritizedJob:
 
 
 class ThreadedImmediateSyncPipeline:
+    HISTORY_LIMIT = 100
+
     def __init__(self, rclone: RcloneApi, remotes: list[RemoteConfig], max_concurrency: int = 2, max_retries: int = 3, retry_delay: float = 5.0):
         self.rclone = rclone
         self.remotes = remotes
@@ -52,6 +54,9 @@ class ThreadedImmediateSyncPipeline:
         self.queue: PriorityQueue[PrioritizedJob] = PriorityQueue()
 
         self.results: dict[int, JobResult] = {}
+        self._completed: deque[int] = deque()
+        self._finished = 0
+        self._failed = 0
         self._job_counter = itertools.count()
         self._by_destination: dict[tuple[str, str], deque[PrioritizedJob]] = {}
 
@@ -78,7 +83,10 @@ class ThreadedImmediateSyncPipeline:
 
     def reset(self):
         with self._lock:
-            self.results.clear()
+            for job_id in self._completed:
+                del self.results[job_id]
+            self._completed.clear()
+            self._finished = self._failed = 0
 
     # --------------------------------------------------------
     # Stats
@@ -88,8 +96,8 @@ class ThreadedImmediateSyncPipeline:
             return PipelineStats(
                 pending=sum(1 for r in self.results.values() if r.status == JobStatus.PENDING),
                 transferring=sum(1 for r in self.results.values() if r.status == JobStatus.TRANSFERRING),
-                finished=sum(1 for r in self.results.values() if r.status == JobStatus.FINISHED),
-                failed=sum(1 for r in self.results.values() if r.status == JobStatus.FAILED),
+                finished=self._finished,
+                failed=self._failed,
             )
 
     # --------------------------------------------------------
@@ -182,9 +190,6 @@ class ThreadedImmediateSyncPipeline:
                     else:
                         raise RuntimeError(f"Unsupported operation type: {type(op)!r}")
 
-                    with self._lock:
-                        self.results[job.job_id] = JobResult(JobStatus.FINISHED, attempts, None)
-
                     logger.debug(f"immediate sync finished: {job}")
 
                     success = True
@@ -201,8 +206,17 @@ class ThreadedImmediateSyncPipeline:
                     self._stop_event.wait(self.retry_delay + random.uniform(0, 0.5))
 
             with self._lock:
-                if not success:
+                if success:
+                    self._finished += 1
+                    self.results[job.job_id] = JobResult(JobStatus.FINISHED, attempts, None)
+                else:
+                    self._failed += 1
                     self.results[job.job_id] = JobResult(JobStatus.FAILED, attempts, last_error or "max retries exceeded")
+
+                # Evict in completion order so a slow transfer never loses its state.
+                self._completed.append(job.job_id)
+                if len(self._completed) > self.HISTORY_LIMIT:
+                    del self.results[self._completed.popleft()]
 
                 destination = (job.operation.dst_fs, job.operation.dst_remote)
                 jobs = self._by_destination[destination]

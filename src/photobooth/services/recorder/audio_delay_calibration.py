@@ -44,8 +44,8 @@ class AudioDelayMeasurement(BaseModel):
 
 def record_and_measure(acquisition_service: AcquisitionService) -> AudioDelayMeasurement:
     """Record a video the way the video action does, but without delaying the audio, and analyse it. Blocks."""
-    acquisition_service.thrill_video(with_audio=True)
     try:
+        acquisition_service.thrill_video(with_audio=True)
         time.sleep(1.0)  # camera and microphone wake up, as they do during a countdown
         file = acquisition_service.start_recording(video_framerate=RECORD_FRAMERATE, with_audio=True, audio_delay=0)
     except Exception:

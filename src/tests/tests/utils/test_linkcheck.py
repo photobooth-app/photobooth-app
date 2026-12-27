@@ -49,3 +49,18 @@ def test_filter_keeps_order_and_removes_dead(httpserver: HTTPServer):
     urls = ["http://127.0.0.1:1/", httpserver.url_for("/a"), httpserver.url_for("/b")]
 
     assert linkcheck.filter_reachable(urls, timeout=1) == urls[1:]
+
+
+def test_cache_expires_and_is_bounded(monkeypatch):
+    from types import SimpleNamespace
+
+    clock = SimpleNamespace(monotonic=lambda: 0)
+    monkeypatch.setattr(linkcheck, "time", clock)
+    monkeypatch.setattr(linkcheck, "_CACHE_LIMIT", 2)
+    monkeypatch.setattr(linkcheck, "_check_url", lambda url, timeout: True)
+    for i in range(3):
+        assert linkcheck.is_reachable(f"https://example.invalid/{i}")
+    assert len(linkcheck._cache) == 2
+    clock.monotonic = lambda: 60
+    assert linkcheck.is_reachable("https://example.invalid/new")
+    assert list(linkcheck._cache) == ["https://example.invalid/new"]

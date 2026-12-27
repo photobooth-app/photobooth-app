@@ -104,10 +104,10 @@ class BoomerangStep(PipelineStep):
         if self.boomerang_speed <= 0:
             raise ValueError("boomerang_speed must be greater than 0")
 
-        def encode_frame(f: av.VideoFrame, pts: int, offset_ts: int) -> None:
+        def encode_frame(f: av.VideoFrame, pts: int) -> None:
             fc = self._clone_frame(f)
-            fc.pts = pts + offset_ts
-            fc.dts = pts + offset_ts  # dts is derived from pts by pyav/ffmpeg usually, but we keep it safe...
+            fc.pts = pts
+            fc.dts = pts  # dts is derived from pts by pyav/ffmpeg usually, but we keep it safe...
 
             for packet in out_stream.encode(fc):
                 output.mux(packet)
@@ -154,29 +154,22 @@ class BoomerangStep(PipelineStep):
                 if len(frames) < 3:
                     raise RuntimeError("Video too short for boomerang")
 
-                frames_pts: list[int] = [frame.pts if frame.pts is not None else i * frame_duration_ts for i, frame in enumerate(frames)]
-                in_stream_duration = in_stream.duration
-                if not in_stream_duration:
-                    in_stream_duration = (frames_pts[-1] - frames_pts[0]) + frame_duration_ts
+                # Keep actual capture intervals, including stalls. Only estimate missing timestamps.
+                frames_pts: list[int] = []
+                for frame in frames:
+                    pts = frame.pts
+                    if pts is None or (frames_pts and pts <= frames_pts[-1]):
+                        pts = frames_pts[-1] + frame_duration_ts if frames_pts else 0
+                    frames_pts.append(pts)
+                    encode_frame(frame, pts)
 
-                # --- PASS 2: encode forward + reversed ---
-                # forward: full video
-                for i, f in enumerate(frames):
-                    encode_frame(f, frames_pts[i], 0)
-
-                # reverse: trimmed (no first, no last) #TODO: maybe not an option in the future...
-                if self.drop_first_last:
-                    middle_frames: list[av.VideoFrame] = frames[1:-1]
-                    middle_pts = frames_pts[1:-1]
-                    # subtract 1 frame duration to account for the removed frame if drop_first_last is True
-                    offset_ts = in_stream_duration - frame_duration_ts
-                else:
-                    middle_frames = frames
-                    middle_pts = frames_pts
-                    offset_ts = in_stream_duration
-
-                for i, f in enumerate(reversed(middle_frames)):
-                    encode_frame(f, middle_pts[i], offset_ts)
+                # Mirror timestamps around the last picture. An average frame interval
+                # can put the first reversed picture before the end of a variable-rate take.
+                last = frames_pts[-1]
+                trim = int(self.drop_first_last)
+                hold = 0 if trim else (frames[-1].duration or frame_duration_ts)
+                for i in range(len(frames) - 1 - trim, trim - 1, -1):
+                    encode_frame(frames[i], last + hold + (last - frames_pts[i]))
 
                 # flush encoder
                 for packet in out_stream.encode(None):

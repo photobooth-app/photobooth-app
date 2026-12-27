@@ -12,6 +12,7 @@ logger = logging.getLogger(__name__)
 
 _CACHE_TTL_OK = 30.0  # seconds a successful check is trusted
 _CACHE_TTL_FAIL = 5.0  # a failed check is repeated soon, so a server coming back is noticed quickly
+_CACHE_LIMIT = 256
 _cache: dict[str, tuple[bool, float]] = {}
 _cache_lock = Lock()
 
@@ -51,6 +52,11 @@ def is_reachable(url: str, timeout: float = 2.0) -> bool:
 
     ok = _check_url(target, timeout)
     with _cache_lock:
+        now = time.monotonic()
+        for key in [key for key, (_, expiry) in _cache.items() if expiry <= now]:
+            del _cache[key]
+        if target not in _cache and len(_cache) >= _CACHE_LIMIT:
+            del _cache[next(iter(_cache))]
         _cache[target] = (ok, now + (_CACHE_TTL_OK if ok else _CACHE_TTL_FAIL))
     return ok
 

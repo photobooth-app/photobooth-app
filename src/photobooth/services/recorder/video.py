@@ -39,6 +39,7 @@ class SoftwareVideoRecorder:
     - is controlled externally
     """
 
+    START_TIMEOUT = 2.0
     ABORT_JOIN_TIMEOUT = 3.0  # max seconds to wait for the thread to end if the recording did not start
     STOP_JOIN_TIMEOUT = 20.0  # finishing the file takes a moment, but a call never returning must not hang the job
     MICROPHONE_TIMEOUT = 1.0  # max seconds to wait for the microphone before recording without audio
@@ -51,7 +52,6 @@ class SoftwareVideoRecorder:
         self._thread: _RecorderThread | None = None
         self._output_filepath: Path | None = None
         self._lock = Lock()
-        self._capture_started = Event()
         self._microphone: Microphone | None = None  # opened ahead of the next recording
 
     def prepare_audio(self):
@@ -95,21 +95,25 @@ class SoftwareVideoRecorder:
 
             output_filepath = Path("tmp", f"{filename_str_time()}_{self._name}_video").with_suffix(".mp4")
             self._output_filepath = output_filepath
-            self._capture_started.clear()
+            started = Event()
 
             thread = _RecorderThread(
                 name="SoftVideoRec",
                 target=self._thread_fun,
-                args=(video_framerate, output_filepath, audio_delay),
+                args=(video_framerate, output_filepath, audio_delay, started),
                 daemon=True,
             )
             thread.microphone = self._microphone_for_recording(with_audio)
+            try:
+                thread.start()
+            except Exception:
+                if thread.microphone:
+                    thread.microphone.close()
+                raise
             self._thread = thread
-            thread.start()
 
             # halt the thread requesting the recording until it actually started. this way we get more accurate duration videos.
-            started = self._capture_started.wait(timeout=2)
-            if not started:
+            if not started.wait(timeout=self.START_TIMEOUT):
                 thread.stop()
                 thread.join(timeout=self.ABORT_JOIN_TIMEOUT)
                 if thread.microphone:
@@ -117,7 +121,7 @@ class SoftwareVideoRecorder:
                 self._thread = None
                 self._output_filepath = None
                 output_filepath.unlink(missing_ok=True)
-                raise RuntimeError("the recording function did not start within timeout (2 seconds)") from thread.error
+                raise RuntimeError(f"the recording function did not start within timeout ({self.START_TIMEOUT}s)") from thread.error
 
         return output_filepath
 
@@ -125,7 +129,6 @@ class SoftwareVideoRecorder:
         """Stop and finish the video. Returns True if it has audio. Raises RecordingFailed if the video is of no use."""
         with self._lock:
             thread, self._thread = self._thread, None
-            self._capture_started.clear()
 
             if thread is None:
                 return False
@@ -182,7 +185,7 @@ class SoftwareVideoRecorder:
             return None
         return stream, sync.seq, sync.timestamp
 
-    def _thread_fun(self, video_framerate: int, output_filepath: Path, audio_delay: float):
+    def _thread_fun(self, video_framerate: int, output_filepath: Path, audio_delay: float, started: Event):
         thread = cast(_RecorderThread, current_thread())
 
         logger.info("SoftwareVideoRecorder: start")
@@ -203,7 +206,7 @@ class SoftwareVideoRecorder:
                 if thread.microphone:
                     audio = AudioTrack(container, thread.microphone, since=start_timestamp - audio_delay)
 
-                self._capture_started.set()
+                started.set()
 
                 while not thread.stopped():
                     # no picture within the timeout or a stopped camera end the recording: the video would be of no use

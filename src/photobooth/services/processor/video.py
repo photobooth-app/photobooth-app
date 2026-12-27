@@ -27,6 +27,7 @@ class JobModelVideo(JobModelBase[VideoConfigurationSet]):
         super().__init__(configuration_set, acquisition_service=acquisition_service)
 
         self._has_audio = False
+        self._recording = False
 
         # self._validate_job()
 
@@ -48,6 +49,13 @@ class JobModelVideo(JobModelBase[VideoConfigurationSet]):
         return processing.record_audio and not processing.boomerang  # audio played backwards is of no use
 
     def close(self):
+        # A failed transition may have skipped on_exit_capture.
+        if self._recording:
+            self._recording = False
+            try:
+                self._acquisition_service.stop_recording()
+            except Exception:
+                logger.exception("Could not finish interrupted video")
         self._acquisition_service.release_microphone()
 
     def on_enter_counting(self):
@@ -63,6 +71,7 @@ class JobModelVideo(JobModelBase[VideoConfigurationSet]):
             video_framerate=self._configuration_set.processing.video_framerate,
             with_audio=self.records_audio,
         )
+        self._recording = True
         captureset = CaptureSet([Capture(video_file)])
 
         # add to tmp collection
@@ -70,6 +79,7 @@ class JobModelVideo(JobModelBase[VideoConfigurationSet]):
         self._capture_sets.append(captureset)
 
     def on_exit_capture(self, event: Event | None = None):
+        self._recording = False
         aborted = event == self._status_sm.abort
 
         try:

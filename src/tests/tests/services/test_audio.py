@@ -244,3 +244,22 @@ def test_job_warns_if_audio_is_missing(monkeypatch: pytest.MonkeyPatch, has_audi
     job.on_exit_capture()
 
     assert sse.dispatch_event.call_count == warnings
+
+
+def test_interrupted_job_closes_active_recorder_once(monkeypatch):
+    service = MagicMock()
+    job = job_recording_audio(monkeypatch, True, False, service)
+    job.on_enter_capture()
+    job.close()
+    job.close()
+    service.stop_recording.assert_called_once()
+
+
+def test_calibration_releases_microphone_on_countdown_failure():
+    from photobooth.services.recorder.audio_delay_calibration import record_and_measure
+
+    service = MagicMock()
+    service.thrill_video.side_effect = RuntimeError("countdown failed")
+    with pytest.raises(RuntimeError, match="countdown failed"):
+        record_and_measure(service)
+    service.release_microphone.assert_called_once()

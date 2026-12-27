@@ -520,3 +520,18 @@ def test_regular_sync_survives_exceptions_and_continues():
     finally:
         regular_sync.stop()
         assert not regular_sync._worker.is_alive()
+
+
+def test_immediate_history_preserves_totals(monkeypatch):
+    remote = RemoteConfig(enabled=True, name="sync:", subdir="", copy_only_mode=False, shareconfig=ShareConfig())
+    pipeline = ThreadedImmediateSyncPipeline(MagicMock(), [remote], max_concurrency=0)
+    monkeypatch.setattr(pipeline, "HISTORY_LIMIT", 2)
+    for i in range(5):
+        pipeline.submit(TaskDelete(Path(f"media/{i}.jpg")))
+    monkeypatch.setattr(pipeline._stop_event, "is_set", lambda: not pipeline._by_destination)
+    pipeline._worker_loop()
+    assert len(pipeline.results) == 2
+    assert pipeline.get_stats().finished == 5
+    pipeline.reset()
+    assert pipeline.get_stats().total == 0
+    assert not pipeline.results

@@ -62,3 +62,15 @@ def test_demo_video_keeps_its_speed(framerate: int):
 
     # the 25 fps video is shown at its speed, faster framerates show every image
     assert images[-1] + 1 == pytest.approx(max(25, framerate), abs=1)
+
+
+def test_virtual_camera_reads_jpegs_on_demand(tmp_path):
+    from photobooth.services.backends.virtualcamera import FolderImageSource
+
+    path = tmp_path / "frame.jpg"
+    path.write_bytes(b"first")
+    source = FolderImageSource(tmp_path)
+    assert next(source.iter) == b"first"
+    path.write_bytes(b"second")
+    assert next(source.iter) == b"second"
+    source.close()

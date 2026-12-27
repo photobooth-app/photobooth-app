@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 
 class FolderImageSource:
     """
-    Read all JPEGs from a folder, mmap them once, and cycle endlessly.
+    Cycle over paths so only the current JPEG needs to be resident.
     """
 
     def __init__(self, folder: Path):
@@ -28,11 +28,10 @@ class FolderImageSource:
         if not self.jpeg_paths:
             raise RuntimeError(f"No JPEGs found in {folder}")
 
-        self._frames = [p.read_bytes() for p in self.jpeg_paths]
-        self.iter = cycle(self._frames)
+        self.iter = (path.read_bytes() for path in cycle(self.jpeg_paths))
 
     def close(self):
-        self._frames.clear()
+        self.iter.close()
 
 
 class VirtualCameraDriver(CameraDriver):
@@ -93,10 +92,8 @@ class VirtualCameraDriver(CameraDriver):
 
     @staticmethod
     def file_hash(path: Path) -> str:
-        h = hashlib.sha256()
-        h.update(path.read_bytes())
-
-        return h.hexdigest()
+        with path.open("rb") as file:
+            return hashlib.file_digest(file, "sha256").hexdigest()
 
     @classmethod
     def ensure_extracted(cls, asset_file: Path, asset_extracted_folder: Path):

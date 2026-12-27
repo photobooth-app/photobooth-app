@@ -40,9 +40,7 @@ def test_software_video_recorder_recovers_after_start_timeout(monkeypatch):
     # The blocked thread outlives the join, no need to wait the full time for it
     monkeypatch.setattr(recorder, "ABORT_JOIN_TIMEOUT", 0.05)
 
-    # Speed up the start wait timeout via Event.wait monkeypatch
-    orig_wait = recorder._capture_started.wait
-    monkeypatch.setattr(recorder._capture_started, "wait", lambda timeout=None: orig_wait(timeout=0.05))
+    monkeypatch.setattr(recorder, "START_TIMEOUT", 0.05)
 
     with pytest.raises(RuntimeError, match="did not start within timeout"):
         recorder.start_recording(video_framerate=15)
@@ -51,7 +49,7 @@ def test_software_video_recorder_recovers_after_start_timeout(monkeypatch):
     # Second attempt must not stay wedged with "cannot start two records at the same time!"
     jpeg = _make_jpeg_bytes((64, 48))
     source.side_effect = frame_source(lambda: jpeg)
-    monkeypatch.setattr(recorder._capture_started, "wait", orig_wait)
+    monkeypatch.setattr(recorder, "START_TIMEOUT", 2.0)
 
     out_path = recorder.start_recording(video_framerate=15)
     try:
@@ -255,3 +253,32 @@ def test_recorder_releases_startup_pictures():
     finally:
         release.set()
         recorder.stop_recording()
+
+
+def test_after_shot_failure_does_not_leave_recorder_running(monkeypatch):
+    from photobooth.services import acquisition
+
+    service = acquisition.AcquisitionService()
+    recorder = MagicMock()
+    service._recorder = recorder
+    plugins = MagicMock()
+    plugins.hook.acq_after_shot.side_effect = RuntimeError("broken plugin")
+    monkeypatch.setattr(acquisition, "pluggy_pm", plugins)
+    recorder.stop_recording.return_value = True
+    assert service.stop_recording() is True
+    recorder.stop_recording.assert_called_once()
+
+
+def test_shutdown_closes_cameras_even_when_recorder_fails():
+    from photobooth.services.acquisition import AcquisitionService
+
+    service = AcquisitionService()
+    recorder = MagicMock()
+    recorder.stop_recording.side_effect = RecordingFailed("timeout")
+    service._recorder = recorder
+    camera = MagicMock()
+    service._cameras[MagicMock()] = camera
+    service.stop()
+    recorder.release_microphone.assert_called_once()
+    recorder.stop_recording.assert_called_once()
+    camera.stop.assert_called_once()

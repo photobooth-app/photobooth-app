@@ -11,7 +11,7 @@ from typing import TypeVar, cast
 
 from ..appconfig import appconfig
 from ..plugins import pm as pluggy_pm
-from ..utils.exceptions import BackendNotRunning, CaptureFailed
+from ..utils.exceptions import BackendNotRunning, CaptureFailed, RecordingFailed
 from .backends import load_driver
 from .base import BaseService
 from .camera.base import Camera, UnavailableCamera
@@ -86,7 +86,12 @@ class AcquisitionService(BaseService):
         """stop cameras"""
         super().stop()
 
-        self.release_microphone()
+        if self._recorder:
+            self._recorder.release_microphone()
+            try:
+                self._recorder.stop_recording()
+            except RecordingFailed:
+                logger.exception("Could not finish recording during shutdown")
 
         for camera_id, camera in self._cameras.items():
             try:
@@ -279,6 +284,8 @@ class AcquisitionService(BaseService):
         """returns True if the video has audio"""
         assert self._recorder, "service needs to be started before using the recorder"
 
-        pluggy_pm.hook.acq_after_shot()
-
+        try:
+            pluggy_pm.hook.acq_after_shot()
+        except Exception:
+            logger.exception("After-shot hook failed while stopping video")
         return self._recorder.stop_recording()

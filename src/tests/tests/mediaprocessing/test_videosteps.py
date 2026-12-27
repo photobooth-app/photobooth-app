@@ -3,6 +3,8 @@ Testing Mediaprocessing collage
 """
 
 import logging
+from fractions import Fraction
+from itertools import pairwise
 from pathlib import Path
 
 import av
@@ -148,3 +150,40 @@ def test_boomerang_validates_speed_and_cleans_up_on_short_video(tmp_path: Path):
         Pipeline[VideoContext](BoomerangStep(2))(VideoContext(short_video))
     after = set(Path("tmp").glob("boomerang_*.mp4"))
     assert after == before
+
+
+@pytest.mark.parametrize("trim", [True, False])
+@pytest.mark.parametrize("speed", [0.5, 1, 2])
+def test_boomerang_mirrors_capture_intervals(tmp_path: Path, trim: bool, speed: float):
+    # The first pictures arrive at 25 fps, then the camera drops to 10 fps.
+    ticks = [4, 8, 18, 28, 38, 48, 58, 68]
+    path = tmp_path / "input.mp4"
+    with av.open(path, "w") as out:
+        stream = out.add_stream("h264", rate=25)
+        stream.codec_context.width = stream.codec_context.height = 32
+        stream.codec_context.pix_fmt = "yuv420p"
+        stream.codec_context.time_base = Fraction(1, 100)
+        stream.codec_context.max_b_frames = 0
+        for i, pts in enumerate(ticks):
+            frame = av.VideoFrame(32, 32, "yuv420p")
+            for index, plane in enumerate(frame.planes):
+                plane.update(bytes([32 + i * 20 if index == 0 else 128]) * plane.buffer_size)
+            frame.pts = pts
+            frame.time_base = stream.codec_context.time_base
+            out.mux(stream.encode(frame))
+        out.mux(stream.encode())
+
+    context = VideoContext(path)
+    Pipeline[VideoContext](BoomerangStep(speed, drop_first_last=trim))(context)
+    assert context.video_processed
+    with av.open(context.video_processed) as video:
+        frames = list(video.decode(video=0))
+        values = [round((float(f.to_ndarray(format="gray").mean()) - 19) / 23) for f in frames]
+        times = [float(f.time) for f in frames if f.time is not None]
+
+    forward = list(range(len(ticks)))
+    assert values == forward + (forward[-2:0:-1] if trim else forward[::-1])
+    intervals = [b - a for a, b in pairwise(times)]
+    expected = [4, 10, 10, 10, 10, 10, 10]
+    reverse = expected[:0:-1] if trim else [4, *reversed(expected)]
+    assert intervals == pytest.approx([dt / (100 * speed) for dt in expected + reverse], abs=0.0001)
