@@ -486,7 +486,7 @@ class GroupCameras(BaseModel):
 
     group_backends: list[GroupBackend] = Field(
         json_schema_extra=new_item_default(GroupBackend(id=_DEFAULT_ID, backend_config=GroupCameraVirtual()), exclude={"id"}),
-        default=[GroupBackend(id=_DEFAULT_ID, description="virtual camera", backend_config=GroupCameraVirtual())],
+        default=[GroupBackend(id=_DEFAULT_ID, description="Default camera", backend_config=GroupCameraVirtual())],
         description="Configure the cameras here. A single camera can serve multiple roles.",
         title="Camera Backends",
     )
