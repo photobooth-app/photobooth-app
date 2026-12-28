@@ -21,6 +21,14 @@ def get_pil_resampling(method: ImageResamplingMethod) -> Image.Resampling:
     return Image.Resampling[method.upper()]
 
 
+def draft_to_scale(image: Image.Image, factor: float):
+    """
+    Let libjpeg decode at 1/2, 1/4 or 1/8 of the size, as far as that still covers the image scaled by factor.
+    Much faster than decoding all pixels and scaling them down. No effect on other formats or on loaded images.
+    """
+    image.draft(None, (max(1, round(image.width * factor)), max(1, round(image.height * factor))))
+
+
 def resize_jpeg_pillow(
     filepath_in: Path, filepath_out: Path, scaled_min_length: int, method: Image.Resampling = Image.Resampling.BICUBIC, quality: int = 85
 ):
@@ -29,6 +37,8 @@ def resize_jpeg_pillow(
             shutil.copyfile(filepath_in, filepath_out)
             return
 
+        # thumbnail() alone drafts for twice the square box, which a 16:9 photo does not cover, so it decodes all pixels
+        draft_to_scale(image, scaled_min_length / max(image.size))
         image.thumbnail((scaled_min_length, scaled_min_length), resample=method)
         # Keep the orientation tag for the processing pipeline, like the fast path.
         image.save(filepath_out, quality=quality, exif=image.info.get("exif", b""))

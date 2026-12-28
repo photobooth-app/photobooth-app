@@ -45,6 +45,12 @@ def pillow_scale(data):
         return pillow_encode(img.resize((img.width // 2, img.height // 2), Image.Resampling.BILINEAR))
 
 
+def pillow_draft_scale(data):
+    with Image.open(io.BytesIO(data)) as img:
+        img.draft(None, (img.width // 2, img.height // 2))  # libjpeg decodes at half size, nothing left to resize
+        return pillow_encode(img)
+
+
 def cv2_scale(data):
     bgr = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
     assert bgr is not None

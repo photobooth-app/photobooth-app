@@ -45,6 +45,25 @@ def test_resize_jpeg_resampling(tmp_path, method):
         assert ImageOps.exif_transpose(image).size == (200, 300)
 
 
+def test_resize_jpeg_decodes_at_reduced_size(tmp_path):
+    source = tmp_path / "source.jpg"
+    output = tmp_path / "output.jpg"
+    source.write_bytes(get_jpeg((800, 450)).getvalue())  # 16:9, thumbnail() alone would decode all pixels
+    decoded = []
+    thumbnail = Image.Image.thumbnail
+
+    def spy(image, *args, **kwargs):
+        decoded.append(image.size)
+        thumbnail(image, *args, **kwargs)
+
+    with patch.object(Image.Image, "thumbnail", spy):
+        mr.resize(source, output, 300, resampling="bicubic")
+
+    assert decoded == [(400, 225)]
+    with Image.open(output) as image:
+        assert image.size[0] == 300
+
+
 def test_resize_jpg_force_simplejpeg(tmp_path):
     input = ASSETS_PATH / "input.jpg"
     output = tmp_path / "output.jpg"

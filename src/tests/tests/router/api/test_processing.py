@@ -125,6 +125,7 @@ def test_approval_resampling(tmp_path, method, expected):
         response = api_get_approval_image(capture.uuid, BackgroundTasks())
         Path(response.path).unlink()
         assert fit.call_args.kwargs["method"] == expected
+        assert fit.call_args.args[0].size == (200, 150)  # decoded at half size, which covers the 100x100 asked for
 
 
 def test_api_get_approval_image_cleans_temp_file_on_error(client: TestClient, tmp_path: Path):

@@ -10,7 +10,7 @@ from PIL import Image, ImageOps
 from ...appconfig import appconfig
 from ...container import container
 from ...utils.exceptions import UserInputNotRequestedError
-from ...utils.media_resizer import get_pil_resampling, resize
+from ...utils.media_resizer import draft_to_scale, get_pil_resampling, resize
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/processing", tags=["processing"])
@@ -29,9 +29,9 @@ def api_get_approval_image(capture_id: UUID, background_tasks: BackgroundTasks):
             config = appconfig.mediaprocessing
             if capture.target_height and capture.target_width:
                 with Image.open(filepath_in) as src_img:
-                    img = ImageOps.fit(
-                        src_img, (capture.target_width, capture.target_height), method=get_pil_resampling(config.display_resampling_method)
-                    )
+                    size = (capture.target_width, capture.target_height)
+                    draft_to_scale(src_img, max(size[0] / src_img.width, size[1] / src_img.height))  # still covers the size
+                    img = ImageOps.fit(src_img, size, method=get_pil_resampling(config.display_resampling_method))
                     img.save(filepath_out, quality=config.display_image_quality)
             else:
                 resize(

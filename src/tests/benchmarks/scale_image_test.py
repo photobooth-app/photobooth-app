@@ -7,20 +7,15 @@ from PIL import Image
 
 from tests import ASSETS_PATH
 
-from .jpeg import check_jpeg, cv2_scale, pillow_scale, simplejpeg_scale, turbojpeg_native_scale, turbojpeg_scale
+from .jpeg import check_jpeg, cv2_scale, pillow_draft_scale, pillow_scale, simplejpeg_scale, turbojpeg_native_scale, turbojpeg_scale
 
 
 @pytest.mark.parametrize(
     "filename,scale",
     [
-        pytest.param(filename, scale, marks=pytest.mark.benchmark(group=f"scale_{filename}_{method}"))
+        pytest.param(filename, scale, marks=pytest.mark.benchmark(group=f"scale_{filename}"))
         for filename in ("input.jpg", "input_lores.jpg")
-        for method, implementations in [
-            ("bilinear", (pillow_scale, cv2_scale)),
-            ("scaled_decode", (simplejpeg_scale, turbojpeg_scale)),
-            ("native_sampling", (turbojpeg_native_scale,)),
-        ]
-        for scale in implementations
+        for scale in (pillow_scale, pillow_draft_scale, cv2_scale, simplejpeg_scale, turbojpeg_scale, turbojpeg_native_scale)
     ],
 )
 def test_scale(benchmark, filename, scale):
