@@ -4,6 +4,8 @@ import pytest
 from PIL import Image
 from PIL.Image import Resampling
 
+from tests import ASSETS_PATH
+
 
 @pytest.mark.parametrize(
     "backend,mode",
@@ -26,7 +28,7 @@ from PIL.Image import Resampling
     ],
 )
 def test_resize(benchmark, backend, mode):
-    with Image.open("src/tests/assets/input.jpg") as source:
+    with Image.open(ASSETS_PATH / "input.jpg") as source:
         image = source.convert("RGB")
     size = (image.width // 2, image.height // 2)
     if backend == "pillow":

@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from photobooth import RECYCLE_PATH, USERDATA_PATH
 from photobooth.routers.api_admin import files
 from photobooth.routers.api_admin.files import PathListItem
+from tests import ASSETS_PATH
 
 
 @pytest.fixture(
@@ -168,7 +169,7 @@ def test_admin_files_zip_error_aborts(tmp_path: Path, monkeypatch: pytest.Monkey
 
 
 def test_admin_files_upload(client_authenticated: TestClient):
-    with open("src/tests/assets/input.jpg", "rb") as f:
+    with open(ASSETS_PATH / "input.jpg", "rb") as f:
         response = client_authenticated.post(
             "/admin/files/file/upload",
             data={"upload_target_folder": "./"},
@@ -188,7 +189,7 @@ def test_admin_files_upload_internalerror(client_authenticated: TestClient):
     error_mock.side_effect = Exception("mock error")
 
     with patch.object(shutil, "copyfileobj", error_mock):
-        with open("src/tests/assets/input.jpg", "rb") as f:
+        with open(ASSETS_PATH / "input.jpg", "rb") as f:
             response = client_authenticated.post(
                 "/admin/files/file/upload",
                 data={"upload_target_folder": "./"},
@@ -227,7 +228,7 @@ def test_admin_files_upload_fails(client_authenticated: TestClient):
     )
     assert response.status_code in (400, 422)
 
-    with open("src/tests/assets/input.jpg", "rb") as f:
+    with open(ASSETS_PATH / "input.jpg", "rb") as f:
         response = client_authenticated.post(
             "/admin/files/file/upload",
             data={"upload_target_folder": "./nonexistantfoldertouploadto_automated"},

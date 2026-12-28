@@ -26,6 +26,7 @@ Follow the nearest existing implementation and test when extending a feature. Ke
 - Run the full configured lint, type-check, and formatting checks with `uv run poe lint`.
 - Run the test suite with `uv run poe test`.
 - For a focused test, use `uv run pytest -q path/to/test_file.py`.
+- Tests run in an empty temporary directory (`src/tests/conftest.py`). Open test files via `tests.ASSETS_PATH`, not by a path relative to the repository.
 - Format Python files with `uv run ruff format path/to/file.py`; use `uv run ruff check --fix path/to/file.py` only for applicable lint fixes.
 
 Run the narrowest relevant tests and checks for a change. If a check cannot run in the current environment (for example, because a hardware-specific dependency is unavailable), report that explicitly rather than implying it passed.

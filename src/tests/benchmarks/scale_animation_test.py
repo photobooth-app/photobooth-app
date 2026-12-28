@@ -7,6 +7,8 @@ import numpy as np
 import pytest
 from PIL import Image, ImageSequence
 
+from tests import ASSETS_PATH
+
 SIZE = (1000, 562)
 FPS = 5
 DELAY_MS = 1000 // FPS
@@ -15,7 +17,7 @@ DELAY_MS = 1000 // FPS
 @pytest.fixture
 def animation(tmp_path):
     path = tmp_path / "input.gif"
-    with Image.open("src/tests/assets/input.jpg") as source:
+    with Image.open(ASSETS_PATH / "input.jpg") as source:
         base = source.resize((1920, 1080))
     frames = [base, base.rotate(180)] * 3
     base.save(path, save_all=True, append_images=frames[1:], duration=DELAY_MS, loop=0)

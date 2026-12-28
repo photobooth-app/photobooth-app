@@ -7,6 +7,8 @@ import numpy as np
 import pytest
 from PIL import Image, ImageSequence
 
+from tests import ASSETS_PATH
+
 # Whole centiseconds avoid rounding frame delays in GIF.
 FPS = 10
 DELAY_MS = 1000 // FPS
@@ -14,7 +16,7 @@ DELAY_MS = 1000 // FPS
 
 @pytest.fixture
 def dummy_images():
-    with Image.open("src/tests/assets/input_lores.jpg") as source:
+    with Image.open(ASSETS_PATH / "input_lores.jpg") as source:
         original = source.convert("RGB")
     return [original, original.rotate(180)] * 3
 

@@ -1,12 +1,13 @@
 import io
 import subprocess
-from pathlib import Path
 
 import av
 import cv2
 import numpy as np
 import pytest
 from PIL import Image
+
+from tests import ASSETS_PATH
 
 from .video import check_video, ffmpeg_options, transcode
 
@@ -44,7 +45,7 @@ def process_ffmpeg(data, path, size):
 @pytest.mark.parametrize("process", [process_ffmpeg, process_pyav])
 @pytest.mark.benchmark(group="mjpeg_to_h264")
 def test_encode_video(benchmark, tmp_path, process):
-    jpeg = Path("src/tests/assets/input_lores.jpg").read_bytes()
+    jpeg = (ASSETS_PATH / "input_lores.jpg").read_bytes()
     with Image.open(io.BytesIO(jpeg)) as image:
         size = image.size
     path = tmp_path / "output.mp4"

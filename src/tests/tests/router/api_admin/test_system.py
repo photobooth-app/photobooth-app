@@ -1,4 +1,5 @@
 import platform
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -32,8 +33,13 @@ def test_system_systemctl_endpoints(client_authenticated: TestClient, system_sys
 
 @patch("subprocess.run")
 def test_system_systemctl_installuninstall_endpoints(
-    mock_run: MagicMock, client_authenticated: TestClient, system_systemctl_installuninstall_endpoint
+    mock_run: MagicMock, client_authenticated: TestClient, system_systemctl_installuninstall_endpoint, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ):
+    # never touch the service file of the user running the tests, uninstall needs one to remove
+    service_file = tmp_path / "photobooth-app.service"
+    service_file.touch()
+    monkeypatch.setattr("photobooth.services.system.PHOTOBOOTH_APP_SERVICE_FILE", service_file)
+
     response = client_authenticated.get(system_systemctl_installuninstall_endpoint)
 
     if platform.system() == "Linux":

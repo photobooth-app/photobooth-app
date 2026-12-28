@@ -8,6 +8,7 @@ from photobooth.utils.rembg.rembg import remove
 from photobooth.utils.rembg.session_factory import new_session
 from photobooth.utils.rembg.sessions import sessions_names
 from photobooth.utils.rembg.sessions.base import BaseSession
+from tests import ASSETS_PATH
 
 logger = logging.getLogger(name=None)
 
@@ -25,7 +26,7 @@ def make_session_and_remove(img, model: str):
 
 @pytest.mark.benchmark(group="rembg_mask_only")
 def test_models_remove_mask(benchmark, _session: BaseSession):
-    input_image = Image.open("src/tests/assets/input_lores.jpg")
+    input_image = Image.open(ASSETS_PATH / "input_lores.jpg")
     input_image.load()
 
     mask = benchmark(remove, img=input_image, session=_session, only_mask=True)
@@ -34,7 +35,7 @@ def test_models_remove_mask(benchmark, _session: BaseSession):
 
 @pytest.mark.benchmark(group="rembg_cutout")
 def test_models_remove_cutout(benchmark, _session: BaseSession):
-    input_image = Image.open("src/tests/assets/input_lores.jpg")
+    input_image = Image.open(ASSETS_PATH / "input_lores.jpg")
     input_image.load()
 
     result = benchmark(remove, img=input_image, session=_session)
@@ -43,7 +44,7 @@ def test_models_remove_cutout(benchmark, _session: BaseSession):
 
 @pytest.mark.benchmark(group="rembg_cutout_with_session_creation")
 def test_models_remove_cutout_new_sess(benchmark, _session: BaseSession):
-    input_image = Image.open("src/tests/assets/input_lores.jpg")
+    input_image = Image.open(ASSETS_PATH / "input_lores.jpg")
     input_image.load()
 
     # reusing a session is cheaper, we confirm by recreating a new session every time.

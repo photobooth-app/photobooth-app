@@ -1,17 +1,17 @@
 import logging
-from pathlib import Path
 
 import pytest
 
 from photobooth.services.mediaprocessing.context import VideoContext
 from photobooth.services.mediaprocessing.pipeline import Pipeline
 from photobooth.services.mediaprocessing.steps.video import BoomerangStep, LoopStep
+from tests import ASSETS_PATH
 
 logger = logging.getLogger(name=None)
 
 
 def video_boomerangPyav_stage():
-    video_in = Path("src/tests/assets/video.mp4")
+    video_in = ASSETS_PATH / "video.mp4"
 
     context = VideoContext(video_in)
     steps = [BoomerangStep(1)]
@@ -21,7 +21,7 @@ def video_boomerangPyav_stage():
 
 
 def video_loopPyav_stage():
-    video_in = Path("src/tests/assets/video.mp4")
+    video_in = ASSETS_PATH / "video.mp4"
     loops = 3  # will add 2 loops, so total 3 loops in resulting video
 
     context = VideoContext(video_in)

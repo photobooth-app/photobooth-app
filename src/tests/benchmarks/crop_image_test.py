@@ -1,10 +1,11 @@
 import io
-from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 from PIL import Image
+
+from tests import ASSETS_PATH
 
 from .jpeg import check_jpeg, cv2_encode, pillow_encode, turbojpeg
 
@@ -38,7 +39,7 @@ def cv2_crop(data):
     ],
 )
 def test_crop(benchmark, filename, crop):
-    data = (Path("src/tests/assets") / filename).read_bytes()
+    data = (ASSETS_PATH / filename).read_bytes()
     result = benchmark(crop, data)
     rgb = check_jpeg(result, (SIDE, SIDE), reencoded=crop is not turbojpeg_crop)
     with Image.open(io.BytesIO(data)) as source:

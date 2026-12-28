@@ -8,6 +8,7 @@ from sqlalchemy.orm.attributes import flag_modified
 
 from photobooth.database.models import Mediaitem
 from photobooth.services.collection import MediacollectionService
+from tests import ASSETS_PATH
 from tests.tests.util import dummy_mediaitem
 
 logger = logging.getLogger(name=None)
@@ -54,7 +55,7 @@ def test_add_item_filedoesntexist(cs: MediacollectionService):
             Mediaitem(
                 job_identifier=uuid4(),
                 media_type="image",
-                processed=Path("./src/tests/assets/input_nonexistant.jpg"),
+                processed=ASSETS_PATH / "input_nonexistant.jpg",
                 pipeline_config={},
                 show_in_gallery=True,
             )

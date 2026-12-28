@@ -1,10 +1,11 @@
 import io
-from pathlib import Path
 
 import cv2
 import numpy as np
 import pytest
 from PIL import Image
+
+from tests import ASSETS_PATH
 
 from .jpeg import check_jpeg, cv2_scale, pillow_scale, simplejpeg_scale, turbojpeg_native_scale, turbojpeg_scale
 
@@ -23,7 +24,7 @@ from .jpeg import check_jpeg, cv2_scale, pillow_scale, simplejpeg_scale, turbojp
     ],
 )
 def test_scale(benchmark, filename, scale):
-    data = (Path("src/tests/assets") / filename).read_bytes()
+    data = (ASSETS_PATH / filename).read_bytes()
     result = benchmark(scale, data)
     with Image.open(io.BytesIO(data)) as img:
         size = (img.width // 2, img.height // 2)

@@ -6,10 +6,11 @@ from av.video.reformatter import Interpolation, VideoReformatter
 from simplejpeg import encode_jpeg_yuv_planes
 
 from photobooth.services.backends.utils.webcam_pictures import PyavPreviewPicture, StreamFormat, decode_packet, encode_preview_frame
+from tests import ASSETS_PATH
 
 from .jpeg import QUALITY, check_jpeg, cv2_encode, cv2_scale, pillow_scale, simplejpeg_scale, turbojpeg_native_scale, turbojpeg_scale
 
-SOURCE = "src/tests/assets/video4k.mjpg"
+SOURCE = str(ASSETS_PATH / "video4k.mjpg")
 
 
 def pyav_scale_simplejpeg_encode(frame, scaler, width, height):

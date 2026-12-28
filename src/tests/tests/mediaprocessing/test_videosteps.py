@@ -13,6 +13,7 @@ import pytest
 from photobooth.services.mediaprocessing.context import VideoContext
 from photobooth.services.mediaprocessing.pipeline import Pipeline
 from photobooth.services.mediaprocessing.steps.video import BoomerangStep, LoopStep
+from tests import ASSETS_PATH
 
 from ..util import video_duration
 
@@ -20,7 +21,7 @@ logger = logging.getLogger(name=None)
 
 
 def test_video_boomerang_stage():
-    video_in = Path("src/tests/assets/video.mp4")
+    video_in = ASSETS_PATH / "video.mp4"
     boomerang_speed = 3
 
     context = VideoContext(video_in)
@@ -67,7 +68,7 @@ def test_video_boomerang_stage():
 
 
 def test_video_loop_stage():
-    video_in = Path("src/tests/assets/video.mp4")
+    video_in = ASSETS_PATH / "video.mp4"
     loops = 3  # will add 2 loops, so total 3 loops in resulting video
 
     context = VideoContext(video_in)
@@ -129,7 +130,7 @@ def test_boomerang_clone_frame_handles_smaller_src_stride():
 
 def test_boomerang_validates_speed_and_cleans_up_on_short_video(tmp_path: Path):
     with pytest.raises(ValueError, match="boomerang_speed"):
-        Pipeline[VideoContext](BoomerangStep(0))(VideoContext(Path("src/tests/assets/video.mp4")))
+        Pipeline[VideoContext](BoomerangStep(0))(VideoContext(ASSETS_PATH / "video.mp4"))
 
     short_video = tmp_path / "short.mp4"
     with av.open(short_video, mode="w") as out:

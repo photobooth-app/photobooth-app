@@ -1,9 +1,10 @@
 import io
-from pathlib import Path
 
 import piexif
 import pytest
 from PIL import Image, ImageOps
+
+from tests import ASSETS_PATH
 
 from ..tests.util import get_exiforiented_jpeg
 
@@ -34,7 +35,7 @@ def transpose_piexif(jpeg):
 @pytest.mark.parametrize("transpose", [transpose_pillow, transpose_piexif])
 @pytest.mark.benchmark(group="transpose")
 def test_transpose(benchmark, transpose):
-    source = Path("src/tests/assets/input_lores.jpg").read_bytes()
+    source = (ASSETS_PATH / "input_lores.jpg").read_bytes()
     jpeg = get_exiforiented_jpeg(io.BytesIO(source), 5).getvalue()
     result = benchmark(transpose, jpeg)
     with Image.open(io.BytesIO(source)) as img:

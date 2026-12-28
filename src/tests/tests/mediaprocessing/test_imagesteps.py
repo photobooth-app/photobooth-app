@@ -34,6 +34,7 @@ from photobooth.services.mediaprocessing.steps.image import (
     get_plugin_userselectable_filters,
 )
 from photobooth.utils.exceptions import PipelineError
+from tests import ASSETS_PATH
 
 from ..util import is_same
 
@@ -42,7 +43,7 @@ logger = logging.getLogger(name=None)
 
 @pytest.fixture()
 def pil_image() -> Generator[Image.Image, None, None]:
-    yield Image.open("src/tests/assets/input.jpg")
+    yield Image.open(ASSETS_PATH / "input.jpg")
 
 
 ## two test methods to check whether pixels are different or same:

@@ -9,6 +9,7 @@ from PIL import Image
 from photobooth.services.mediaprocessing.context import AnimationContext
 from photobooth.services.mediaprocessing.pipeline import Pipeline
 from photobooth.services.mediaprocessing.steps.animation import AlignSizesStep
+from tests import ASSETS_PATH
 
 logger = logging.getLogger(name=None)
 
@@ -16,9 +17,9 @@ logger = logging.getLogger(name=None)
 def test_align_sizes_stage():
     canvas_size = (400, 400)  # w, h
     images: list[Image.Image] = [
-        Image.open("src/tests/assets/input.jpg"),
-        Image.open("src/tests/assets/input.jpg"),
-        Image.open("src/tests/assets/input.jpg"),
+        Image.open(ASSETS_PATH / "input.jpg"),
+        Image.open(ASSETS_PATH / "input.jpg"),
+        Image.open(ASSETS_PATH / "input.jpg"),
     ]
 
     context = AnimationContext(images)

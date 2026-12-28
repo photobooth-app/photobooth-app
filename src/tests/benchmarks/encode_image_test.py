@@ -1,6 +1,5 @@
 import io
 from functools import partial
-from pathlib import Path
 
 import cv2
 import numpy as np
@@ -8,6 +7,8 @@ import pytest
 import simplejpeg
 from PIL import Image
 from turbojpeg import TJFLAG_ACCURATEDCT, TJFLAG_FASTDCT, TJSAMP_420
+
+from tests import ASSETS_PATH
 
 from .jpeg import QUALITY, check_jpeg, cv2_encode, pillow_encode, simplejpeg_encode, turbojpeg, turbojpeg_encode
 
@@ -89,7 +90,7 @@ def cases():
 
 @pytest.mark.parametrize("filename,codec,encode", list(cases()))
 def test_encode(benchmark, filename, codec, encode):
-    frame = turbojpeg.decode((Path("src/tests/assets") / filename).read_bytes())
+    frame = turbojpeg.decode((ASSETS_PATH / filename).read_bytes())
     height, width = frame.shape[:2]
     if codec == "jpeg_i420":
         yuv = full_range_i420(frame)

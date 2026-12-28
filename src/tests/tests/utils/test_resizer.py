@@ -7,6 +7,7 @@ from PIL import Image, ImageOps, ImageSequence
 
 import photobooth.utils.media_resizer as mr
 from photobooth.utils.media_encode import encode
+from tests import ASSETS_PATH
 
 from ..util import dummy_animation, get_exiforiented_jpeg, get_jpeg
 
@@ -21,7 +22,7 @@ logger = logging.getLogger(name=None)
 
 
 def test_resize_jpg(tmp_path):
-    input = Path("src/tests/assets/input.jpg")
+    input = ASSETS_PATH / "input.jpg"
     output = tmp_path / "output.jpg"
 
     mr.resize_jpeg(filepath_in=input, filepath_out=output, scaled_min_length=100)
@@ -45,7 +46,7 @@ def test_resize_jpeg_resampling(tmp_path, method):
 
 
 def test_resize_jpg_force_simplejpeg(tmp_path):
-    input = Path("src/tests/assets/input.jpg")
+    input = ASSETS_PATH / "input.jpg"
     output = tmp_path / "output.jpg"
 
     mr.resize_jpeg_simplejpeg(filepath_in=input, filepath_out=output, scaled_min_length=100)
@@ -100,7 +101,7 @@ def test_resize_avif(tmp_path):
 
 
 def test_resize_mp4(tmp_path):
-    input = Path("src/tests/assets/video.mp4")
+    input = ASSETS_PATH / "video.mp4"
     output = tmp_path / "video.mp4"
 
     mr.resize_mp4(filepath_in=input, filepath_out=output, scaled_min_length=100)

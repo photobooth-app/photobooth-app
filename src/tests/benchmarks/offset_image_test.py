@@ -1,6 +1,8 @@
 import pytest
 from PIL import Image, ImageChops
 
+from tests import ASSETS_PATH
+
 
 def recenter_image(img: Image.Image, offset: tuple[int, int]):
     dx, dy = offset
@@ -21,7 +23,7 @@ def recenter_image_chops(img, offset: tuple[int, int]):
 @pytest.mark.parametrize("shift", [recenter_image, recenter_image_chops])
 @pytest.mark.benchmark(group="offset_image")
 def test_recenter_image(benchmark, shift):
-    with Image.open("src/tests/assets/input.jpg") as img:
+    with Image.open(ASSETS_PATH / "input.jpg") as img:
         img.load()
         offset = (100, 20)
         result = benchmark(shift, img, offset)

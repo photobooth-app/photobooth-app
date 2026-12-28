@@ -3,9 +3,11 @@ import subprocess
 import av
 import pytest
 
+from tests import ASSETS_PATH
+
 from .video import check_video, ffmpeg_options, transcode
 
-SOURCE = "src/tests/assets/video.mp4"
+SOURCE = str(ASSETS_PATH / "video.mp4")
 
 
 def scale_video(path, size, rate, thread_type, threads):
