@@ -6,23 +6,19 @@
 </h1>
 
 <p align="center">
-  <a href="https://pypi.org/project/photobooth-app/">
-    <img src="https://img.shields.io/pypi/v/photobooth-app"
-      alt="PyPI">
-  </a>
+  <a href="https://pypi.org/project/photobooth-app/"><img
+    src="https://img.shields.io/pypi/v/photobooth-app"
+      alt="PyPI"></a>
   <a
-    href="https://github.com/photobooth-app/photobooth-app/actions/workflows/pytests.yml">
-    <img src="https://github.com/photobooth-app/photobooth-app/actions/workflows/pytests.yml/badge.svg"
-      alt="pytest">
-  </a>
-  <a href="https://codecov.io/gh/photobooth-app/photobooth-app">
-    <img src="https://codecov.io/gh/photobooth-app/photobooth-app/branch/main/graph/badge.svg?token=SBB5DGX17V"
-      alt="codecov">
-  </a>
-  <a href="https://crowdin.com/project/photobooth-app">
-    <img src="https://badges.crowdin.net/photobooth-app/localized.svg"
-      alt="crowdin">
-  </a>
+    href="https://github.com/photobooth-app/photobooth-app/actions/workflows/pytests.yml"><img
+    src="https://github.com/photobooth-app/photobooth-app/actions/workflows/pytests.yml/badge.svg"
+      alt="pytest"></a>
+  <a href="https://codecov.io/gh/photobooth-app/photobooth-app"><img
+    src="https://codecov.io/gh/photobooth-app/photobooth-app/branch/main/graph/badge.svg?token=SBB5DGX17V"
+      alt="codecov"></a>
+  <a href="https://crowdin.com/project/photobooth-app"><img
+    src="https://badges.crowdin.net/photobooth-app/localized.svg"
+      alt="crowdin"></a>
 </p>
 
 <p align="center">
