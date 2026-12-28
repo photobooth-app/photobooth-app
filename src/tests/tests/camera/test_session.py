@@ -992,3 +992,30 @@ def test_live_view_is_limited_to_its_framerate_but_not_the_recorder():
 
         assert rate(lambda after: session.next_frame(None, after, 5)) <= 11
         assert rate(lambda after: session.next_source(after, 5)) > 12  # the virtual camera delivers 25, less under load
+
+
+def test_explicit_video_mode_overrides_photo_countdown():
+    driver = FakeDriver()
+    driver.can_preview_in_still_mode = True
+    driver.default_mode = Mode.STILL
+    with running_session(driver) as (session, loop):
+        session.prepare_still()
+        assert wait_until(lambda: session.stats().mode == "still")
+        session.request_mode(Mode.PREVIEW)
+        assert wait_until(lambda: session.stats().mode == "video")
+
+
+def test_recorder_skips_photo_read_already_in_progress():
+    driver = FakeDriver()
+    driver.can_preview_in_still_mode = True
+    driver.default_mode = Mode.STILL
+    driver.picture = lambda: JpegPicture(driver.calls[-1].encode())
+    driver.block_read.set()
+    with running_session(driver) as (session, loop):
+        session.prepare_still()
+        assert wait_until(lambda: session.stats().mode == "still")
+        first = loop.submit(session.next_source(None, 2))
+        loop.call_soon(driver.unblock_read.set)
+        frame = first.result(timeout=3)
+        assert frame.picture.to_jpeg() == b"PREVIEW"
+        assert frame.picture.video_requested

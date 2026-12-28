@@ -10,7 +10,7 @@ from photobooth.plugins.synchronizer.config import SynchronizerConfig
 from photobooth.services.config.groups.actions import MulticameraProcessing, MultiImageJobControl, VideoProcessing
 from photobooth.services.config.groups.cameras import GroupBackend, GroupCameraPicamera2, GroupCameraPyav, GroupCameras
 from photobooth.services.config.groups.share import ShareProcessing
-from photobooth.services.config.migrations.cameras import migrate_indices
+from photobooth.services.config.migrations.cameras import migrate_cameras, migrate_indices
 from photobooth.services.config.models.models import AnimationMergeDefinition, ImageElementConfig, TextElementConfig
 
 
@@ -362,3 +362,55 @@ def test_nested_secret_defaults_are_not_editable_placeholders():
 def test_camera_is_chosen_before_its_resolutions(model, device):
     fields = list(model.model_fields)
     assert fields.index(device) < fields.index("cam_resolution_width")
+
+
+@pytest.mark.parametrize(("fourcc", "pixel_format"), [("MJPG", "mjpeg"), ("YU12", "yuv420p"), ("YUYV", "yuyv422")])
+@pytest.mark.parametrize("switch", [True, False])
+def test_migrate_v4l(fourcc, pixel_format, switch):
+    legacy = dict(
+        backend_type="WebcamV4l",
+        device_identifier="/dev/video7",
+        pixel_format_fourcc=fourcc,
+        CAM_RESOLUTION_WIDTH=800,
+        CAM_RESOLUTION_HEIGHT=600,
+        HIRES_CAM_RESOLUTION_WIDTH=2400,
+        HIRES_CAM_RESOLUTION_HEIGHT=1800,
+        switch_to_high_resolution_for_stills=switch,
+        framerate=17,
+    )
+    data = {"group_backends": [{"id": "Camera01", "backend_config": legacy}], "backend_video_id": "Camera01"}
+    result = migrate_cameras(data)
+    assert migrate_cameras(result) == result
+    assert legacy["backend_type"] == "WebcamV4l"
+    assert result["livestream_framerate"] == 17
+    config = result["group_backends"][0]["backend_config"]
+    assert config["backend_type"] == "WebcamPyav"
+    assert config["pixel_format"] == pixel_format
+    assert config["device_identifier"] == "/dev/video7"
+    assert config["preview_resolution_reduce_factor"] == 1
+    assert (config["cam_resolution_width"], config["cam_resolution_height"]) == ((2400, 1800) if switch else (800, 600))
+    assert (config["video_resolution_width"], config["video_resolution_height"]) == ((800, 600) if switch else (0, 0))
+
+
+def test_migrate_camera_modes():
+    entries = [
+        {"backend_config": {"backend_type": "WebcamPyav", "cam_framerate": 90, "framerate_video_mode": 25}},
+        {
+            "backend_config": {
+                "backend_type": "Picamera2",
+                "CAPTURE_CAM_RESOLUTION_WIDTH": 3280,
+                "CAPTURE_CAM_RESOLUTION_HEIGHT": 2464,
+                "PREVIEW_CAM_RESOLUTION_WIDTH": 2560,
+                "PREVIEW_CAM_RESOLUTION_HEIGHT": 1920,
+                "LIVEVIEW_RESOLUTION_WIDTH": 640,
+                "LIVEVIEW_RESOLUTION_HEIGHT": 500,
+            }
+        },
+    ]
+    webcam, pi = migrate_cameras({"group_backends": entries})["group_backends"]
+    camera = GroupCameraPyav.model_validate(webcam["backend_config"])
+    assert (camera.framerate_still_mode, camera.framerate_video_mode) == (90, 25)
+    config = GroupCameraPicamera2.model_validate(pi["backend_config"])
+    assert (config.cam_resolution_width, config.cam_resolution_height) == (3280, 2464)
+    assert (config.video_resolution_width, config.video_resolution_height) == (2560, 1920)
+    assert config.preview_resolution_reduce_factor == 4

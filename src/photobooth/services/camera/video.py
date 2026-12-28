@@ -7,19 +7,32 @@ import numpy as np
 from av.video.reformatter import ColorRange, VideoReformatter
 
 _local = threading.local()
+# Avoid FFmpeg starting a worker per CPU for each conversion. Two keep full-resolution frames responsive.
+REFORMAT_THREADS = 2
 
 
-def decode_jpeg(data: bytes) -> av.VideoFrame:
-    decoder = getattr(_local, "decoder", None)
+def decode_jpeg(data: bytes, *, reduce_factor: int = 1) -> av.VideoFrame:
+    decoders = _local.__dict__.setdefault("decoders", {})
+    decoder = decoders.get(reduce_factor)
     if decoder is None:
         decoder = av.CodecContext.create("mjpeg", "r")
         decoder.thread_count = 1
-        _local.decoder = decoder
+        if reduce_factor > 1:
+            decoder.options = {"lowres": str(reduce_factor.bit_length() - 1)}
+        decoders[reduce_factor] = decoder
     try:
         return decoder.decode(av.Packet(data))[0]
     except Exception:
-        del _local.decoder
+        del decoders[reduce_factor]
         raise
+
+
+def get_reformatter(output_range: ColorRange) -> VideoReformatter:
+    # Alternating JPEG and video on one thread must not rebuild swscale's conversion context each time.
+    formatters = _local.__dict__.setdefault("formatters", {})
+    if output_range not in formatters:
+        formatters[output_range] = VideoReformatter()
+    return formatters[output_range]
 
 
 def yuv420(frame: av.VideoFrame, width: int, height: int) -> av.VideoFrame:
@@ -27,11 +40,14 @@ def yuv420(frame: av.VideoFrame, width: int, height: int) -> av.VideoFrame:
     if frame.format.name == "yuv420p" and frame.color_range == ColorRange.MPEG and (frame.width, frame.height) == (width, height):
         return frame
 
-    reformatter = getattr(_local, "reformatter", None)
-    if reformatter is None:
-        reformatter = _local.reformatter = VideoReformatter()
-    return reformatter.reformat(
-        frame, width=width, height=height, format="yuv420p", src_color_range=frame.color_range, dst_color_range=ColorRange.MPEG
+    return get_reformatter(ColorRange.MPEG).reformat(
+        frame,
+        width=width,
+        height=height,
+        threads=REFORMAT_THREADS,
+        format="yuv420p",
+        src_color_range=frame.color_range,
+        dst_color_range=ColorRange.MPEG,
     )
 
 
@@ -43,6 +59,20 @@ def _orient(array: np.ndarray, orientation: int) -> np.ndarray:
     if orientation in (3, 4, 7, 8):
         array = array[::-1]
     return array
+
+
+def copy_video_frame(frame: av.VideoFrame, orientation: int = 1) -> av.VideoFrame:
+    # Rotate each plane directly, without a round trip through RGB.
+    w, h = frame.width, frame.height
+    if orientation >= 5:
+        w, h = h, w
+    rotated = av.VideoFrame(w, h, "yuv420p")
+    for src, dst in zip(frame.planes, rotated.planes, strict=True):
+        pixels = np.frombuffer(src, np.uint8).reshape(src.height, src.line_size)[:, : src.width]
+        target = np.frombuffer(dst, np.uint8).reshape(dst.height, dst.line_size)[:, : dst.width]
+        target[:] = _orient(pixels, orientation)
+    rotated.color_range = frame.color_range
+    return rotated
 
 
 def prepare_video_frame(frame: av.VideoFrame, orientation: int) -> av.VideoFrame:
@@ -59,17 +89,7 @@ def prepare_video_frame(frame: av.VideoFrame, orientation: int) -> av.VideoFrame
 
     frame = yuv420(frame, frame.width, frame.height)
     if orientation != 1:
-        # Rotate each plane directly, without a round trip through RGB.
-        w, h = frame.width, frame.height
-        if orientation >= 5:
-            w, h = h, w
-        rotated = av.VideoFrame(w, h, "yuv420p")
-        for src, dst in zip(frame.planes, rotated.planes, strict=True):
-            pixels = np.frombuffer(src, np.uint8).reshape(src.height, src.line_size)[:, : src.width]
-            target = np.frombuffer(dst, np.uint8).reshape(dst.height, dst.line_size)[:, : dst.width]
-            target[:] = _orient(pixels, orientation)
-        rotated.color_range = ColorRange.MPEG
-        frame = rotated
+        frame = copy_video_frame(frame, orientation)
 
     # MJPEG marks every picture as intra. Let the H.264 encoder choose its own keyframes.
     frame.pict_type = av.video.frame.PictureType.NONE

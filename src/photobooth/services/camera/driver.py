@@ -36,6 +36,8 @@ def device_timestamp(seconds: float) -> float:
 class Picture(ABC):
     """What the camera delivered, copied out of its buffers. Converting it is left to the encoder threads."""
 
+    video_requested = False  # set before publication so preview and recorder can share conversions
+
     def __init__(self, view: int | None = 0, timestamp: float | None = None):
         self.view = view  # None: the picture is valid for all views of the camera
         self.timestamp = time.monotonic() if timestamp is None else timestamp  # time of capture, clock of time.monotonic()

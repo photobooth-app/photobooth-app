@@ -22,6 +22,7 @@ from picamera2.outputs import FileOutput  # type: ignore
 
 from ..camera.base import CameraStats
 from ..camera.driver import CameraDriver, DiscoveredCamera, JpegPicture, Mode, Picture
+from ..camera.modes import CameraModes
 from ..config.groups.cameras import GroupCameraPicamera2
 
 logger = logging.getLogger("app_picamera2")
@@ -150,6 +151,7 @@ class Picamera2Driver(CameraDriver):
             resting_mode=config.default_mode,
         )
         self._config: GroupCameraPicamera2 = config
+        self._modes = CameraModes.from_config(config)
 
         # 90°/270° are not exposed by picamera2
         flips = {"1": {}, "2": {"hflip": True}, "3": {"hflip": True, "vflip": True}, "4": {"vflip": True}}
@@ -184,12 +186,12 @@ class Picamera2Driver(CameraDriver):
 
         # used for photos and the live view during the countdown
         self._configurations[Mode.STILL] = self._camera.create_still_configuration(
-            **self._streams((self._config.cam_resolution_width, self._config.cam_resolution_height)),
+            **self._streams(self._modes.photo),
             controls=self._controls(self._config.framerate_still_mode),
         )
         # used for the permanent live view
         self._configurations[Mode.PREVIEW] = self._camera.create_video_configuration(
-            **self._streams((self._config.video_resolution_width, self._config.video_resolution_height)),
+            **self._streams(self._modes.video),
             controls=self._controls(self._config.framerate_video_mode),
         )
         self._encoder = MJPEGEncoder()
@@ -288,24 +290,10 @@ class Picamera2Driver(CameraDriver):
             camera.stop_encoder()
             camera.stop()
 
-    def _lores_size(self) -> tuple[int, int]:
-        """
-        The size of the live view and the videos, the same in both modes. It is smaller than the photo by the factor set,
-        further if it did not fit into the frame of the video mode or the hardware encoder.
-        """
-        config = self._config
-        width = config.cam_resolution_width / config.preview_resolution_reduce_factor
-        height = config.cam_resolution_height / config.preview_resolution_reduce_factor
-        max_width = min(config.cam_resolution_width, config.video_resolution_width, self.ENCODER_MAX)
-        max_height = min(config.cam_resolution_height, config.video_resolution_height, self.ENCODER_MAX)
-        scale = min(1.0, max_width / width, max_height / height)
-
-        return int(width * scale) & ~1, int(height * scale) & ~1
-
     def _streams(self, main_size: tuple[int, int]) -> dict:
         return {
             "main": {"size": main_size},
-            "lores": {"size": self._lores_size()},
+            "lores": {"size": self._modes.lores_size(self.ENCODER_MAX)},
             "encode": "lores",
             "display": "lores",
             "buffer_count": 3,

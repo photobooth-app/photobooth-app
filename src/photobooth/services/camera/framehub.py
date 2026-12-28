@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 from ...utils.exceptions import BackendNotRunning
-from .driver import Picture
+from .driver import Mode, Picture
 from .encoder import PreviewEncoder
 from .framerate import FrameRateLimiter
 
@@ -30,6 +30,7 @@ class SourceFrame:
     picture: Picture
     seq: int
     orientation: int
+    mode: Mode = Mode.PREVIEW
 
     @property
     def timestamp(self) -> float:
@@ -60,8 +61,8 @@ class FrameHub:
         self._jobs: dict[int | None, tuple[int, asyncio.Task[Frame | None]]] = {}
         self._closed = False
 
-    def publish(self, picture: Picture):
-        frame = SourceFrame(picture, next_seq(), self._orientation)
+    def publish(self, picture: Picture, mode: Mode = Mode.PREVIEW):
+        frame = SourceFrame(picture, next_seq(), self._orientation, mode)
         for index in range(len(self._latest)) if picture.view is None else [picture.view]:
             self._latest[index] = frame
             published, self._published[index] = self._published[index], asyncio.Event()
@@ -110,7 +111,12 @@ class FrameHub:
 
     async def next_source(self, view: int, after: int | None, timeout: float) -> SourceFrame:
         async with asyncio.timeout(timeout):
-            return await self._source(view, after)
+            # A read started before the switch can still finish in photo mode.
+            while True:
+                frame = await self._source(view, after)
+                if frame.mode is Mode.PREVIEW:
+                    return frame
+                after = frame.seq
 
     def _is_due(self, key: int | None, source: SourceFrame) -> bool:
         if self._framerate is None:

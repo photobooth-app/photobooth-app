@@ -235,10 +235,10 @@ def test_video(camera):
     ("config", "expected"),
     [
         ({}, (1152, 648)),
-        ({"preview_resolution_reduce_factor": 2}, (1920, 1080)),  # not wider than the encoder takes
+        ({"preview_resolution_reduce_factor": 4}, (576, 324)),
         ({"preview_resolution_reduce_factor": 1}, (1920, 1080)),
-        ({"cam_resolution_width": 3280, "cam_resolution_height": 2464}, (820, 616)),
+        ({"video_resolution_width": 0, "video_resolution_height": 0, "cam_resolution_width": 3280, "cam_resolution_height": 2464}, (1640, 1232)),
     ],
 )
 def test_live_view_size_follows_the_factor(config: dict, expected: tuple[int, int]):
-    assert Picamera2Driver(GroupCameraPicamera2(**config))._lores_size() == expected
+    assert Picamera2Driver(GroupCameraPicamera2(**config))._streams((2304, 1296))["lores"]["size"] == expected

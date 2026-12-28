@@ -118,6 +118,7 @@ class CameraSession(Camera):
         self._last_demand: float | None = None
         # what a countdown, a photo or the recorder ask for, afterwards the camera is in its default mode again
         self._wanted_mode = Mode.STILL
+        self._recording = False
         self._wanted_until = 0.0
         self._last_picture = 0.0
         self._interrupted_since: float | None = None
@@ -211,7 +212,7 @@ class CameraSession(Camera):
         if self._state is State.STOPPED:
             raise BackendNotRunning(f"{self} stopped")
         self._demand()
-        self._want(Mode.PREVIEW, self.VIDEO_HOLD)
+        self._want(Mode.PREVIEW, self.VIDEO_HOLD, recording=True)
         return await self._hub.next_source(self.driver.video_view, after, timeout)
 
     def request_mode(self, mode: Mode):
@@ -221,7 +222,7 @@ class CameraSession(Camera):
         self.request_mode(Mode.STILL)
 
     def prepare_video(self):
-        self._loop.call_soon(self._apply_video_request)
+        self.request_mode(Mode.PREVIEW)
 
     def reconnect(self):
         """close and open the camera again"""
@@ -288,13 +289,8 @@ class CameraSession(Camera):
             self._wake.set()
             return
 
-        if mode is Mode.STILL:
-            self._want(Mode.STILL, self.PREPARE_HOLD)
+        self._want(mode, self.PREPARE_HOLD)
         self._demand(for_still=mode is Mode.STILL)
-
-    def _apply_video_request(self):
-        self._want(Mode.PREVIEW, self.PREPARE_HOLD)
-        self._demand()
 
     def _set_state(self, state: State):
         if state in (State.CONNECTING, State.RECONNECTING) and self._interrupted_since is None:
@@ -409,7 +405,8 @@ class CameraSession(Camera):
         self._mode = mode
         self._last_picture = time.monotonic()
 
-    def _want(self, mode: Mode, seconds: float):
+    def _want(self, mode: Mode, seconds: float, *, recording: bool = False):
+        self._recording = recording
         self._wanted_mode = mode
         self._wanted_until = time.monotonic() + seconds
 
@@ -494,7 +491,8 @@ class CameraSession(Camera):
 
         picture = await self._call(self.driver.read_preview, 1.0)
         if picture:
-            self._hub.publish(picture)
+            picture.video_requested = self._recording and time.monotonic() < self._wanted_until
+            self._hub.publish(picture, mode)
 
         if picture and self._is_live_view(picture.view):
             self._last_picture = time.monotonic()

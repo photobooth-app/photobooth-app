@@ -5,7 +5,7 @@ AppConfig class providing central config
 
 import sys
 from collections.abc import Iterator
-from typing import Any, Literal, get_args
+from typing import Annotated, Any, Literal, get_args
 
 from pydantic import BaseModel, ConfigDict, Field, NonNegativeInt, PositiveInt
 
@@ -15,9 +15,6 @@ from ..config_id import ConfigId
 from ..enabled_if import enabled_if
 
 Orientation = Literal["1: 0°", "2: 0° mirrored", "3: 180°", "4: 180° mirrored", "5: 90° mirrored", "6: 90°", "7: 270° mirrored", "8: 270°"]
-
-
-RestingMode = Literal["video", "photo"]
 
 
 class BaseModelCamera(BaseModel):
@@ -67,6 +64,23 @@ class GroupCameraVirtual(BaseModelCamera):
     )
 
 
+PreviewFactor = Annotated[
+    Literal[1, 2, 4, 8],
+    Field(
+        title="Preview Resolution Reduce Factor",
+        description="Divide the video resolution by this factor for live preview and recordings. If either video dimension is 0, use the photo resolution as the starting point. Higher values save CPU.",
+        json_schema_extra={"computeIntense": True},
+    ),
+]
+RestingMode = Annotated[
+    Literal["video", "photo"],
+    Field(
+        title="Resting Mode",
+        description="The resolution the camera runs with between actions. video: it switches when a countdown for a photo starts. photo: it switches when a countdown for a video starts.",
+    ),
+]
+
+
 class GroupCameraPicamera2(BaseModelCamera):
     model_config = ConfigDict(title="Picamera2")
     backend_type: Literal["Picamera2"] = "Picamera2"
@@ -90,28 +104,19 @@ class GroupCameraPicamera2(BaseModelCamera):
     video_resolution_width: int = Field(
         title="Video Resolution Width",
         default=2304,
-        ge=500,
+        ge=0,
         le=3500,  # hardware encoder in pi only supports max 4000 width/height
-        description="Camera resolution (width) for videos.",
+        description="Camera resolution (width) for videos. 0 uses the photo resolution.",
     )
     video_resolution_height: int = Field(
         title="Video Resolution Height",
         default=1296,
-        ge=500,
+        ge=0,
         le=2500,  # hardware encoder in pi only supports max 4000 width/height
-        description="Camera resolution (height) for videos.",
+        description="Camera resolution (height) for videos. 0 uses the photo resolution.",
     )
-    preview_resolution_reduce_factor: Literal[1, 2, 4, 8] = Field(
-        title="Preview Resolution Reduce Factor",
-        default=4,
-        description="Live preview and videos are smaller than the photo resolution by this factor. Higher values save CPU.",
-        json_schema_extra={"computeIntense": True},
-    )
-    default_mode: RestingMode = Field(
-        title="Resting Mode",
-        default="video",
-        description="The resolution the camera runs with between actions. video: it switches when a countdown for a photo starts. photo: it switches when a countdown for a video starts.",
-    )
+    preview_resolution_reduce_factor: PreviewFactor = 2
+    default_mode: RestingMode = "video"
     framerate_still_mode: int = Field(
         title="Camera Frame Rate (Photo Mode)",
         default=10,
@@ -250,29 +255,18 @@ class GroupCameraPyav(BaseModelCamera):
         default=0,
         description="Camera resolution for videos. 0 uses the photo resolution.",
     )
-    preview_resolution_reduce_factor: Literal[1, 2, 4, 8] = Field(
-        title="Preview Resolution Reduce Factor",
-        default=2,
-        description="Live preview and videos are smaller than the photo resolution by this factor. Higher values save CPU.",
-        json_schema_extra={"computeIntense": True},
-    )
-    default_mode: RestingMode = Field(
-        title="Resting Mode",
-        default="video",
-        description="The resolution the camera runs with between actions. video: it switches when a countdown for a photo starts. photo: it switches when a countdown for a video starts.",
-    )
+    preview_resolution_reduce_factor: PreviewFactor = 2
+    default_mode: RestingMode = "video"
     framerate_still_mode: int = Field(
         title="Camera Frame Rate (Photo Mode)",
         default=0,
         ge=0,
-        le=60,
         description="Frame rate the camera is asked for in photo mode. 0 uses the default of the camera. The camera may ignore it.",
     )
     framerate_video_mode: int = Field(
         title="Camera Frame Rate (Video Mode)",
         default=0,
         ge=0,
-        le=60,
         description="Frame rate the camera is asked for in video mode. 0 uses the default of the camera. The camera may ignore it.",
     )
     pixel_format: BackendPyavInputFormat = Field(

@@ -4,6 +4,7 @@ import time
 from collections import deque
 from collections.abc import Generator
 from dataclasses import replace
+from functools import cache
 from typing import cast
 
 import av
@@ -15,9 +16,10 @@ from av.video.reformatter import ColorRange
 
 from ...utils.exceptions import CameraConfigError
 from ..camera.driver import CameraDriver, DiscoveredCamera, JpegPicture, Mode, Picture, device_timestamp
+from ..camera.modes import CameraModes
 from ..config.groups.cameras import GroupCameraPyav
 from .utils.webcam_devices import connected_cameras
-from .utils.webcam_pictures import LiveView, PyavPreviewPicture, PyavRawStillPicture, StreamFormat, target_preview_dimensions
+from .utils.webcam_pictures import PyavPreviewPicture, PyavRawStillPicture, StreamFormat
 
 logger = logging.getLogger(__name__)
 
@@ -46,15 +48,9 @@ class WebcamPyavDriver(CameraDriver):
             resting_mode=config.default_mode,
         )
         self._config: GroupCameraPyav = config
-        self._live_view = LiveView(
-            (config.cam_resolution_width, config.cam_resolution_height),
-            (config.video_resolution_width, config.video_resolution_height),
-            config.preview_resolution_reduce_factor,
-            config.framerate_still_mode,
-            config.framerate_video_mode,
-        )
+        self._modes = CameraModes.from_config(config)
         self._mode = Mode.PREVIEW
-        self._size = self._live_view.photo_size  # asked for while streaming
+        self._size = self._modes.photo  # asked for while streaming
 
         self._input: InputContainer | None = None  # set while streaming
         self._stream: av.VideoStream | None = None
@@ -71,7 +67,7 @@ class WebcamPyavDriver(CameraDriver):
 
     @classmethod
     def discover(cls) -> list[DiscoveredCamera]:
-        return [DiscoveredCamera(value=value, label=f"{name} ({location})" if location else name) for value, name, location in connected_cameras()]
+        return connected_cameras()
 
     def _device_name_platform(self) -> str:
         device = self._config.device_identifier
@@ -96,7 +92,7 @@ class WebcamPyavDriver(CameraDriver):
             self._close_stream()
         else:
             self._mode = mode
-            size = self._live_view.size(mode)
+            size = self._modes.photo if mode is Mode.STILL else self._modes.video
             if size != self._size:
                 self._close_stream()
                 self._size = size
@@ -106,9 +102,9 @@ class WebcamPyavDriver(CameraDriver):
         packet = self._next_packet()
 
         assert self._format
-        reduce_factor = self._live_view.reduce_factor(self._size)
-
-        return PyavPreviewPicture(bytes(packet), self._format, reduce_factor, self._live_view, self._timestamp(packet))
+        # While counting down for a photo, scale the larger stream to the same video-based target.
+        target = self._modes.preview if self._size != self._modes.video else None
+        return PyavPreviewPicture(bytes(packet), self._format, self._modes.factor, self._timestamp(packet), target=target)
 
     def capture_still(self, view: int) -> Picture:
         # the running stream, but not a picture from before the trigger that waited in the buffer
@@ -166,7 +162,13 @@ class WebcamPyavDriver(CameraDriver):
 
         # avfoundation has ntsc as default, webcams refuse to work with that. dshow and avfoundation fail to open with a
         # framerate the camera does not offer, v4l2 takes the closest one.
-        if framerate := self._live_view.device_framerate(self._mode):
+        photo, video = self._config.framerate_still_mode, self._config.framerate_video_mode
+        if self._modes.photo == self._modes.video:
+            # One uninterrupted stream must serve both modes. Zero asks for the device default.
+            framerate = max(photo, video) if photo and video else 0
+        else:
+            framerate = photo if self._mode is Mode.STILL else video
+        if framerate:
             options["framerate"] = str(framerate)
 
         return options
@@ -208,9 +210,8 @@ class WebcamPyavDriver(CameraDriver):
                     f"the camera delivers {context.pix_fmt} instead of MJPEG, on Windows it cannot be requested. "
                     "Setting a frame rate that only the MJPEG mode of the camera offers may help."
                 )
-        preview_w, preview_h = target_preview_dimensions(self._format.width, self._format.height, self._live_view.reduce_factor(self._size))
+        preview_w, preview_h = self._modes.preview
 
-        # 1 loop to spit out packet and frame information
         logger.info(f"input_device: {self._input}")
         logger.info(f"input_stream: {input_stream} (configured pixel_format: {self._config.pixel_format})")
         logger.info(f"color_range: {ColorRange(self._format.color_range).name} (Range JPEG=full, MPEG=limited)")
@@ -255,11 +256,15 @@ class WebcamPyavDriver(CameraDriver):
 
         raise RuntimeError("Stream stalled. Too many consecutive errors reading from the camera.")
 
-    def _version_codec_info(self):
+    @staticmethod
+    @cache
+    def _version_codec_info():
         logger.info(f"PyAv location {av.__file__}, package version {av.__version__}")
         logger.info(f"PyAv uses ffmpeg version {av.ffmpeg_version_info}")
         logger.info(f"PyAv library versions: {av.library_versions}")
 
+        if not logger.isEnabledFor(logging.DEBUG):
+            return
         for codec in av.codecs_available:
             try:
                 o_codec = Codec(codec, "w")  # choose codec for writing otherwise it's decoders

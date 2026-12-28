@@ -10,10 +10,12 @@ from pathlib import Path
 
 import av
 
+from ...camera.driver import DiscoveredCamera
+
 logger = logging.getLogger(__name__)
 
 
-def connected_cameras() -> list[tuple[str, str, str]]:
+def connected_cameras() -> list[DiscoveredCamera]:
     """of each: what to enter in the settings, its name, and where to find it if the name alone does not tell"""
     if sys.platform == "linux":
         return _linux()
@@ -77,7 +79,7 @@ def _device_links(folder: str) -> dict[Path, str]:
     return links
 
 
-def _linux() -> list[tuple[str, str, str]]:
+def _linux() -> list[DiscoveredCamera]:
     devices = _capture_devices()
     by_id, by_path = _device_links("/dev/v4l/by-id"), _device_links("/dev/v4l/by-path")
 
@@ -85,10 +87,13 @@ def _linux() -> list[tuple[str, str, str]]:
     # The USB port they are connected to tells them apart.
     ambiguous = {name for file, name in devices.items() if file not in by_id}
 
-    return [((by_path if name in ambiguous else by_id).get(file, str(file)), name, str(file)) for file, name in devices.items()]
+    return [
+        DiscoveredCamera(value=(by_path if name in ambiguous else by_id).get(file, str(file)), label=f"{name} ({file})")
+        for file, name in devices.items()
+    ]
 
 
-def _windows() -> list[tuple[str, str, str]]:
+def _windows() -> list[DiscoveredCamera]:
     # Only the names of DirectShow open a camera. Windows may call the same one differently elsewhere, e.g. the built-in
     # cameras of a Surface, and virtual cameras are no devices for Windows at all.
     try:
@@ -99,13 +104,13 @@ def _windows() -> list[tuple[str, str, str]]:
 
     names = sorted({device.description for device in devices if "video" in device.media_types})
 
-    return [(name, name, "") for name in names]
+    return [DiscoveredCamera(value=name, label=name) for name in names]
 
 
 # The names are asked from the system. PyAV could list the devices as well, but changes the log level of the whole app meanwhile.
-def _darwin() -> list[tuple[str, str, str]]:
+def _darwin() -> list[DiscoveredCamera]:
     result = subprocess.run(["system_profiler", "SPCameraDataType"], capture_output=True, text=True)
 
     # Match lines with exactly 4 spaces, ending with a colon, with no additional colons inside
     names: list[str] = re.findall(r"^\s{4}([^\n:]+):\s*$", result.stdout, re.MULTILINE)
-    return [(name.strip(), name.strip(), "") for name in names]
+    return [DiscoveredCamera(value=name.strip(), label=name.strip()) for name in names]

@@ -1,9 +1,11 @@
+import time
+
 import av
 import pytest
 from av.video.reformatter import Interpolation, VideoReformatter
 from simplejpeg import encode_jpeg_yuv_planes
 
-from photobooth.services.backends.utils.webcam_pictures import LiveView, PyavPreviewPicture, StreamFormat, decode_packet, encode_preview_frame
+from photobooth.services.backends.utils.webcam_pictures import PyavPreviewPicture, StreamFormat, decode_packet, encode_preview_frame
 
 from .jpeg import QUALITY, check_jpeg, cv2_encode, cv2_scale, pillow_scale, simplejpeg_scale, turbojpeg_native_scale, turbojpeg_scale
 
@@ -73,8 +75,7 @@ def test_mjpeg_preview(benchmark, implementation):
         stream = container.streams.video[0]
         codec = stream.codec_context
         fmt = StreamFormat("mjpeg", codec.width, codec.height, codec.pix_fmt, codec.color_range)
-        live_view = LiveView((codec.width, codec.height), (0, 0), 2)
-        pictures = [PyavPreviewPicture(bytes(packet), fmt, 2, live_view) for packet in container.demux(stream) if packet.size]
+        pictures = [PyavPreviewPicture(bytes(packet), fmt, 2) for packet in container.demux(stream) if packet.size]
 
     scaler = VideoReformatter()
 
@@ -91,3 +92,32 @@ def test_mjpeg_preview(benchmark, implementation):
     for data in results:
         check_jpeg(data, (fmt.width // 2, fmt.height // 2))
     benchmark.extra_info.update(frames=len(results), output_bytes=sum(map(len, results)))
+
+
+@pytest.mark.parametrize("factor", [1, 2, 4])
+@pytest.mark.parametrize("preview", [False, True])
+@pytest.mark.benchmark(group="mjpeg_recording", timer=time.process_time)
+def test_mjpeg_recording(benchmark, factor, preview):
+    """Measure both consumers on fresh pictures, without demux, disk or H.264."""
+    with av.open(SOURCE) as container:
+        stream = container.streams.video[0]
+        codec = stream.codec_context
+        fmt = StreamFormat("mjpeg", codec.width, codec.height, codec.pix_fmt, codec.color_range)
+        packets = [bytes(packet) for packet in container.demux(stream) if packet.size][:10]
+
+    def batch():
+        jpeg = None
+        for data in packets:
+            picture = PyavPreviewPicture(data, fmt, factor)
+            picture.video_requested = True
+            frame = picture.to_video_frame()
+            if preview:
+                jpeg = picture.to_jpeg()
+        return frame, jpeg
+
+    frame, jpeg = benchmark(batch)
+    expected = (fmt.width // factor, fmt.height // factor)
+    assert (frame.width, frame.height) == expected
+    if preview:
+        check_jpeg(jpeg, expected, reencoded=factor != 1)
+    benchmark.extra_info.update(frames=len(packets))

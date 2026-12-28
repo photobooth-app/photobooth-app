@@ -19,7 +19,6 @@ from PIL import Image
 from photobooth.services.backends import webcampyav
 from photobooth.services.backends.utils import webcam_devices, webcam_pictures
 from photobooth.services.backends.utils.webcam_pictures import (
-    LiveView,
     PyavPreviewPicture,
     PyavRawStillPicture,
     StreamFormat,
@@ -44,8 +43,7 @@ def _jpeg(size: tuple[int, int]) -> bytes:
 
 
 def _preview_picture(data: bytes, stream: StreamFormat, reduce_factor: int) -> PyavPreviewPicture:
-    live_view = LiveView((stream.width, stream.height), (0, 0), reduce_factor)
-    return PyavPreviewPicture(data, stream, reduce_factor, live_view)
+    return PyavPreviewPicture(data, stream, reduce_factor)
 
 
 class _Packet:
@@ -557,12 +555,27 @@ def test_a_file_that_is_no_video_device_is_skipped(monkeypatch: pytest.MonkeyPat
     assert webcam_devices._capture_devices() == {}
 
 
-@pytest.mark.parametrize(("video_size", "expected"), [((0, 0), 2), ((3840, 2160), 2), ((1920, 1080), 1), ((1280, 720), 1)])
-def test_live_view_is_not_reduced_below_its_size(video_size: tuple[int, int], expected: int):
-    live_view = LiveView((3840, 2160), video_size, 2)
+@pytest.mark.parametrize("video_size", [(0, 0), (160, 120), (200, 150)])
+def test_preview_size_stays_the_same_when_switching(monkeypatch: pytest.MonkeyPatch, video_size: tuple[int, int]):
+    def fake_open(*args, options, **kwargs):
+        w, h = map(int, options["video_size"].split("x"))
+        return _FakeInput(_jpeg((w, h)))
 
-    assert live_view.reduce_factor(live_view.size(Mode.STILL)) == 2
-    assert live_view.reduce_factor(live_view.size(Mode.PREVIEW)) == expected
+    monkeypatch.setattr(av, "open", fake_open)
+    config = GroupCameraPyav(
+        cam_resolution_width=320, cam_resolution_height=240, video_resolution_width=video_size[0], video_resolution_height=video_size[1]
+    )
+    driver = WebcamPyavDriver(config)
+    expected = (video_size[0] // 2, (video_size[1] // 2) & ~1) if video_size[0] else (160, 120)
+    for mode in (Mode.PREVIEW, Mode.STILL, Mode.PREVIEW):
+        driver.set_mode(mode)
+        picture = driver.read_preview(1)
+        assert picture
+        with Image.open(io.BytesIO(picture.to_jpeg())) as img:
+            assert img.size == expected
+        frame = picture.to_video_frame()
+        assert (frame.width, frame.height) == expected
+    driver.close()
 
 
 @pytest.mark.parametrize("video_wanted", [False, True])
@@ -570,8 +583,7 @@ def test_preview_and_video_are_reduced(video_wanted: bool):
     buffer = io.BytesIO()
     Image.new("RGB", (320, 240), (200, 40, 40)).save(buffer, format="JPEG")
     picture = _preview_picture(buffer.getvalue(), StreamFormat("mjpeg", 320, 240, "yuvj420p", ColorRange.JPEG), 2)
-    if video_wanted:
-        picture.to_video_frame()
+    picture.video_requested = video_wanted
 
     video = picture.to_video_frame()
     assert (video.width, video.height) == (160, 120)
@@ -621,15 +633,11 @@ def test_camera_rests_in_the_configured_mode(monkeypatch: pytest.MonkeyPatch, de
     _fake_open(monkeypatch, _FakeInput(_jpeg((320, 240))))
     config = GroupCameraPyav(default_mode=default_mode, video_resolution_width=640, video_resolution_height=480)
 
-    def mode_is(mode: str) -> bool:
-        session.request_mode(Mode.PREVIEW)  # keeps the camera awake, like somebody watching
-        return session.stats().mode == mode
-
-    with running_session(WebcamPyavDriver(config)) as (session, _):
-        session.VIDEO_HOLD = 0.2
-        assert wait_until(lambda: mode_is(rest))
+    with running_session(WebcamPyavDriver(config)) as (session, loop):
+        loop.run(session.next_frame(None, None, 2))
+        assert session.stats().mode == rest
         session.prepare_still() if default_mode == "video" else session.prepare_video()
-        assert wait_until(lambda: mode_is(countdown))
+        assert wait_until(lambda: session.stats().mode == countdown)
 
 
 ## tests with a camera
@@ -661,3 +669,29 @@ def test_discover_while_streaming(webcam_pyav: tuple[CameraSession, CameraLoop])
     assert isinstance(session.driver, WebcamPyavDriver)
 
     assert_discovery_does_not_disturb(session, loop, session.driver._config.device_identifier)
+
+
+@pytest.mark.parametrize("preview_first", [False, True])
+def test_recording_and_preview_share_one_decode(monkeypatch, preview_first):
+    decode = MagicMock(wraps=webcam_pictures.decode_jpeg)
+    monkeypatch.setattr(webcam_pictures, "decode_jpeg", decode)
+    stream = StreamFormat("mjpeg", 320, 240, "yuvj420p", ColorRange.JPEG)
+    picture = _preview_picture(_jpeg((320, 240)), stream, 2)
+    picture.video_requested = True
+    if preview_first:
+        picture.to_jpeg()
+    frame = picture.to_video_frame()
+    frame.planes[0].update(bytes(frame.planes[0].buffer_size))
+    with Image.open(io.BytesIO(picture.to_jpeg())) as img:
+        assert img.getpixel((40, 30)) == pytest.approx((10, 20, 30), abs=4)
+    decode.assert_called_once()
+
+
+def test_unscaled_mjpeg_recording_needs_no_frame_copy(monkeypatch):
+    monkeypatch.setattr(webcam_pictures, "copy_video_frame", MagicMock(side_effect=AssertionError))
+    stream = StreamFormat("mjpeg", 320, 240, "yuvj420p", ColorRange.JPEG)
+    jpeg = _jpeg((320, 240))
+    picture = _preview_picture(jpeg, stream, 1)
+    picture.video_requested = True
+    assert picture.to_video_frame().width == 320
+    assert picture.to_jpeg() is jpeg
