@@ -210,12 +210,10 @@ class WebcamPyavDriver(CameraDriver):
                     f"the camera delivers {context.pix_fmt} instead of MJPEG, on Windows it cannot be requested. "
                     "Setting a frame rate that only the MJPEG mode of the camera offers may help."
                 )
-        preview_w, preview_h = self._modes.preview
 
         logger.info(f"input_device: {self._input}")
         logger.info(f"input_stream: {input_stream} (configured pixel_format: {self._config.pixel_format})")
         logger.info(f"color_range: {ColorRange(self._format.color_range).name} (Range JPEG=full, MPEG=limited)")
-        logger.info(f"livestream resolution: {preview_w}x{preview_h}")
 
         self._clock_offsets.clear()  # a new stream may count from another zero
         self._demuxer = self._demux()

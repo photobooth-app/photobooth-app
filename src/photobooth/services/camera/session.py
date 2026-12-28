@@ -90,7 +90,6 @@ class CameraSession(Camera):
     MAX_BROKEN_PICTURES = 5  # in a row, fewer are skipped
     PREPARE_HOLD = 30.0  # back to the preview or standby if no photo follows prepare_still
     AFTER_PHOTO_HOLD = 3.0  # stays ready that long after a photo, the next countdown of a series follows at once
-    VIDEO_HOLD = 2.0  # the video configuration is kept that long after the recorder asked for a frame
     STOP_TIMEOUT = 10.0  # a call into hardware may never return, that must not hang the app
     INTERRUPTION_GRACE = 30.0  # seconds from losing the connection until the camera is given up on, unless it delivers again
 
@@ -118,7 +117,7 @@ class CameraSession(Camera):
         self._last_demand: float | None = None
         # what a countdown, a photo or the recorder ask for, afterwards the camera is in its default mode again
         self._wanted_mode = Mode.STILL
-        self._recording = False
+        self._recording = threading.Event()
         self._wanted_until = 0.0
         self._last_picture = 0.0
         self._interrupted_since: float | None = None
@@ -164,6 +163,7 @@ class CameraSession(Camera):
 
     async def _shutdown(self):
         self._state = State.STOPPED
+        self._recording.clear()
         # first wake up everybody waiting, so they do not need to wait for their timeout
         self._fail_requests(BackendNotRunning(f"{self} stopped"))
         self._hub.close()
@@ -196,9 +196,6 @@ class CameraSession(Camera):
         return (await self._submit(self.driver.still_view if view is None else view, multicam=False))[0]
 
     async def capture_multicam(self) -> list[Path]:
-        if self.driver.num_views < 2:
-            raise RuntimeError(f"cannot get multicam files as {self} has only {self.driver.num_views} subdevices but needs at least 2.")
-
         return await self._submit(0, multicam=True)
 
     async def next_frame(self, view: int | None, after: int | None, timeout: float) -> Frame:
@@ -211,11 +208,42 @@ class CameraSession(Camera):
     async def next_source(self, after: int | None, timeout: float) -> SourceFrame:
         if self._state is State.STOPPED:
             raise BackendNotRunning(f"{self} stopped")
+        if self._recording.is_set():
+            self._demand()
+            return await self._hub.next_source(self.driver.video_view, after, timeout)
+
+        # A standalone source reader needs video mode only for the duration of this read.
+        release = await self._reserve_recording()
+        try:
+            return await self._hub.next_source(self.driver.video_view, after, timeout)
+        finally:
+            release()
+
+    def check_not_recording(self):
+        if self._recording.is_set():
+            raise CameraBusy(f"{self} is recording a video")
+
+    def reserve_recording(self) -> Callable[[], None]:
+        return self._loop.run(self._reserve_recording())
+
+    async def _reserve_recording(self) -> Callable[[], None]:
+        # Serialized with _submit on the camera loop. No await between checking and reserving.
+        if self._state is State.STOPPED:
+            raise BackendNotRunning(f"{self} stopped")
+        self.check_not_recording()
+        if self._active or (self._pending and self._pending.is_open):
+            raise CameraBusy(f"{self} is taking a photo already")
+
+        # A late release from a timed-out worker must never release the next recording.
+        recording = threading.Event()
+        recording.set()
+        self._recording = recording
+        self._wanted_until = 0.0
         self._demand()
-        self._want(Mode.PREVIEW, self.VIDEO_HOLD, recording=True)
-        return await self._hub.next_source(self.driver.video_view, after, timeout)
+        return recording.clear
 
     def request_mode(self, mode: Mode):
+        self.check_not_recording()
         self._loop.call_soon(self._apply_mode_request, mode)
 
     def prepare_still(self):
@@ -257,6 +285,9 @@ class CameraSession(Camera):
     # ---------------------------------------------------------
 
     async def _submit(self, view: int, multicam: bool) -> list[Path]:
+        self.check_not_recording()
+        if multicam and self.driver.num_views < 2:
+            raise RuntimeError(f"cannot get multicam files as {self} has only {self.driver.num_views} subdevices but needs at least 2.")
         if self._state is State.STOPPED:
             raise BackendNotRunning(f"{self} stopped")
         if self._state in (State.FAILED, State.HUNG):
@@ -283,6 +314,8 @@ class CameraSession(Camera):
         self._wake.set()
 
     def _apply_mode_request(self, mode: Mode):
+        if self._recording.is_set():
+            return  # recording started while the command was queued
         if mode is Mode.STANDBY:
             self._last_demand = None
             self._wanted_until = 0.0
@@ -391,6 +424,8 @@ class CameraSession(Camera):
         return None
 
     def _preview_wanted(self) -> bool:
+        if self._recording.is_set():
+            return True
         if self._last_demand is None:
             return False
 
@@ -405,8 +440,7 @@ class CameraSession(Camera):
         self._mode = mode
         self._last_picture = time.monotonic()
 
-    def _want(self, mode: Mode, seconds: float, *, recording: bool = False):
-        self._recording = recording
+    def _want(self, mode: Mode, seconds: float):
         self._wanted_mode = mode
         self._wanted_until = time.monotonic() + seconds
 
@@ -483,7 +517,7 @@ class CameraSession(Camera):
         self._saving.remove(request)
 
     async def _preview(self):
-        if self.driver.can_preview_in_still_mode:
+        if self.driver.can_preview_in_still_mode and not self._recording.is_set():
             mode = self._wanted_mode if time.monotonic() < self._wanted_until else self.driver.default_mode
         else:
             mode = Mode.PREVIEW  # STILL only once the photo is taken
@@ -491,7 +525,7 @@ class CameraSession(Camera):
 
         picture = await self._call(self.driver.read_preview, 1.0)
         if picture:
-            picture.video_requested = self._recording and time.monotonic() < self._wanted_until
+            picture.video_requested = self._recording.is_set() and mode is Mode.PREVIEW
             self._hub.publish(picture, mode)
 
         if picture and self._is_live_view(picture.view):

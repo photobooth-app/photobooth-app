@@ -2,6 +2,7 @@
 
 import asyncio
 from abc import ABC, abstractmethod
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,6 +48,13 @@ class Camera(ABC):
 
     @abstractmethod
     async def next_source(self, after: int | None, timeout: float) -> SourceFrame: ...
+
+    def check_not_recording(self):  # noqa: B027, optional
+        """Reject conflicting work before the caller runs its plugin hooks."""
+
+    @abstractmethod
+    def reserve_recording(self) -> Callable[[], None]:
+        """Reserve the camera before starting the recorder. Return a thread-safe release function."""
 
     def request_mode(self, mode: Mode):  # noqa: B027, optional
         """switching is done automatically, this is to hint what comes next"""
@@ -95,6 +103,9 @@ class UnavailableCamera(Camera):
     async def next_source(self, after: int | None, timeout: float) -> SourceFrame:
         await asyncio.sleep(timeout)
         raise TimeoutError(self._error)
+
+    def reserve_recording(self) -> Callable[[], None]:
+        raise CameraUnavailable(self._error)
 
     def is_available(self) -> bool:
         return False

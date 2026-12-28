@@ -28,6 +28,13 @@ class _RecorderThread(StoppableThread):
     error: Exception | None = None  # why the video is of no use, raised when the recording is stopped
     microphone: Microphone | None = None
     has_audio: bool = False
+    release_camera: Callable[[], None] | None = None
+
+    def stop_and_join(self, timeout: float):
+        self.stop()
+        self.join(timeout=timeout)
+        if self.is_alive() and self.release_camera:
+            self.release_camera()  # the worker may be stuck, allow a new recording
 
 
 class SoftwareVideoRecorder:
@@ -44,20 +51,16 @@ class SoftwareVideoRecorder:
     STOP_JOIN_TIMEOUT = 20.0  # finishing the file takes a moment, but a call never returning must not hang the job
     MICROPHONE_TIMEOUT = 1.0  # max seconds to wait for the microphone before recording without audio
 
-    def __init__(self, next_frame: Callable[[int | None], SourceFrame], name: str):
+    def __init__(self, next_frame: Callable[[int | None], SourceFrame], name: str, reserve_camera: Callable[[], Callable[[], None]] | None = None):
         """next_frame(after) returns a frame newer than the seq given, or the next one if None."""
         self._next_frame = next_frame
+        self._reserve_camera = reserve_camera
         self._name = name
 
         self._thread: _RecorderThread | None = None
         self._output_filepath: Path | None = None
         self._lock = Lock()
         self._microphone: Microphone | None = None  # opened ahead of the next recording
-
-    def is_recording(self) -> bool:
-        """from the start of a recording until it is stopped or ended by an error. Does not block."""
-        thread = self._thread
-        return thread is not None and thread.is_alive()
 
     def prepare_audio(self):
         """Open the microphone ahead of a recording with audio, which takes a moment. Does not block."""
@@ -110,8 +113,12 @@ class SoftwareVideoRecorder:
             )
             thread.microphone = self._microphone_for_recording(with_audio)
             try:
+                if self._reserve_camera:
+                    thread.release_camera = self._reserve_camera()
                 thread.start()
             except Exception:
+                if thread.release_camera:
+                    thread.release_camera()
                 if thread.microphone:
                     thread.microphone.close()
                 raise
@@ -119,8 +126,7 @@ class SoftwareVideoRecorder:
 
             # halt the thread requesting the recording until it actually started. this way we get more accurate duration videos.
             if not started.wait(timeout=self.START_TIMEOUT):
-                thread.stop()
-                thread.join(timeout=self.ABORT_JOIN_TIMEOUT)
+                thread.stop_and_join(self.ABORT_JOIN_TIMEOUT)
                 if thread.microphone:
                     thread.microphone.close()
                 self._thread = None
@@ -138,8 +144,7 @@ class SoftwareVideoRecorder:
             if thread is None:
                 return False
 
-            thread.stop()
-            thread.join(timeout=self.STOP_JOIN_TIMEOUT)
+            thread.stop_and_join(self.STOP_JOIN_TIMEOUT)
 
             if thread.is_alive():
                 if thread.microphone:
@@ -252,5 +257,7 @@ class SoftwareVideoRecorder:
             thread.error = exc
             logger.error(f"SoftwareVideoRecorder: recording failed: {exc!r}", exc_info=exc)
         finally:
+            if thread.release_camera:
+                thread.release_camera()
             if thread.microphone:
                 thread.microphone.close()

@@ -11,7 +11,7 @@ from typing import TypeVar, cast
 
 from ..appconfig import appconfig
 from ..plugins import pm as pluggy_pm
-from ..utils.exceptions import BackendNotRunning, CameraBusy, CaptureFailed, RecordingFailed
+from ..utils.exceptions import BackendNotRunning, CaptureFailed, RecordingFailed
 from .backends import load_driver
 from .base import BaseService
 from .camera.base import Camera, UnavailableCamera
@@ -75,9 +75,11 @@ class AcquisitionService(BaseService):
 
             self._cameras[cfg.id] = camera
 
+        video_camera = self._cameras[self._video_id]
         self._recorder = SoftwareVideoRecorder(
             next_frame=self._next_video_source,
-            name=self._cameras[self._video_id].name,
+            name=video_camera.name,
+            reserve_camera=video_camera.reserve_recording,
         )
 
         super().started()
@@ -132,14 +134,8 @@ class AcquisitionService(BaseService):
 
     def _camera_for_capture(self, camera_id: ConfigId | None, default_id: ConfigId | None) -> tuple[CameraLoop, Camera]:
         loop, camera = self._camera_for(camera_id, default_id)
-        self._reject_while_recording(camera)
-
+        camera.check_not_recording()
         return loop, camera
-
-    def _reject_while_recording(self, camera: Camera):
-        """a video is not interrupted: nothing may switch or stop its camera meanwhile"""
-        if self._recorder and self._recorder.is_recording() and camera is self._cameras.get(self._video_id):
-            raise CameraBusy(f"{camera} is recording a video")
 
     def stats(self):
         """
@@ -189,9 +185,7 @@ class AcquisitionService(BaseService):
             self._recorder.release_microphone()
 
     def request_mode(self, camera_id: ConfigId, mode: Mode):
-        camera = self._cameras[camera_id]
-        self._reject_while_recording(camera)
-        camera.request_mode(mode)
+        self._cameras[camera_id].request_mode(mode)
 
     def is_available(self, camera_id: ConfigId | None = None) -> bool:
         """false once the camera is given up on, until then missing preview frames are no reason to close a stream"""

@@ -21,7 +21,13 @@ def test_pi_encoder_limits():
 
     assert video_lores(CameraModes.from_config(GroupCameraPicamera2())) == (1152, 648)
     assert video_lores(CameraModes.from_config(GroupCameraPicamera2(preview_resolution_reduce_factor=1))) == (1920, 1080)
-    assert video_lores(CameraModes((640, 480), (1920, 1080), 2)) == (640, 360)
+
+
+@pytest.mark.parametrize(("photo", "expected"), [((640, 480), (320, 240)), ((1920, 1080), (960, 540)), ((4656, 3496), (718, 540))])
+def test_pi_video_resolution_is_independent_of_photo(photo, expected):
+    modes = CameraModes(photo, (1920, 1080), 2)
+    assert modes.lores_size(modes.video, 1920) == (960, 540)
+    assert modes.lores_size(modes.photo, 1920) == expected
 
 
 def test_live_view_of_a_photo_keeps_its_shape_within_the_video_preview():

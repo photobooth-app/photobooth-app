@@ -37,14 +37,6 @@ class CameraModes:
         return reduced_size(*self.video, self.factor)
 
     def lores_size(self, main: tuple[int, int], encoder_max: int) -> tuple[int, int]:
-        """
-        The Pi's second stream for a main stream of this size, the live view and the videos. It must fit both main streams
-        and the encoder. For photos it has their shape, so the live view is not distorted.
-        """
-        box = min(self.photo[0], encoder_max), min(self.photo[1], encoder_max)
-        size = reduced_size(*fit(self.preview, box), 1)
-        if main == self.video:
-            return size
-
-        # the same as for a video, after fitting the photo into the resolution of the videos
-        return reduced_size(*fit(reduced_size(*fit(main, self.video), self.factor), size), 1)
+        """Fit each Pi stream independently to the encoder, keeping the shape of its main stream."""
+        target = reduced_size(*fit(main, self.video), self.factor)
+        return reduced_size(*fit(target, (encoder_max, encoder_max)), 1)

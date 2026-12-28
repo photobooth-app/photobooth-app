@@ -23,7 +23,7 @@ from photobooth.services.backends.virtualcamera import VirtualCameraDriver
 from photobooth.services.camera.driver import CameraDriver, JpegPicture, Mode, Picture
 from photobooth.services.camera.session import CameraSession, State
 from photobooth.services.config.groups.cameras import GroupCameraVirtual
-from photobooth.utils.exceptions import BackendNotRunning, CameraBusy, CameraConfigError, CameraUnavailable, CaptureFailed
+from photobooth.utils.exceptions import BackendNotRunning, CameraBusy, CameraConfigError, CameraUnavailable, CaptureFailed, RecordingFailed
 
 from ..util import running_session, wait_until
 
@@ -1019,3 +1019,93 @@ def test_recorder_skips_photo_read_already_in_progress():
         frame = first.result(timeout=3)
         assert frame.picture.to_jpeg() == b"PREVIEW"
         assert frame.picture.video_requested
+
+
+def test_recording_protects_session_without_frame_requests():
+    driver = FakeDriver(idle_timeout=0.05)
+    driver.default_mode = Mode.STILL
+    driver.can_preview_in_still_mode = True
+    with running_session(driver) as (session, loop):
+        release = session.reserve_recording()
+        try:
+            assert wait_until(lambda: driver.reads >= 10)
+            assert session.stats().mode == "video"
+            for mode in Mode:
+                with pytest.raises(CameraBusy):
+                    session.request_mode(mode)
+            with pytest.raises(CameraBusy):
+                session.prepare_still()
+            with pytest.raises(CameraBusy):
+                session.reserve_recording()
+            with pytest.raises(CameraBusy):
+                loop.run(session.capture_still(None))
+            with pytest.raises(CameraBusy):
+                loop.run(session.capture_multicam())
+        finally:
+            release()
+        assert wait_until(lambda: session.stats().mode == "standby")
+        release_next = session.reserve_recording()
+        release()  # a timed-out worker finally exits
+        with pytest.raises(CameraBusy):
+            session.prepare_still()
+        release_next()
+        session.prepare_still()
+        assert wait_until(lambda: session.stats().mode == "still")
+
+
+def test_active_photo_prevents_recording():
+    driver = FakeDriver()
+    driver.block_capture.set()
+    with running_session(driver) as (session, loop):
+        shot = loop.submit(session.capture_still(None))
+        try:
+            assert wait_until(lambda: "capture" in driver.calls)
+            with pytest.raises(CameraBusy):
+                session.reserve_recording()
+        finally:
+            driver.release_capture.set()
+        shot.result(timeout=5).unlink()
+        release = session.reserve_recording()
+        release()
+
+
+@pytest.mark.parametrize("multicam", [False, True])
+@pytest.mark.parametrize("blocking", [False, True])
+@pytest.mark.asyncio
+async def test_recording_starts_during_photo_hook(_service_with_fake, multicam, blocking):
+    service, driver = _service_with_fake
+    hook = "_before_multicam" if multicam else "_before_still"
+    recordings: list[Path] = []
+    with patch.object(service, hook, side_effect=lambda: recordings.append(service.start_recording())):
+        try:
+            with pytest.raises(CameraBusy):
+                if blocking:
+                    capture = service.capture_multicam_blocking if multicam else service.capture_still_blocking
+                    capture()
+                else:
+                    capture_async = service.capture_multicam if multicam else service.capture_still
+                    await capture_async()
+            assert "capture" not in driver.calls
+            with pytest.raises(CameraBusy):
+                service.prepare_still()
+        finally:
+            service.stop_recording()
+        recordings[0].unlink(missing_ok=True)
+    service.capture_still_blocking().unlink()
+
+
+def test_failed_recorder_releases_session_before_stop(_service_with_fake):
+    service, driver = _service_with_fake
+    path = service.start_recording()
+    try:
+        driver.picture = lambda: JpegPicture(b"broken")
+        recorder = service._recorder
+        assert recorder and recorder._thread
+        recorder._thread.join(timeout=3)
+        assert not recorder._thread.is_alive()
+        driver.picture = lambda: JpegPicture(JPEG)
+        service.capture_still_blocking().unlink()
+    finally:
+        with pytest.raises(RecordingFailed):
+            service.stop_recording()
+        path.unlink(missing_ok=True)
