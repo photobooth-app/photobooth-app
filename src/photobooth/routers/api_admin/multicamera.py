@@ -120,7 +120,6 @@ def api_get_result():
             format=None,
             save_all=True,
             append_images=images_processed[1:] if len(images_processed) > 1 else [],
-            optimize=True,
             duration=config.duration,
             loop=0,  # loop forever
         )

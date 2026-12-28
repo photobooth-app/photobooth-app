@@ -47,9 +47,7 @@ def api_get_preview_image_filtered(mediaitem_id: UUID, filter: str):
         manipulated_image = process_image_inner(file_in=thumbnail.filepath, config=config, preview=True)
 
         buffer_preview_pipeline_applied = io.BytesIO()
-        manipulated_image.save(
-            buffer_preview_pipeline_applied, format="jpeg", quality=appconfig.mediaprocessing.display_image_quality, optimize=False
-        )
+        manipulated_image.save(buffer_preview_pipeline_applied, format="jpeg", quality=appconfig.mediaprocessing.display_image_quality)
 
         return Response(
             content=buffer_preview_pipeline_applied.getvalue(),

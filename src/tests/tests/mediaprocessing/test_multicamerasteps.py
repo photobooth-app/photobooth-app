@@ -68,7 +68,6 @@ def test_pipeline_multicamera(dummy_images: list[Image.Image], tmp_path: Path):
         format="gif",
         save_all=True,
         append_images=sequence_images[1:] if len(sequence_images) > 1 else [],
-        optimize=True,
         # duration per frame in milliseconds. integer=all frames same, list/tuple individual.
         duration=125,
         loop=0,  # loop forever
