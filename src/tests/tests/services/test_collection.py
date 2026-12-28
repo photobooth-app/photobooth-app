@@ -1,4 +1,5 @@
 import logging
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
 from uuid import uuid4
@@ -135,6 +136,18 @@ def test_delete_item_removes_cached_rows_and_files(cs: MediacollectionService):
     with Session(engine) as session:
         remaining = session.scalars(select(Cacheditem).where(Cacheditem.mediaitem_id == item.id)).all()
         assert remaining == []
+
+
+def test_cached_item_does_not_wait_for_another_one_being_generated(cs: MediacollectionService):
+    item = dummy_mediaitem()
+    cs.add_item(item)
+    cached = cs.cache.get_cached_repr(item, "thumbnail", processed=True)
+
+    # the lock is released first if the test fails, so the worker can finish and the pool can shut down
+    with ThreadPoolExecutor(max_workers=1) as pool, cs.cache._lock_cache_check:  # held while generating
+        again = pool.submit(cs.cache.get_cached_repr, item, "thumbnail", True).result(timeout=5)
+
+    assert again.id == cached.id
 
 
 def test_on_start_maintain_removes_orphaned_cached_items(cs: MediacollectionService):

@@ -29,10 +29,14 @@ class Cache:
         if dimension_pixel is None:
             raise ValueError(f"invalid dimension given: '{dimension}'")
 
+        # what exists already is served without waiting for whatever is being generated right now
+        if cacheditem := self._db_check_cache_valid(item.id, dimension, processed):
+            return cacheditem
+
         with Session(engine) as session:
             # if there are multiple requests for same item at the same time,
             # it might lead to generate cached versions multiple times wasting cpu until it's done.
-            # so it's locked from the moment it's checked but that means there is only one process
+            # so it's locked and checked again, but that means there is only one process
             # at a time. Maybe a queue is more efficient, but it's ok for now probably.
             with self._lock_cache_check:
                 cacheditem_exists = self._db_check_cache_valid(item.id, dimension, processed)
