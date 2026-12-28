@@ -116,7 +116,7 @@ def test_api_get_approval_image_not_found(client: TestClient):
         assert "cannot be found" in response.json()["detail"]
 
 
-@pytest.mark.parametrize("method, expected", [("fast", Image.Resampling.BILINEAR), ("lanczos", Image.Resampling.LANCZOS)])
+@pytest.mark.parametrize("method, expected", [("bicubic", Image.Resampling.BICUBIC), ("lanczos", Image.Resampling.LANCZOS)])
 def test_approval_resampling(tmp_path, method, expected):
     appconfig.mediaprocessing.display_resampling_method = method
     capture = Capture(tmp_path / "capture.jpg", target_width=100, target_height=100)

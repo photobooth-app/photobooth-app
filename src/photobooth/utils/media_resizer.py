@@ -5,19 +5,14 @@ from typing import Literal
 
 import av
 import av.codec.context
-import piexif
 from av import VideoStream
 from PIL import Image, ImageSequence
-from simplejpeg import decode_jpeg, decode_jpeg_header, encode_jpeg
 
 logger = logging.getLogger(__name__)
-FullResamplingMethod = Literal["bilinear", "bicubic", "lanczos"]
-ImageResamplingMethod = Literal["fast", FullResamplingMethod]
+ResamplingMethod = Literal["bilinear", "bicubic", "lanczos"]
 
 
-def get_pil_resampling(method: ImageResamplingMethod) -> Image.Resampling:
-    if method == "fast":
-        return Image.Resampling.BILINEAR
+def get_pil_resampling(method: ResamplingMethod) -> Image.Resampling:
     return Image.Resampling[method.upper()]
 
 
@@ -29,9 +24,7 @@ def draft_to_scale(image: Image.Image, factor: float):
     image.draft(None, (max(1, round(image.width * factor)), max(1, round(image.height * factor))))
 
 
-def resize_jpeg_pillow(
-    filepath_in: Path, filepath_out: Path, scaled_min_length: int, method: Image.Resampling = Image.Resampling.BICUBIC, quality: int = 85
-):
+def resize_jpeg(filepath_in: Path, filepath_out: Path, scaled_min_length: int, resampling: ResamplingMethod = "bicubic", quality: int = 85):
     with Image.open(filepath_in) as image:
         if max(image.size) <= scaled_min_length:
             shutil.copyfile(filepath_in, filepath_out)
@@ -39,47 +32,13 @@ def resize_jpeg_pillow(
 
         # thumbnail() alone drafts for twice the square box, which a 16:9 photo does not cover, so it decodes all pixels
         draft_to_scale(image, scaled_min_length / max(image.size))
-        image.thumbnail((scaled_min_length, scaled_min_length), resample=method)
-        # Keep the orientation tag for the processing pipeline, like the fast path.
+        image.thumbnail((scaled_min_length, scaled_min_length), resample=get_pil_resampling(resampling))
+        # Keep the orientation tag for the processing pipeline.
         image.save(filepath_out, quality=quality, exif=image.info.get("exif", b""))
 
 
-def resize_jpeg_simplejpeg(filepath_in: Path, filepath_out: Path, scaled_min_length: int, quality: int = 85):
-
-    with open(filepath_in, "rb") as file_in:
-        jpeg_bytes_in = file_in.read()
-
-    height, width, _, _ = decode_jpeg_header(jpeg_bytes_in)
-    original_length = max(width, height)  # scale for the max length
-    scaling_factor = scaled_min_length / original_length
-
-    # simplejpeg will pick the closest fast scaling factor (1/2, 1/4, 1/8)
-    target_height = int(height * scaling_factor)
-    target_width = int(width * scaling_factor)
-
-    if scaling_factor > 1:
-        buffer_out = jpeg_bytes_in
-    else:
-        decoded_img = decode_jpeg(jpeg_bytes_in, min_height=target_height, min_width=target_width, fastdct=True)
-        buffer_out = encode_jpeg(decoded_img, quality=quality, fastdct=True)
-
-    with open(filepath_out, "wb") as file_out:
-        file_out.write(buffer_out)
-
-    # transplanting the exif data to newly produced output because we use the orientation tag to rotate without encoding.
-    # same as pillow exif_transpose
-    piexif.insert(piexif.dump(piexif.load(str(filepath_in))), str(filepath_out))
-
-
-def resize_jpeg(filepath_in: Path, filepath_out: Path, scaled_min_length: int, resampling: ImageResamplingMethod = "fast", quality: int = 85):
-    if resampling == "fast":
-        resize_jpeg_simplejpeg(filepath_in, filepath_out, scaled_min_length, quality=quality)
-    else:
-        resize_jpeg_pillow(filepath_in, filepath_out, scaled_min_length, get_pil_resampling(resampling), quality=quality)
-
-
 def resize_webp_avif_gif_pillow(
-    filepath_in: Path, filepath_out: Path, scaled_min_length: int, resampling: ImageResamplingMethod = "bicubic", quality: int = 85
+    filepath_in: Path, filepath_out: Path, scaled_min_length: int, resampling: ResamplingMethod = "bicubic", quality: int = 85
 ):
     """Scale an animated image sequence (GIF/WebP/AVIF) and preserve frame durations."""
 
@@ -238,7 +197,7 @@ def resize_mp4(filepath_in: Path, filepath_out: Path, scaled_min_length: int):
             output.mux(packet)
 
 
-def resize(filepath_in: Path, filepath_out: Path, scaled_min_length: int, resampling: ImageResamplingMethod = "fast", quality: int = 85) -> None:
+def resize(filepath_in: Path, filepath_out: Path, scaled_min_length: int, resampling: ResamplingMethod = "bicubic", quality: int = 85) -> None:
     assert isinstance(filepath_in, Path)
     assert isinstance(filepath_out, Path)
 

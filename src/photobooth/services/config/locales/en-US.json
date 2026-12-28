@@ -260,7 +260,7 @@
   "app.GroupMediaprocessing._title": "Process media after capture",
   "app.GroupMediaprocessing.display_image_quality.description": "JPEG, WebP and AVIF encoding quality for previews and thumbnails. Clear the cache to refresh existing cached images.",
   "app.GroupMediaprocessing.display_image_quality.title": "Display Image Quality",
-  "app.GroupMediaprocessing.display_resampling_method.description": "Resize method for previews and thumbnails. Fast uses JPEG decoder scaling or bilinear interpolation. Clear the cache to update existing images.",
+  "app.GroupMediaprocessing.display_resampling_method.description": "Resize method for previews and thumbnails. Clear the cache to update existing images.",
   "app.GroupMediaprocessing.display_resampling_method.title": "Display Resampling Method",
   "app.GroupMediaprocessing.fileformat_animations.description": "Format in which animations are stored. WebP is recommended. AVIF is a newer format that encodes quickly and produces the smallest files, but is not yet broadly compatible. GIF is deprecated: lower quality (max. 256 colors) and slower to encode, but the most compatible.",
   "app.GroupMediaprocessing.fileformat_animations.title": "Animation File Format",

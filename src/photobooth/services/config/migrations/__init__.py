@@ -11,8 +11,9 @@ from .triggers import migrate_triggers
 
 def migrate_config(data: dict[str, Any]) -> dict[str, Any]:
     processing = data.get("mediaprocessing")
-    if isinstance(processing, dict) and processing.get("full_resampling_method") == "fast":
-        data = {**data, "mediaprocessing": {**processing, "full_resampling_method": "bicubic"}}
+    if isinstance(processing, dict):
+        fast = {key: "bicubic" for key in ("full_resampling_method", "display_resampling_method") if processing.get(key) == "fast"}
+        data = {**data, "mediaprocessing": {**processing, **fast}}
     if "cameras" in data:
         data = {**data, "cameras": migrate_cameras(data["cameras"])}
     return migrate_triggers(migrate_texts(data))

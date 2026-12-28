@@ -137,7 +137,7 @@ def test_canvas_elements_mixed_and_untyped():
     assert SingleImageProcessing.model_validate(config.model_dump(mode="json")) == config
 
 
-def test_fast_resampling_only_for_display():
+def test_fast_resampling_is_migrated_to_bicubic():
     settings = {"full_resampling_method": "fast", "display_resampling_method": "fast"}
     with pytest.raises(ValidationError):
         GroupMediaprocessing.model_validate(settings)
@@ -145,10 +145,14 @@ def test_fast_resampling_only_for_display():
     migrated = migrate_config({"mediaprocessing": settings})
     config = GroupMediaprocessing.model_validate(migrated["mediaprocessing"])
     assert config.full_resampling_method == "bicubic"
-    assert config.display_resampling_method == "fast"
-    fields = GroupMediaprocessing.model_json_schema()["properties"]
-    assert fields["full_resampling_method"]["enum"] == ["bilinear", "bicubic", "lanczos"]
-    assert "fast" in fields["display_resampling_method"]["enum"]
+    assert config.display_resampling_method == "bicubic"
+
+
+def test_resampling_defaults_and_migration_keeps_other_methods():
+    assert GroupMediaprocessing().display_resampling_method == "bicubic"
+
+    settings = {"full_resampling_method": "lanczos", "display_resampling_method": "bilinear"}
+    assert migrate_config({"mediaprocessing": settings})["mediaprocessing"] == settings
 
 
 def test_appconfig_generates_fresh_secret_on_reset(tmp_path):

@@ -30,9 +30,9 @@ def test_resize_jpeg_resampling(tmp_path, method):
     output = tmp_path / "output.jpg"
     source.write_bytes(get_exiforiented_jpeg(get_jpeg((600, 400)), 6).getvalue())
 
-    with patch.object(mr, "resize_jpeg_pillow", wraps=mr.resize_jpeg_pillow) as resize_pillow:
+    with patch.object(Image.Image, "thumbnail", autospec=True, side_effect=Image.Image.thumbnail) as thumbnail:
         mr.resize(source, output, 300, resampling=method)
-        resize_pillow.assert_called_once_with(source, output, 300, Image.Resampling[method.upper()], quality=85)
+        assert thumbnail.call_args.kwargs["resample"] == Image.Resampling[method.upper()]
 
     with Image.open(output) as image:
         assert ImageOps.exif_transpose(image).size == (200, 300)
@@ -55,16 +55,6 @@ def test_resize_jpeg_decodes_at_reduced_size(tmp_path):
     assert decoded == [(400, 225)]
     with Image.open(output) as image:
         assert image.size[0] == 300
-
-
-def test_resize_jpg_force_simplejpeg(tmp_path):
-    input = ASSETS_PATH / "input.jpg"
-    output = tmp_path / "output.jpg"
-
-    mr.resize_jpeg_simplejpeg(filepath_in=input, filepath_out=output, scaled_min_length=100)
-
-    with Image.open(output) as img:
-        img.verify()
 
 
 def test_resize_gif_pillow(tmp_path):
@@ -184,7 +174,7 @@ def test_image_quality(tmp_path, suffix):
     encode([image], source, quality=95)
     assert source.stat().st_size > low_size
 
-    for method in ("fast", "lanczos"):
+    for method in ("bilinear", "lanczos"):
         mr.resize(source, output, 160, resampling=method, quality=30)
         low_size = output.stat().st_size
         mr.resize(source, output, 160, resampling=method, quality=95)

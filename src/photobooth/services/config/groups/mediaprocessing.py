@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from ....utils.media_resizer import FullResamplingMethod, ImageResamplingMethod
+from ....utils.media_resizer import ResamplingMethod
 
 RembgModelType = Literal["modnet", "u2netp", "u2net"]
 
@@ -31,7 +31,7 @@ class GroupMediaprocessing(BaseModel):
         description="JPEG, WebP and AVIF encoding quality for full-size cached and processed images. Clear the cache to refresh existing cached images.",
         json_schema_extra={"ui_schema_extra": {"slider": True}},
     )
-    full_resampling_method: FullResamplingMethod = Field(
+    full_resampling_method: ResamplingMethod = Field(
         default="bicubic",
         description="Resize method for full-size images and composition. Clear the cache to update existing images.",
     )
@@ -55,9 +55,9 @@ class GroupMediaprocessing(BaseModel):
         description="JPEG, WebP and AVIF encoding quality for previews and thumbnails. Clear the cache to refresh existing cached images.",
         json_schema_extra={"ui_schema_extra": {"slider": True}},
     )
-    display_resampling_method: ImageResamplingMethod = Field(
-        default="fast",
-        description="Resize method for previews and thumbnails. Fast uses JPEG decoder scaling or bilinear interpolation. Clear the cache to update existing images.",
+    display_resampling_method: ResamplingMethod = Field(
+        default="bicubic",
+        description="Resize method for previews and thumbnails. Clear the cache to update existing images.",
     )
     video_bitrate: int = Field(
         default=3000,
