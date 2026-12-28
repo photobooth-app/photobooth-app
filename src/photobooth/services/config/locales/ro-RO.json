@@ -260,7 +260,7 @@
   "app.GroupMediaprocessing._title": "Procesează media după captură",
   "app.GroupMediaprocessing.display_image_quality.description": "Calitatea de codare JPEG, WebP și AVIF pentru previzualizări și miniaturi. Golește memoria cache pentru a actualiza imaginile deja stocate.",
   "app.GroupMediaprocessing.display_image_quality.title": "Calitatea imaginilor afișate",
-  "app.GroupMediaprocessing.display_resampling_method.description": "Metoda de redimensionare pentru previzualizări și miniaturi. Cea rapidă folosește scalarea decodorului JPEG sau interpolare biliniară. Golește memoria cache pentru a actualiza imaginile existente.",
+  "app.GroupMediaprocessing.display_resampling_method.description": "Metoda de redimensionare pentru previzualizări și miniaturi. Golește memoria cache pentru a actualiza imaginile existente.",
   "app.GroupMediaprocessing.display_resampling_method.title": "Metoda de reeșantionare pentru afișare",
   "app.GroupMediaprocessing.fileformat_animations.description": "Formatul în care sunt stocate animațiile. WebP este recomandat. AVIF este un format mai nou care codează rapid și produce cele mai mici fișiere, dar încă nu este larg acceptat. GIF este învechit: calitate mai slabă (maximum 256 de culori) și codare mai lentă, însă cel mai compatibil.",
   "app.GroupMediaprocessing.fileformat_animations.title": "Format de fișier pentru animații",

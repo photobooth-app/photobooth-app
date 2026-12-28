@@ -260,7 +260,7 @@
   "app.GroupMediaprocessing._title": "Média feldolgozása a felvétel után",
   "app.GroupMediaprocessing.display_image_quality.description": "Az előnézetek és bélyegképek JPEG-, WebP- és AVIF-kódolási minősége. Ürítsd a gyorsítótárat a már tárolt képek frissítéséhez.",
   "app.GroupMediaprocessing.display_image_quality.title": "Megjelenített képek minősége",
-  "app.GroupMediaprocessing.display_resampling_method.description": "Az előnézetek és bélyegképek átméretezési módja. A gyors a JPEG-dekóder skálázását vagy bilineáris interpolációt használ. Ürítsd a gyorsítótárat a meglévő képek frissítéséhez.",
+  "app.GroupMediaprocessing.display_resampling_method.description": "Az előnézetek és bélyegképek átméretezési módja. Ürítsd a gyorsítótárat a meglévő képek frissítéséhez.",
   "app.GroupMediaprocessing.display_resampling_method.title": "Megjelenítés újramintavételezési módja",
   "app.GroupMediaprocessing.fileformat_animations.description": "Az animációk tárolási formátuma. A WebP ajánlott. Az AVIF újabb formátum, gyorsan kódol és a legkisebb fájlokat adja, de még nem széles körben támogatott. A GIF elavult: gyengébb minőség (legfeljebb 256 szín) és lassabb kódolás, viszont a leginkább kompatibilis.",
   "app.GroupMediaprocessing.fileformat_animations.title": "Animációk fájlformátuma",

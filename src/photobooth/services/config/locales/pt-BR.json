@@ -260,7 +260,7 @@
   "app.GroupMediaprocessing._title": "Processar mídia após a captura",
   "app.GroupMediaprocessing.display_image_quality.description": "Qualidade de codificação JPEG, WebP e AVIF para pré-visualizações e miniaturas. Limpe o cache para atualizar as imagens já armazenadas.",
   "app.GroupMediaprocessing.display_image_quality.title": "Qualidade das imagens exibidas",
-  "app.GroupMediaprocessing.display_resampling_method.description": "Método de redimensionamento para pré-visualizações e miniaturas. O rápido usa o escalonamento do decodificador JPEG ou interpolação bilinear. Limpe o cache para atualizar as imagens existentes.",
+  "app.GroupMediaprocessing.display_resampling_method.description": "Método de redimensionamento para pré-visualizações e miniaturas. Limpe o cache para atualizar as imagens existentes.",
   "app.GroupMediaprocessing.display_resampling_method.title": "Método de reamostragem para exibição",
   "app.GroupMediaprocessing.fileformat_animations.description": "Formato em que as animações são salvas. Recomenda-se WebP. AVIF é um formato mais novo que codifica rápido e gera os menores arquivos, mas ainda não é amplamente compatível. GIF está obsoleto: qualidade inferior (máx. 256 cores) e codificação mais lenta, mas é o mais compatível.",
   "app.GroupMediaprocessing.fileformat_animations.title": "Formato de arquivo das animações",

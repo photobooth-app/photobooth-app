@@ -260,7 +260,7 @@
   "app.GroupMediaprocessing._title": "Επεξεργασία πολυμέσων μετά τη λήψη",
   "app.GroupMediaprocessing.display_image_quality.description": "Ποιότητα κωδικοποίησης JPEG, WebP και AVIF για προεπισκοπήσεις και μικρογραφίες. Καθάρισε την προσωρινή μνήμη για να ανανεωθούν οι ήδη αποθηκευμένες εικόνες.",
   "app.GroupMediaprocessing.display_image_quality.title": "Ποιότητα εμφανιζόμενων εικόνων",
-  "app.GroupMediaprocessing.display_resampling_method.description": "Μέθοδος αλλαγής μεγέθους για προεπισκοπήσεις και μικρογραφίες. Η γρήγορη χρησιμοποιεί την κλιμάκωση του αποκωδικοποιητή JPEG ή διγραμμική παρεμβολή. Καθάρισε την προσωρινή μνήμη για να ενημερωθούν οι υπάρχουσες εικόνες.",
+  "app.GroupMediaprocessing.display_resampling_method.description": "Μέθοδος αλλαγής μεγέθους για προεπισκοπήσεις και μικρογραφίες. Καθάρισε την προσωρινή μνήμη για να ενημερωθούν οι υπάρχουσες εικόνες.",
   "app.GroupMediaprocessing.display_resampling_method.title": "Μέθοδος επαναδειγματοληψίας για προβολή",
   "app.GroupMediaprocessing.fileformat_animations.description": "Μορφή αποθήκευσης των κινούμενων εικόνων. Συνιστάται WebP. Το AVIF είναι νεότερη μορφή που κωδικοποιείται γρήγορα και δίνει τα μικρότερα αρχεία, αλλά δεν υποστηρίζεται ακόμη ευρέως. Το GIF είναι παρωχημένο: χαμηλότερη ποιότητα (έως 256 χρώματα) και πιο αργή κωδικοποίηση, αλλά το πιο συμβατό.",
   "app.GroupMediaprocessing.fileformat_animations.title": "Μορφή αρχείου κινούμενων εικόνων",

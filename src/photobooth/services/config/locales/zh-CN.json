@@ -260,7 +260,7 @@
   "app.GroupMediaprocessing._title": "拍摄后处理媒体",
   "app.GroupMediaprocessing.display_image_quality.description": "预览图和缩略图的 JPEG、WebP 和 AVIF 编码质量。清除缓存可刷新已保存的图像。",
   "app.GroupMediaprocessing.display_image_quality.title": "显示图像质量",
-  "app.GroupMediaprocessing.display_resampling_method.description": "预览图和缩略图的缩放方法。“快速”使用 JPEG 解码器缩放或双线性插值。清除缓存可更新现有图像。",
+  "app.GroupMediaprocessing.display_resampling_method.description": "预览图和缩略图的缩放方法。清除缓存可更新现有图像。",
   "app.GroupMediaprocessing.display_resampling_method.title": "显示用重采样方法",
   "app.GroupMediaprocessing.fileformat_animations.description": "动画的存储格式。推荐 WebP。AVIF 是较新的格式，编码快、文件最小，但尚未得到广泛支持。GIF 已过时：质量较低（最多 256 色）且编码较慢，但兼容性最好。",
   "app.GroupMediaprocessing.fileformat_animations.title": "动画文件格式",

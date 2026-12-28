@@ -260,7 +260,7 @@
   "app.GroupMediaprocessing._title": "Обробляти медіа після зйомки",
   "app.GroupMediaprocessing.display_image_quality.description": "Якість кодування JPEG, WebP і AVIF для переглядів і мініатюр. Очисть кеш, щоб оновити вже збережені зображення.",
   "app.GroupMediaprocessing.display_image_quality.title": "Якість показуваних зображень",
-  "app.GroupMediaprocessing.display_resampling_method.description": "Метод зміни розміру переглядів і мініатюр. Швидкий використовує масштабування декодера JPEG або білінійну інтерполяцію. Очисть кеш, щоб оновити наявні зображення.",
+  "app.GroupMediaprocessing.display_resampling_method.description": "Метод зміни розміру переглядів і мініатюр. Очисть кеш, щоб оновити наявні зображення.",
   "app.GroupMediaprocessing.display_resampling_method.title": "Метод передискретизації для показу",
   "app.GroupMediaprocessing.fileformat_animations.description": "Формат збереження анімацій. Рекомендується WebP. AVIF — новіший формат, швидко кодується й дає найменші файли, але ще не всюди підтримується. GIF застарілий: нижча якість (до 256 кольорів) і повільніше кодування, зате найсумісніший.",
   "app.GroupMediaprocessing.fileformat_animations.title": "Формат файлів анімацій",

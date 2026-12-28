@@ -260,7 +260,7 @@
   "app.GroupMediaprocessing._title": "Zpracovat média po nasnímání",
   "app.GroupMediaprocessing.display_image_quality.description": "Kvalita kódování JPEG, WebP a AVIF pro náhledy a miniatury. Vymaž mezipaměť, aby se obnovily už uložené obrázky.",
   "app.GroupMediaprocessing.display_image_quality.title": "Kvalita zobrazovaných obrázků",
-  "app.GroupMediaprocessing.display_resampling_method.description": "Metoda změny velikosti pro náhledy a miniatury. Rychlá využívá škálování dekodéru JPEG nebo bilineární interpolaci. Vymaž mezipaměť, aby se aktualizovaly stávající obrázky.",
+  "app.GroupMediaprocessing.display_resampling_method.description": "Metoda změny velikosti pro náhledy a miniatury. Vymaž mezipaměť, aby se aktualizovaly stávající obrázky.",
   "app.GroupMediaprocessing.display_resampling_method.title": "Metoda převzorkování pro zobrazení",
   "app.GroupMediaprocessing.fileformat_animations.description": "Formát, ve kterém se ukládají animace. Doporučuje se WebP. AVIF je novější formát, který kóduje rychle a vytváří nejmenší soubory, ale zatím není široce podporovaný. GIF je zastaralý: nižší kvalita (max. 256 barev) a pomalejší kódování, zato nejvyšší kompatibilita.",
   "app.GroupMediaprocessing.fileformat_animations.title": "Formát souborů animací",

@@ -260,7 +260,7 @@
   "app.GroupMediaprocessing._title": "Käsittele media kuvauksen jälkeen",
   "app.GroupMediaprocessing.display_image_quality.description": "Esikatselukuvien ja pienoiskuvien JPEG-, WebP- ja AVIF-laatu. Tyhjennä välimuisti, jotta jo tallennetut kuvat päivittyvät.",
   "app.GroupMediaprocessing.display_image_quality.title": "Näytettävien kuvien laatu",
-  "app.GroupMediaprocessing.display_resampling_method.description": "Esikatselukuvien ja pienoiskuvien koonmuutostapa. Nopea käyttää JPEG-purkajan skaalausta tai bilineaarista interpolointia. Tyhjennä välimuisti, jotta olemassa olevat kuvat päivittyvät.",
+  "app.GroupMediaprocessing.display_resampling_method.description": "Esikatselukuvien ja pienoiskuvien koonmuutostapa. Tyhjennä välimuisti, jotta olemassa olevat kuvat päivittyvät.",
   "app.GroupMediaprocessing.display_resampling_method.title": "Näyttökuvien uudelleennäytteistystapa",
   "app.GroupMediaprocessing.fileformat_animations.description": "Animaatioiden tallennusmuoto. WebP on suositeltu. AVIF on uudempi muoto, joka koodautuu nopeasti ja tuottaa pienimmät tiedostot, mutta se ei ole vielä laajasti tuettu. GIF on vanhentunut: heikompi laatu (enintään 256 väriä) ja hitaampi koodata, mutta yhteensopivin.",
   "app.GroupMediaprocessing.fileformat_animations.title": "Animaatioiden tiedostomuoto",

@@ -260,7 +260,7 @@
   "app.GroupMediaprocessing._title": "Behandle medier etter opptak",
   "app.GroupMediaprocessing.display_image_quality.description": "JPEG-, WebP- og AVIF-kvalitet for forhåndsvisninger og miniatyrbilder. Tøm hurtigbufferen for å oppdatere bilder som allerede er lagret.",
   "app.GroupMediaprocessing.display_image_quality.title": "Kvalitet på viste bilder",
-  "app.GroupMediaprocessing.display_resampling_method.description": "Metode for skalering av forhåndsvisninger og miniatyrbilder. Rask bruker skaleringen i JPEG-dekoderen eller bilineær interpolasjon. Tøm hurtigbufferen for å oppdatere eksisterende bilder.",
+  "app.GroupMediaprocessing.display_resampling_method.description": "Metode for skalering av forhåndsvisninger og miniatyrbilder. Tøm hurtigbufferen for å oppdatere eksisterende bilder.",
   "app.GroupMediaprocessing.display_resampling_method.title": "Resampling-metode for visning",
   "app.GroupMediaprocessing.fileformat_animations.description": "Formatet animasjoner lagres i. WebP anbefales. AVIF er et nyere format som koder raskt og gir de minste filene, men er ennå ikke bredt støttet. GIF er foreldet: lavere kvalitet (maks 256 farger) og tregere å kode, men mest kompatibelt.",
   "app.GroupMediaprocessing.fileformat_animations.title": "Filformat for animasjoner",

@@ -260,7 +260,7 @@
   "app.GroupMediaprocessing._title": "撮影後にメディアを処理する",
   "app.GroupMediaprocessing.display_image_quality.description": "プレビューとサムネイルの JPEG、WebP、AVIF のエンコード品質です。保存済みの画像を作り直すにはキャッシュを消去してください。",
   "app.GroupMediaprocessing.display_image_quality.title": "表示画像の品質",
-  "app.GroupMediaprocessing.display_resampling_method.description": "プレビューとサムネイルのリサイズ方法です。「高速」は JPEG デコーダーの縮小機能かバイリニア補間を使います。既存の画像を更新するにはキャッシュを消去してください。",
+  "app.GroupMediaprocessing.display_resampling_method.description": "プレビューとサムネイルのリサイズ方法です。既存の画像を更新するにはキャッシュを消去してください。",
   "app.GroupMediaprocessing.display_resampling_method.title": "表示用のリサンプリング方法",
   "app.GroupMediaprocessing.fileformat_animations.description": "アニメーションの保存形式です。WebP がおすすめです。AVIF は高速にエンコードできファイルも最小になる新しい形式ですが、まだ広く対応されていません。GIF は古い形式で、画質が低く（最大 256 色）エンコードも遅いものの、互換性は最も高いです。",
   "app.GroupMediaprocessing.fileformat_animations.title": "アニメーションのファイル形式",

@@ -260,7 +260,7 @@
   "app.GroupMediaprocessing._title": "Proses media setelah pengambilan",
   "app.GroupMediaprocessing.display_image_quality.description": "Kualitas pengodean JPEG, WebP, dan AVIF untuk pratinjau dan thumbnail. Bersihkan cache untuk memperbarui gambar yang sudah tersimpan di cache.",
   "app.GroupMediaprocessing.display_image_quality.title": "Kualitas gambar tampilan",
-  "app.GroupMediaprocessing.display_resampling_method.description": "Metode pengubahan ukuran untuk pratinjau dan thumbnail. Mode cepat memakai penskalaan dekoder JPEG atau interpolasi bilinear. Bersihkan cache untuk memperbarui gambar yang sudah ada.",
+  "app.GroupMediaprocessing.display_resampling_method.description": "Metode pengubahan ukuran untuk pratinjau dan thumbnail. Bersihkan cache untuk memperbarui gambar yang sudah ada.",
   "app.GroupMediaprocessing.display_resampling_method.title": "Metode resampling tampilan",
   "app.GroupMediaprocessing.fileformat_animations.description": "Format penyimpanan animasi. WebP disarankan. AVIF adalah format lebih baru yang cepat dikodekan dan menghasilkan file terkecil, tetapi belum didukung secara luas. GIF sudah usang: kualitasnya lebih rendah (maks. 256 warna) dan pengodeannya lebih lambat, tetapi paling kompatibel.",
   "app.GroupMediaprocessing.fileformat_animations.title": "Format file animasi",

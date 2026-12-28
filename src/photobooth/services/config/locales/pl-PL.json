@@ -260,7 +260,7 @@
   "app.GroupMediaprocessing._title": "Przetwarzaj multimedia po wykonaniu",
   "app.GroupMediaprocessing.display_image_quality.description": "Jakość kodowania JPEG, WebP i AVIF dla podglądów i miniatur. Wyczyść pamięć podręczną, aby odświeżyć zapisane już obrazy.",
   "app.GroupMediaprocessing.display_image_quality.title": "Jakość wyświetlanych obrazów",
-  "app.GroupMediaprocessing.display_resampling_method.description": "Metoda zmiany rozmiaru dla podglądów i miniatur. Szybka korzysta ze skalowania dekodera JPEG lub interpolacji dwuliniowej. Wyczyść pamięć podręczną, aby zaktualizować istniejące obrazy.",
+  "app.GroupMediaprocessing.display_resampling_method.description": "Metoda zmiany rozmiaru dla podglądów i miniatur. Wyczyść pamięć podręczną, aby zaktualizować istniejące obrazy.",
   "app.GroupMediaprocessing.display_resampling_method.title": "Metoda resamplingu do wyświetlania",
   "app.GroupMediaprocessing.fileformat_animations.description": "Format zapisu animacji. Zalecany jest WebP. AVIF to nowszy format, który szybko koduje i tworzy najmniejsze pliki, ale nie jest jeszcze powszechnie obsługiwany. GIF jest przestarzały: niższa jakość (maks. 256 kolorów) i wolniejsze kodowanie, za to największa zgodność.",
   "app.GroupMediaprocessing.fileformat_animations.title": "Format plików animacji",

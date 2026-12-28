@@ -260,7 +260,7 @@
   "app.GroupMediaprocessing._title": "Çekimden sonra medyayı işle",
   "app.GroupMediaprocessing.display_image_quality.description": "Önizleme ve küçük resimlerin JPEG, WebP ve AVIF kodlama kalitesi. Kayıtlı görüntüleri yenilemek için önbelleği temizle.",
   "app.GroupMediaprocessing.display_image_quality.title": "Gösterilen görüntü kalitesi",
-  "app.GroupMediaprocessing.display_resampling_method.description": "Önizleme ve küçük resimler için yeniden boyutlandırma yöntemi. Hızlı seçenek JPEG çözücünün ölçeklemesini veya çift doğrusal ara değerlemeyi kullanır. Mevcut görüntüleri güncellemek için önbelleği temizle.",
+  "app.GroupMediaprocessing.display_resampling_method.description": "Önizleme ve küçük resimler için yeniden boyutlandırma yöntemi. Mevcut görüntüleri güncellemek için önbelleği temizle.",
   "app.GroupMediaprocessing.display_resampling_method.title": "Gösterim için yeniden örnekleme yöntemi",
   "app.GroupMediaprocessing.fileformat_animations.description": "Animasyonların saklandığı biçim. WebP önerilir. AVIF hızlı kodlanan ve en küçük dosyaları üreten yeni bir biçimdir, ancak henüz yaygın olarak desteklenmiyor. GIF eskidir: daha düşük kalite (en fazla 256 renk) ve daha yavaş kodlama, ama en uyumlusu.",
   "app.GroupMediaprocessing.fileformat_animations.title": "Animasyon dosya biçimi",

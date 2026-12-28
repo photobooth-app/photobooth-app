@@ -260,7 +260,7 @@
   "app.GroupMediaprocessing._title": "Bearbeta media efter tagning",
   "app.GroupMediaprocessing.display_image_quality.description": "JPEG-, WebP- och AVIF-kvalitet för förhandsvisningar och miniatyrer. Rensa cachen för att uppdatera redan sparade bilder.",
   "app.GroupMediaprocessing.display_image_quality.title": "Kvalitet på visade bilder",
-  "app.GroupMediaprocessing.display_resampling_method.description": "Metod för att skala förhandsvisningar och miniatyrer. Snabb använder JPEG-avkodarens skalning eller bilinjär interpolation. Rensa cachen för att uppdatera befintliga bilder.",
+  "app.GroupMediaprocessing.display_resampling_method.description": "Metod för att skala förhandsvisningar och miniatyrer. Rensa cachen för att uppdatera befintliga bilder.",
   "app.GroupMediaprocessing.display_resampling_method.title": "Omsamplingsmetod för visning",
   "app.GroupMediaprocessing.fileformat_animations.description": "Format som animationer sparas i. WebP rekommenderas. AVIF är ett nyare format som kodar snabbt och ger de minsta filerna, men stöds ännu inte brett. GIF är föråldrat: lägre kvalitet (max 256 färger) och långsammare att koda, men mest kompatibelt.",
   "app.GroupMediaprocessing.fileformat_animations.title": "Filformat för animationer",

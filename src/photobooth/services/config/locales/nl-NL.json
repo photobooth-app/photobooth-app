@@ -260,7 +260,7 @@
   "app.GroupMediaprocessing._title": "Media verwerken na de opname",
   "app.GroupMediaprocessing.display_image_quality.description": "Coderingskwaliteit voor JPEG, WebP en AVIF van voorbeelden en miniaturen. Wis de cache om al opgeslagen afbeeldingen te vernieuwen.",
   "app.GroupMediaprocessing.display_image_quality.title": "Kwaliteit van weergegeven afbeeldingen",
-  "app.GroupMediaprocessing.display_resampling_method.description": "Schaalmethode voor voorbeelden en miniaturen. ‘Snel’ gebruikt de schaalfunctie van de JPEG-decoder of bilineaire interpolatie. Wis de cache om bestaande afbeeldingen bij te werken.",
+  "app.GroupMediaprocessing.display_resampling_method.description": "Schaalmethode voor voorbeelden en miniaturen. Wis de cache om bestaande afbeeldingen bij te werken.",
   "app.GroupMediaprocessing.display_resampling_method.title": "Herbemonsteringsmethode voor weergave",
   "app.GroupMediaprocessing.fileformat_animations.description": "Formaat waarin animaties worden opgeslagen. WebP wordt aanbevolen. AVIF is een nieuwer formaat dat snel codeert en de kleinste bestanden oplevert, maar nog niet breed wordt ondersteund. GIF is verouderd: lagere kwaliteit (max. 256 kleuren) en trager te coderen, maar het meest compatibel.",
   "app.GroupMediaprocessing.fileformat_animations.title": "Bestandsformaat voor animaties",

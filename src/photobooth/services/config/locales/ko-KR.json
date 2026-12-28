@@ -260,7 +260,7 @@
   "app.GroupMediaprocessing._title": "촬영 후 미디어 처리",
   "app.GroupMediaprocessing.display_image_quality.description": "미리보기와 섬네일의 JPEG, WebP, AVIF 인코딩 품질이에요. 저장된 이미지를 새로 만들려면 캐시를 비우세요.",
   "app.GroupMediaprocessing.display_image_quality.title": "표시 이미지 품질",
-  "app.GroupMediaprocessing.display_resampling_method.description": "미리보기와 섬네일의 크기 조정 방식이에요. '빠름'은 JPEG 디코더의 축소 기능이나 쌍선형 보간을 사용해요. 기존 이미지를 갱신하려면 캐시를 비우세요.",
+  "app.GroupMediaprocessing.display_resampling_method.description": "미리보기와 섬네일의 크기 조정 방식이에요. 기존 이미지를 갱신하려면 캐시를 비우세요.",
   "app.GroupMediaprocessing.display_resampling_method.title": "표시용 리샘플링 방식",
   "app.GroupMediaprocessing.fileformat_animations.description": "애니메이션을 저장하는 형식이에요. WebP를 권장해요. AVIF는 빠르게 인코딩되고 파일이 가장 작은 새 형식이지만 아직 널리 지원되지는 않아요. GIF는 오래된 형식으로 화질이 낮고(최대 256색) 인코딩이 느리지만 호환성은 가장 좋아요.",
   "app.GroupMediaprocessing.fileformat_animations.title": "애니메이션 파일 형식",
