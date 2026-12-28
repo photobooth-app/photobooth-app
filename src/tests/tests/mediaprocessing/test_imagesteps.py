@@ -8,8 +8,9 @@ from pathlib import Path
 from typing import Literal
 from unittest.mock import Mock
 
+import numpy as np
 import pytest
-from PIL import Image, ImageDraw, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFont, ImageOps
 from pydantic_extra_types.color import Color
 
 from photobooth.appconfig import AppConfig
@@ -30,6 +31,7 @@ from photobooth.services.mediaprocessing.steps.image import (
     PluginFilterStep,
     RemovebgStep,
     WatermarkStep,
+    draw_rotated_text,
     get_plugin_avail_filters,
     get_plugin_userselectable_filters,
 )
@@ -222,6 +224,26 @@ def test_text_stage_rotates_around_text_center():
     # rotation around the canvas center would move the text far away
     assert abs(center_unrotated[0] - center_rotated[0]) <= 3
     assert abs(center_unrotated[1] - center_rotated[1]) <= 3
+
+
+@pytest.mark.parametrize("xy", [(200, 100), (-60, -10), (560, 380), (900, 100)])  # inside, two edges, outside
+@pytest.mark.parametrize("angle", [0, 30, -90])
+def test_rotated_text_matches_rotating_the_whole_image(angle: int, xy: tuple[int, int]):
+    font = ImageFont.truetype("userdata/demoassets/fonts/Roboto-Bold.ttf", 60)
+    canvas = Image.new("RGB", (640, 420), "white")
+
+    # the straightforward way: a mask of the size of the image
+    mask = Image.new("L", canvas.size, 0)
+    ImageDraw.Draw(mask).text(xy, "two lines\nof text", 255, font=font)
+    x0, y0, x1, y1 = ImageDraw.Draw(mask).textbbox(xy, "two lines\nof text", font=font)
+    mask = mask.rotate(angle, center=((x0 + x1) / 2, (y0 + y1) / 2), resample=Image.Resampling.BICUBIC)
+    expected = canvas.copy()
+    expected.paste(Image.new("RGBA", canvas.size, (200, 0, 0)), mask)
+
+    draw_rotated_text(canvas, angle, xy, "two lines\nof text", (200, 0, 0), font)
+
+    difference = np.asarray(ImageChops.difference(canvas, expected))
+    assert difference.max() <= 1  # rounding of the rotation
 
 
 @pytest.fixture()

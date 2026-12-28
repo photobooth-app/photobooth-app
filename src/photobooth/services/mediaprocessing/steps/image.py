@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 from collections import OrderedDict
 from collections.abc import Sequence
 from datetime import datetime
@@ -365,32 +366,30 @@ class RemovebgStep(PipelineStep):
         next_step(context)
 
 
-def draw_rotated_text(image: Image.Image, angle: int, xy: tuple[int, int], text: str, fill, *args, **kwargs):
-    """Draw text at an angle into an image, takes the same arguments
-        as Image.text() except for:
+def draw_rotated_text(image: Image.Image, angle: int, xy: tuple[int, int], text: str, fill, font: ImageFont.FreeTypeFont):
+    """Draw text at an angle into an image.
+
+    Only the part of the image the text covers is worked on, rotating a mask of the whole image takes long.
 
     :param image: Image to write text into
-    :param angle: Angle to write text at, rotated around the text's center
+    :param angle: Angle to write text at, counter clockwise around the text's center
     """
+    x0, y0, x1, y1 = ImageDraw.Draw(Image.new("L", (1, 1))).textbbox(xy, text, font=font)
+    cx, cy = (x0 + x1) / 2, (y0 + y1) / 2
 
-    # build a transparency mask large enough to hold the text
-    mask = Image.new("L", image.size, 0)  # "L" = 8bit pixels, greyscale
+    # whatever the angle, the text stays within the circle around its center
+    reach = math.hypot(x1 - x0, y1 - y0) / 2 if angle else 0
+    left, top = max(0, math.floor(min(x0, cx - reach)) - 4), max(0, math.floor(min(y0, cy - reach)) - 4)
+    right, bottom = min(image.width, math.ceil(max(x1, cx + reach)) + 4), min(image.height, math.ceil(max(y1, cy + reach)) + 4)
+    if right <= left or bottom <= top:
+        return  # the text is outside of the image
 
-    # add text to mask
-    draw = ImageDraw.Draw(mask)
-    draw.text(xy, text, 255, *args, **kwargs)
+    # the transparency mask of the text, "L" = 8bit pixels, greyscale
+    mask = Image.new("L", (right - left, bottom - top), 0)
+    ImageDraw.Draw(mask).text((xy[0] - left, xy[1] - top), text, 255, font=font)
 
-    if angle == 0:
-        rotated_mask = mask
-    else:
-        x0, y0, x1, y1 = draw.textbbox(xy, text, *args, **kwargs)
-        rotated_mask = mask.rotate(
-            angle=angle,
-            center=((x0 + x1) / 2, (y0 + y1) / 2),
-            expand=False,
-            resample=Image.Resampling.BICUBIC,
-        )  # pos values = counter clockwise
+    if angle:
+        mask = mask.rotate(angle, center=(cx - left, cy - top), resample=Image.Resampling.BICUBIC)
 
     # paste the appropriate color, with the text transparency mask
-    colored_text_image = Image.new("RGBA", image.size, fill)
-    image.paste(colored_text_image, rotated_mask)
+    image.paste(Image.new("RGBA", mask.size, fill), (left, top), mask)
