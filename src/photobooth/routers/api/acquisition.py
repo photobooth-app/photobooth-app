@@ -222,4 +222,7 @@ def api_cmd_aquisition_capturemode_get(backend_id: ConfigId, mode: Literal["capt
     """set backends to preview or capture mode (usually automatically switched as needed by processingservice)"""
     _require_camera(backend_id)
     modes = {"capture": Mode.STILL, "video": Mode.PREVIEW, "standby": Mode.STANDBY}
-    container.acquisition_service.request_mode(backend_id, modes[mode])
+    try:
+        container.acquisition_service.request_mode(backend_id, modes[mode])
+    except CameraBusy as exc:
+        raise _capture_error(exc) from exc

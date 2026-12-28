@@ -293,7 +293,7 @@ class Picamera2Driver(CameraDriver):
     def _streams(self, main_size: tuple[int, int]) -> dict:
         return {
             "main": {"size": main_size},
-            "lores": {"size": self._modes.lores_size(self.ENCODER_MAX)},
+            "lores": {"size": self._modes.lores_size(main_size, self.ENCODER_MAX)},
             "encode": "lores",
             "display": "lores",
             "buffer_count": 3,

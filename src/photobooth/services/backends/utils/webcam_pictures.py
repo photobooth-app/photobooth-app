@@ -12,7 +12,7 @@ from av.video.codeccontext import VideoCodecContext
 from av.video.reformatter import ColorRange, Interpolation, VideoReformatter
 
 from ...camera.driver import Picture
-from ...camera.modes import reduced_size
+from ...camera.modes import fit, reduced_size
 from ...camera.video import REFORMAT_THREADS, copy_video_frame, decode_jpeg, get_reformatter, yuv420
 
 logger = logging.getLogger(__name__)
@@ -119,13 +119,13 @@ class PyavPreviewPicture(Picture):
     """
 
     def __init__(
-        self, data: bytes, stream: StreamFormat, reduce_factor: int, timestamp: float | None = None, *, target: tuple[int, int] | None = None
+        self, data: bytes, stream: StreamFormat, reduce_factor: int, timestamp: float | None = None, *, fit_into: tuple[int, int] | None = None
     ):
         super().__init__(timestamp=timestamp)
         self.data = data
         self.stream = stream
         self.reduce_factor = reduce_factor
-        self._target = target
+        self._fit_into = fit_into  # a larger frame is scaled into this size before the factor applies, keeping its shape
         self._jpeg = data if stream.codec_name == "mjpeg" else None  # None: the stream is uncompressed
         # SimpleJPEG assumes full range. Leave explicit video-range conversion to PyAV.
         self._limited_range = stream.color_range == ColorRange.MPEG
@@ -139,15 +139,21 @@ class PyavPreviewPicture(Picture):
             frame.color_range = self.stream.color_range
         return frame
 
+    def _size_of(self, width: int, height: int) -> tuple[int, int]:
+        """of the preview and the video made from a frame of this size"""
+        if self._fit_into:
+            width, height = fit((width, height), self._fit_into)
+        return reduced_size(width, height, self.reduce_factor)
+
     def _video_frame(self) -> av.VideoFrame:
-        if self._jpeg is not None and (self.reduce_factor > 1 or self._target):
+        if self._jpeg is not None and (self.reduce_factor > 1 or self._fit_into):
             try:
                 height, width, *_ = simplejpeg.decode_jpeg_header(self._jpeg)
             except (ValueError, RuntimeError):
                 # Some cameras deliver JPEGs only FFmpeg understands.
                 frame = self._decode()
             else:
-                target = self._target or reduced_size(width, height, self.reduce_factor)
+                target = self._size_of(width, height)
                 # Decode at the nearest native scale that still covers both target dimensions.
                 factor = next((f for f in (8, 4, 2) if width >= target[0] * f and height >= target[1] * f), 1)
                 frame = decode_jpeg(self._jpeg, reduce_factor=factor)
@@ -156,7 +162,7 @@ class PyavPreviewPicture(Picture):
                 return yuv420(frame, *target)
         else:
             frame = self._decode()
-        return yuv420(frame, *(self._target or reduced_size(frame.width, frame.height, self.reduce_factor)))
+        return yuv420(frame, *self._size_of(frame.width, frame.height))
 
     def _shared_frame(self) -> av.VideoFrame:
         with self._lock:
@@ -166,13 +172,13 @@ class PyavPreviewPicture(Picture):
 
     @property
     def _passthrough(self) -> bool:
-        return self._jpeg is not None and self.reduce_factor == 1 and self._target is None
+        return self._jpeg is not None and self.reduce_factor == 1 and self._fit_into is None
 
     def to_jpeg(self) -> bytes:
         if self._passthrough:
             return self.data
 
-        if self.video_requested or self._target:
+        if self.video_requested or self._fit_into:
             frame = self._shared_frame()
             return encode_preview_frame(get_reformatter(ColorRange.JPEG), frame, frame.color_range, 1)
 

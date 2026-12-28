@@ -11,7 +11,7 @@ from typing import TypeVar, cast
 
 from ..appconfig import appconfig
 from ..plugins import pm as pluggy_pm
-from ..utils.exceptions import BackendNotRunning, CaptureFailed, RecordingFailed
+from ..utils.exceptions import BackendNotRunning, CameraBusy, CaptureFailed, RecordingFailed
 from .backends import load_driver
 from .base import BaseService
 from .camera.base import Camera, UnavailableCamera
@@ -130,6 +130,17 @@ class AcquisitionService(BaseService):
 
         return self._loop, self._cameras[camera_id]
 
+    def _camera_for_capture(self, camera_id: ConfigId | None, default_id: ConfigId | None) -> tuple[CameraLoop, Camera]:
+        loop, camera = self._camera_for(camera_id, default_id)
+        self._reject_while_recording(camera)
+
+        return loop, camera
+
+    def _reject_while_recording(self, camera: Camera):
+        """a video is not interrupted: nothing may switch or stop its camera meanwhile"""
+        if self._recorder and self._recorder.is_recording() and camera is self._cameras.get(self._video_id):
+            raise CameraBusy(f"{camera} is recording a video")
+
     def stats(self):
         """
         Gather stats from active cameras.
@@ -178,7 +189,9 @@ class AcquisitionService(BaseService):
             self._recorder.release_microphone()
 
     def request_mode(self, camera_id: ConfigId, mode: Mode):
-        self._cameras[camera_id].request_mode(mode)
+        camera = self._cameras[camera_id]
+        self._reject_while_recording(camera)
+        camera.request_mode(mode)
 
     def is_available(self, camera_id: ConfigId | None = None) -> bool:
         """false once the camera is given up on, until then missing preview frames are no reason to close a stream"""
@@ -215,7 +228,7 @@ class AcquisitionService(BaseService):
         return loop.run(camera.next_frame(view, after, timeout))
 
     async def capture_still(self, camera_id: ConfigId | None = None, view: int | None = None) -> Path:
-        loop, camera = self._camera_for(camera_id, self._stills_id)
+        loop, camera = self._camera_for_capture(camera_id, self._stills_id)
 
         # plugins may block, so the hooks must not run in the event loop
         await asyncio.to_thread(self._before_still)
@@ -226,7 +239,7 @@ class AcquisitionService(BaseService):
             await asyncio.to_thread(pluggy_pm.hook.acq_after_shot)
 
     def capture_still_blocking(self, camera_id: ConfigId | None = None, view: int | None = None) -> Path:
-        loop, camera = self._camera_for(camera_id, self._stills_id)
+        loop, camera = self._camera_for_capture(camera_id, self._stills_id)
 
         self._before_still()
         try:
@@ -235,7 +248,7 @@ class AcquisitionService(BaseService):
             pluggy_pm.hook.acq_after_shot()
 
     async def capture_multicam(self, camera_id: ConfigId | None = None) -> list[Path]:
-        loop, camera = self._camera_for(camera_id, self._multicam_id)
+        loop, camera = self._camera_for_capture(camera_id, self._multicam_id)
 
         await asyncio.to_thread(self._before_multicam)
         try:
@@ -244,7 +257,7 @@ class AcquisitionService(BaseService):
             await asyncio.to_thread(pluggy_pm.hook.acq_after_shot)
 
     def capture_multicam_blocking(self, camera_id: ConfigId | None = None) -> list[Path]:
-        loop, camera = self._camera_for(camera_id, self._multicam_id)
+        loop, camera = self._camera_for_capture(camera_id, self._multicam_id)
 
         self._before_multicam()
         try:

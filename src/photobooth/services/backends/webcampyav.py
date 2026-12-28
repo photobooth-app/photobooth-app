@@ -67,7 +67,7 @@ class WebcamPyavDriver(CameraDriver):
 
     @classmethod
     def discover(cls) -> list[DiscoveredCamera]:
-        return connected_cameras()
+        return [DiscoveredCamera(value=value, label=f"{name} ({location})" if location else name) for value, name, location in connected_cameras()]
 
     def _device_name_platform(self) -> str:
         device = self._config.device_identifier
@@ -102,9 +102,9 @@ class WebcamPyavDriver(CameraDriver):
         packet = self._next_packet()
 
         assert self._format
-        # While counting down for a photo, scale the larger stream to the same video-based target.
-        target = self._modes.preview if self._size != self._modes.video else None
-        return PyavPreviewPicture(bytes(packet), self._format, self._modes.factor, self._timestamp(packet), target=target)
+        # While counting down for a photo, the larger stream is treated like one that fits into the video resolution.
+        fit_into = self._modes.video if self._size != self._modes.video else None
+        return PyavPreviewPicture(bytes(packet), self._format, self._modes.factor, self._timestamp(packet), fit_into=fit_into)
 
     def capture_still(self, view: int) -> Picture:
         # the running stream, but not a picture from before the trigger that waited in the buffer

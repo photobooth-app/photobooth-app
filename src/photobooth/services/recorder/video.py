@@ -54,6 +54,11 @@ class SoftwareVideoRecorder:
         self._lock = Lock()
         self._microphone: Microphone | None = None  # opened ahead of the next recording
 
+    def is_recording(self) -> bool:
+        """from the start of a recording until it is stopped or ended by an error. Does not block."""
+        thread = self._thread
+        return thread is not None and thread.is_alive()
+
     def prepare_audio(self):
         """Open the microphone ahead of a recording with audio, which takes a moment. Does not block."""
         with self._lock:

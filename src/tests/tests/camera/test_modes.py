@@ -1,6 +1,6 @@
 import pytest
 
-from photobooth.services.camera.modes import CameraModes
+from photobooth.services.camera.modes import CameraModes, fit
 from photobooth.services.config.groups.cameras import GroupCameraPicamera2, GroupCameraPyav
 
 
@@ -11,10 +11,23 @@ def test_preview_is_based_on_video_or_falls_back_to_photo(model, video):
     modes = CameraModes.from_config(config)
     assert modes.video == (video if all(video) else modes.photo)
     assert modes.preview == ((640, 360) if all(video) else (960, 540))
-    assert modes.lores_size(1920) == modes.preview
+    assert modes.lores_size(modes.video, 1920) == modes.preview
+    assert modes.lores_size(modes.photo, 1920) == modes.preview  # same shape
 
 
 def test_pi_encoder_limits():
-    assert CameraModes.from_config(GroupCameraPicamera2()).lores_size(1920) == (1152, 648)
-    assert CameraModes.from_config(GroupCameraPicamera2(preview_resolution_reduce_factor=1)).lores_size(1920) == (1920, 1080)
-    assert CameraModes((640, 480), (1920, 1080), 2).lores_size(1920) == (640, 360)
+    def video_lores(modes: CameraModes) -> tuple[int, int]:
+        return modes.lores_size(modes.video, 1920)
+
+    assert video_lores(CameraModes.from_config(GroupCameraPicamera2())) == (1152, 648)
+    assert video_lores(CameraModes.from_config(GroupCameraPicamera2(preview_resolution_reduce_factor=1))) == (1920, 1080)
+    assert video_lores(CameraModes((640, 480), (1920, 1080), 2)) == (640, 360)
+
+
+def test_live_view_of_a_photo_keeps_its_shape_within_the_video_preview():
+    modes = CameraModes(photo=(4656, 3496), video=(2304, 1296), factor=2)
+
+    assert modes.lores_size(modes.video, 1920) == (1152, 648)
+    assert modes.lores_size(modes.photo, 1920) == (862, 648)
+    assert fit((1920, 1080), (640, 480)) == (640, 360)
+    assert fit((640, 480), (1920, 1080)) == (640, 480)  # never enlarged

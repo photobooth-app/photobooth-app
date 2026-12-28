@@ -224,6 +224,13 @@ def test_backend_id_api_rejects_indices_and_unknown_devices(client: TestClient):
     assert client.get("/aquisition/stream.mjpg?backend_id=Unknown0").status_code == 404
 
 
+def test_mode_command_is_refused_while_recording(client: TestClient):
+    with patch("photobooth.services.acquisition.AcquisitionService.request_mode", side_effect=CameraBusy("recording a video")):
+        response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_video_id}/standby")
+
+    assert response.status_code == 409
+
+
 @patch("photobooth.services.acquisition.AcquisitionService.next_frame", side_effect=[DUMMY_FRAME, BackendNotRunning("stop")])
 def test_stream_selects_backend_by_id(mock_stream, client: TestClient):
     backend_id = appconfig.cameras.backend_video_id

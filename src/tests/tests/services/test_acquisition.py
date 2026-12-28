@@ -13,8 +13,9 @@ from photobooth.appconfig import appconfig
 from photobooth.plugins import pm as pluggy_pm
 from photobooth.services.acquisition import AcquisitionService
 from photobooth.services.camera.base import Camera, CameraStats
+from photobooth.services.camera.driver import Mode
 from photobooth.services.camera.session import CameraSession
-from photobooth.utils.exceptions import CameraUnavailable
+from photobooth.utils.exceptions import CameraBusy, CameraUnavailable
 from tests.tests.util import block_until_device_is_running, wait_until
 
 logger = logging.getLogger(name=None)
@@ -75,6 +76,49 @@ def test_getvideo(_acqs: AcquisitionService):
 
     logger.info(f"video stored to file {videopath}")
     assert videopath and videopath.is_file()
+
+
+def test_a_recording_is_not_interrupted(_acqs: AcquisitionService):
+    """nothing may switch or stop the camera of a video while it records"""
+    _acqs.start_recording()
+    try:
+        with patch.object(pluggy_pm.hook, "acq_before_shot") as before_shot:
+            with pytest.raises(CameraBusy):
+                _acqs.capture_still_blocking()
+            with pytest.raises(CameraBusy):
+                _acqs.capture_multicam_blocking()
+        before_shot.assert_not_called()  # no flash for a photo that is refused
+
+        for mode in Mode:
+            with pytest.raises(CameraBusy):
+                _acqs.request_mode(appconfig.cameras.backend_video_id, mode)
+    finally:
+        _acqs.stop_recording()
+
+    with Image.open(_acqs.capture_still_blocking()) as img:
+        img.verify()
+
+
+def test_a_recording_leaves_other_cameras_free(monkeypatch):
+    cameras = appconfig.cameras.model_copy(deep=True)
+    video = cameras.group_backends[0]
+    still = video.model_copy(update={"id": "Still1"})
+    cameras.group_backends = [video, still]
+    cameras.backend_video_id = video.id
+    cameras.backend_stills_id = still.id
+    monkeypatch.setattr(appconfig, "cameras", cameras)
+    service = AcquisitionService()
+    service.start()
+    try:
+        service.start_recording()
+        with Image.open(service.capture_still_blocking()) as img:
+            img.verify()
+        service.request_mode(still.id, Mode.STANDBY)
+        with pytest.raises(CameraBusy):
+            service.capture_still_blocking(video.id)
+        service.stop_recording()
+    finally:
+        service.stop()
 
 
 def test_failed_video_start_sets_the_lights_back(_acqs: AcquisitionService):

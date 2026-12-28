@@ -578,6 +578,24 @@ def test_preview_size_stays_the_same_when_switching(monkeypatch: pytest.MonkeyPa
     driver.close()
 
 
+def test_preview_of_a_photo_keeps_its_shape(monkeypatch: pytest.MonkeyPatch):
+    def fake_open(*args, options, **kwargs):
+        w, h = map(int, options["video_size"].split("x"))
+        return _FakeInput(_jpeg((w, h)))
+
+    monkeypatch.setattr(av, "open", fake_open)
+    driver = WebcamPyavDriver(
+        GroupCameraPyav(cam_resolution_width=640, cam_resolution_height=480, video_resolution_width=320, video_resolution_height=180)
+    )
+    for mode, expected in ((Mode.PREVIEW, (160, 90)), (Mode.STILL, (120, 90)), (Mode.PREVIEW, (160, 90))):
+        driver.set_mode(mode)
+        picture = driver.read_preview(1)
+        assert picture
+        with Image.open(io.BytesIO(picture.to_jpeg())) as img:
+            assert img.size == expected
+    driver.close()
+
+
 @pytest.mark.parametrize("video_wanted", [False, True])
 def test_preview_and_video_are_reduced(video_wanted: bool):
     buffer = io.BytesIO()

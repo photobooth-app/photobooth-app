@@ -10,6 +10,16 @@ def reduced_size(width: int, height: int, factor: int) -> tuple[int, int]:
     return max(2, (width // factor) & ~1), max(2, (height // factor) & ~1)
 
 
+def fit(size: tuple[int, int], box: tuple[int, int]) -> tuple[int, int]:
+    """size scaled down into box, keeping its shape"""
+    width, height = size
+    if width <= box[0] and height <= box[1]:
+        return size
+    if width * box[1] >= height * box[0]:  # wider than the box
+        return box[0], height * box[0] // width
+    return width * box[1] // height, box[1]
+
+
 @dataclass(frozen=True)
 class CameraModes:
     photo: tuple[int, int]
@@ -26,8 +36,15 @@ class CameraModes:
     def preview(self) -> tuple[int, int]:
         return reduced_size(*self.video, self.factor)
 
-    def lores_size(self, encoder_max: int) -> tuple[int, int]:
-        """The Pi's second stream must fit both main streams and the encoder."""
-        width, height = self.preview
-        scale = min(1.0, min(self.photo[0], encoder_max) / width, min(self.photo[1], encoder_max) / height)
-        return reduced_size(int(width * scale), int(height * scale), 1)
+    def lores_size(self, main: tuple[int, int], encoder_max: int) -> tuple[int, int]:
+        """
+        The Pi's second stream for a main stream of this size, the live view and the videos. It must fit both main streams
+        and the encoder. For photos it has their shape, so the live view is not distorted.
+        """
+        box = min(self.photo[0], encoder_max), min(self.photo[1], encoder_max)
+        size = reduced_size(*fit(self.preview, box), 1)
+        if main == self.video:
+            return size
+
+        # the same as for a video, after fitting the photo into the resolution of the videos
+        return reduced_size(*fit(reduced_size(*fit(main, self.video), self.factor), size), 1)
