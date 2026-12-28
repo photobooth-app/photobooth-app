@@ -21,6 +21,8 @@ def _session(request) -> Generator[BaseSession, None, None]:
 
 
 def test_all_models(_session: BaseSession, tmp_path: Path):
+    assert not _session.inner_session.get_session_options().enable_cpu_mem_arena  # memory is given back after each image
+
     input_image = Image.open("src/tests/assets/input_lores.jpg")
 
     output_path = tmp_path / "rembg_cutout.png"

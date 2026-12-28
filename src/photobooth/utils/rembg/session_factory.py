@@ -14,7 +14,7 @@ def new_session(model_name: str = "modnet", *args, **kwargs) -> BaseSession:
 
     This function searches for the session class based on the model name in the 'sessions_class' list.
     It then creates an instance of the session class with the provided arguments.
-    The 'sess_opts' object is created using the 'ort.SessionOptions()' constructor.
+    The 'sess_opts' object is created using the 'ort.SessionOptions()' constructor, without the CPU memory arena.
     If the 'OMP_NUM_THREADS' environment variable is set, the 'inter_op_num_threads' option of 'sess_opts' is set to its value.
 
     Parameters:
@@ -39,6 +39,8 @@ def new_session(model_name: str = "modnet", *args, **kwargs) -> BaseSession:
         raise ValueError(f"No session class found for model '{model_name}'")
 
     sess_opts = ort.SessionOptions()
+    # The session is kept for the next photo. With the arena it would keep the working memory too, and grow it.
+    sess_opts.enable_cpu_mem_arena = False
 
     if "OMP_NUM_THREADS" in os.environ:
         threads = int(os.environ["OMP_NUM_THREADS"])
