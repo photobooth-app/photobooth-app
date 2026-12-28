@@ -2,6 +2,7 @@ import logging
 from pathlib import Path
 from unittest.mock import patch
 
+import av
 import pytest
 from PIL import Image, ImageOps, ImageSequence
 
@@ -109,6 +110,40 @@ def test_resize_mp4(tmp_path):
     mr.resize_mp4(filepath_in=input, filepath_out=output, scaled_min_length=100)
 
     assert output.is_file()
+
+
+@pytest.mark.parametrize("suffix", [".gif", ".webp", ".avif"])
+@pytest.mark.parametrize("length", [600, 1200])  # fits exactly, fits easily
+def test_animation_that_fits_is_copied(tmp_path, suffix, length):
+    input = tmp_path / f"anim{suffix}"
+    output = tmp_path / f"resized{suffix}"
+    dummy_animation(input, size=(600, 400))
+
+    mr.resize(input, output, length)
+
+    assert output.read_bytes() == input.read_bytes()
+
+
+def test_video_that_fits_is_copied(tmp_path):
+    input = ASSETS_PATH / "video.mp4"
+    output = tmp_path / "video.mp4"
+    with av.open(input) as container:
+        video = container.streams.video[0].codec_context
+        longest_side = max(video.width, video.height)
+
+    mr.resize(input, output, longest_side)
+
+    assert output.read_bytes() == input.read_bytes()
+
+
+def test_encoded_mp4_starts_with_its_index(tmp_path):
+    # such a video is copied if it fits, so it has to be playable while loading as it is
+    output = tmp_path / "wigglegram.mp4"
+
+    encode([Image.new("RGB", (64, 64), color) for color in ("red", "green")], output, durations=100)
+
+    data = output.read_bytes()
+    assert data.index(b"moov") < data.index(b"mdat")
 
 
 def test_generate_resized():

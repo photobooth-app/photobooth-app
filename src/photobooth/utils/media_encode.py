@@ -59,7 +59,8 @@ def __pyav_mp4_save(images: list[Image.Image], file_out: Path, durations: int | 
         for i, image in enumerate(images):
             images[i] = image.crop(box=(0, 0, even_w, even_h))
 
-    with av.open(file_out, mode="w") as container:
+    # faststart: browsers can play the video while loading it
+    with av.open(file_out, mode="w", options={"movflags": "faststart"}) as container:
         stream = container.add_stream("h264", rate=fps, options={"crf": "20", "preset": "veryfast"})  # crf lower is better quality
         stream.time_base = Fraction(1, 1000)  # time base is now in milliseconds so we can directly assign the pts from duration
         stream.codec_context.time_base = Fraction(1, 1000)

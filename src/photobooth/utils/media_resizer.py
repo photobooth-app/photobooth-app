@@ -53,6 +53,11 @@ def resize_webp_avif_gif_pillow(
     except KeyError as exc:
         raise RuntimeError(f"Unsupported format: {filepath_out.suffix.lower()}") from exc
 
+    with Image.open(filepath_in) as image:
+        if max(image.size) <= scaled_min_length:  # nothing to scale, encoding again would only lose quality
+            shutil.copyfile(filepath_in, filepath_out)
+            return
+
     method = get_pil_resampling(resampling)
     pil_animated_img = Image.open(filepath_in)
     durations: list[int] = []
@@ -78,6 +83,11 @@ def resize_webp_avif_gif_pillow(
 
 
 def resize_gif_pyav(filepath_in: Path, filepath_out: Path, scaled_min_length: int):
+    with Image.open(filepath_in) as image:
+        if max(image.size) <= scaled_min_length:
+            shutil.copyfile(filepath_in, filepath_out)
+            return
+
     with av.open(filepath_in) as container_in, av.open(filepath_out, mode="w") as container_out:
         stream_in = container_in.streams.video[0]
         tb_in = stream_in.time_base  # GIF timebase (usually 1/100)
@@ -87,12 +97,9 @@ def resize_gif_pyav(filepath_in: Path, filepath_out: Path, scaled_min_length: in
         first_frame = next(container_in.decode(stream_in))
         w, h = first_frame.width, first_frame.height
 
-        scale = scaled_min_length / max(w, h)
-        if scale < 1.0:
-            new_w = int(w * scale)
-            new_h = int(h * scale)
-        else:
-            new_w, new_h = w, h
+        scale = scaled_min_length / max(w, h)  # below 1, smaller ones are copied above
+        new_w = int(w * scale)
+        new_h = int(h * scale)
 
         # Rewind
         container_in.seek(0)
@@ -133,13 +140,7 @@ def resize_gif_pyav(filepath_in: Path, filepath_out: Path, scaled_min_length: in
 
 def resize_mp4(filepath_in: Path, filepath_out: Path, scaled_min_length: int):
     def scale_image_to_min_longest_side(width: int, height: int, max_longest_side: int):
-        longest_side = max(width, height)
-
-        # Only scale down if it's larger than the max allowed
-        if longest_side <= max_longest_side:
-            return width, height  # no scaling needed
-
-        scale_factor = max_longest_side / longest_side
+        scale_factor = max_longest_side / max(width, height)  # below 1, smaller ones are copied below
         new_width = int(width * scale_factor)
         new_height = int(height * scale_factor)
 
@@ -147,6 +148,14 @@ def resize_mp4(filepath_in: Path, filepath_out: Path, scaled_min_length: int):
         new_height += new_height % 2  # round up to nearest even number
 
         return new_width, new_height
+
+    with av.open(filepath_in) as input:
+        video = input.streams.video[0].codec_context
+        fits = max(video.width, video.height) <= scaled_min_length
+
+    if fits:  # nothing to scale, decided before the output is opened
+        shutil.copyfile(filepath_in, filepath_out)
+        return
 
     with av.open(filepath_in) as input, av.open(filepath_out, mode="w", options={"movflags": "faststart"}) as output:
         in_stream = input.streams.video[0]
