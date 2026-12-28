@@ -8,7 +8,7 @@ from simplejpeg import encode_jpeg_yuv_planes
 from photobooth.services.backends.utils.webcam_pictures import PyavPreviewPicture, StreamFormat, decode_packet, encode_preview_frame
 from tests import ASSETS_PATH
 
-from .jpeg import QUALITY, check_jpeg, cv2_encode, cv2_scale, pillow_scale, simplejpeg_scale, turbojpeg_native_scale, turbojpeg_scale
+from .jpeg import QUALITY, check_jpeg, cv2_encode, cv2_scale, pillow_scale, simplejpeg_scale
 
 SOURCE = str(ASSETS_PATH / "video4k.mjpg")
 
@@ -52,8 +52,7 @@ def scale_stream(scale):
         for method, implementations in [
             ("pyav", (pyav_scale_simplejpeg_encode, pyav_scale_cv2_encode)),
             ("bilinear", (pillow_scale, cv2_scale)),
-            ("scaled_decode", (simplejpeg_scale, turbojpeg_scale)),
-            ("native_sampling", (turbojpeg_native_scale,)),
+            ("scaled_decode", (simplejpeg_scale,)),
         ]
         for scale in implementations
     ],
@@ -65,7 +64,7 @@ def test_scale_stream(benchmark, scale):
         expected = sum(1 for packet in container.demux(stream) if packet.size)
     count, last = benchmark(scale_stream, scale)
     assert count == expected > 0
-    check_jpeg(last, size, reencoded=scale is not turbojpeg_native_scale)
+    check_jpeg(last, size)
 
 
 @pytest.mark.parametrize("implementation", ["simplejpeg", "pyav"])

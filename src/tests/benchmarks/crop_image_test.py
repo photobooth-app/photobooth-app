@@ -7,16 +7,11 @@ from PIL import Image
 
 from tests import ASSETS_PATH
 
-from .jpeg import check_jpeg, cv2_encode, pillow_encode, turbojpeg
+from .jpeg import check_jpeg, cv2_encode, pillow_encode
 
-# Align to JPEG MCU boundaries so lossless cropping preserves the requested region.
 X = Y = 16
 SIDE = 512
 BOX = (X, Y, X + SIDE, Y + SIDE)
-
-
-def turbojpeg_crop(data):
-    return turbojpeg.crop(data, X, Y, SIDE, SIDE, copynone=True)
 
 
 def pillow_crop(data):
@@ -33,14 +28,14 @@ def cv2_crop(data):
 @pytest.mark.parametrize(
     "filename,crop",
     [
-        pytest.param(filename, crop, marks=pytest.mark.benchmark(group=f"crop_{filename}_{'lossless' if crop is turbojpeg_crop else 'q85'}"))
+        pytest.param(filename, crop, marks=pytest.mark.benchmark(group=f"crop_{filename}"))
         for filename in ("input.jpg", "input_lores.jpg")
-        for crop in (turbojpeg_crop, pillow_crop, cv2_crop)
+        for crop in (pillow_crop, cv2_crop)
     ],
 )
 def test_crop(benchmark, filename, crop):
     data = (ASSETS_PATH / filename).read_bytes()
     result = benchmark(crop, data)
-    rgb = check_jpeg(result, (SIDE, SIDE), reencoded=crop is not turbojpeg_crop)
+    rgb = check_jpeg(result, (SIDE, SIDE))
     with Image.open(io.BytesIO(data)) as source:
         benchmark.extra_info["psnr_db"] = cv2.PSNR(np.asarray(source.crop(BOX)), rgb)

@@ -4,9 +4,7 @@ import cv2
 import numpy as np
 from PIL import Image, JpegImagePlugin
 from simplejpeg import decode_jpeg, decode_jpeg_header, encode_jpeg
-from turbojpeg import TJFLAG_ACCURATEDCT, TJFLAG_FASTDCT, TJSAMP_420, TurboJPEG
 
-turbojpeg = TurboJPEG()
 QUALITY = 85
 
 
@@ -25,10 +23,6 @@ def pillow_encode(image):
 
 def simplejpeg_encode(bgr):
     return encode_jpeg(bgr, quality=QUALITY, colorspace="BGR", colorsubsampling="420", fastdct=True)
-
-
-def turbojpeg_encode(bgr, flags=TJFLAG_ACCURATEDCT):
-    return turbojpeg.encode(bgr, quality=QUALITY, jpeg_subsample=TJSAMP_420, flags=flags)
 
 
 def check_jpeg(data, size, *, reencoded=True):
@@ -57,15 +51,6 @@ def cv2_scale(data):
     return cv2_encode(cv2.resize(bgr, None, fx=0.5, fy=0.5, interpolation=cv2.INTER_LINEAR))
 
 
-def turbojpeg_scale(data):
-    return turbojpeg_encode(turbojpeg.decode(data, scaling_factor=(1, 2)), flags=TJFLAG_FASTDCT)
-
-
 def simplejpeg_scale(data):
     height, width, *_ = decode_jpeg_header(data)
     return simplejpeg_encode(decode_jpeg(data, colorspace="BGR", min_height=height // 2, min_width=width // 2))
-
-
-def turbojpeg_native_scale(data):
-    # This fused path preserves source subsampling, which can differ from 4:2:0.
-    return turbojpeg.scale_with_quality(data, quality=QUALITY, scaling_factor=(1, 2))

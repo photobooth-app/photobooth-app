@@ -7,7 +7,7 @@ from PIL import Image
 
 from tests import ASSETS_PATH
 
-from .jpeg import check_jpeg, cv2_scale, pillow_draft_scale, pillow_scale, simplejpeg_scale, turbojpeg_native_scale, turbojpeg_scale
+from .jpeg import check_jpeg, cv2_scale, pillow_draft_scale, pillow_scale, simplejpeg_scale
 
 
 @pytest.mark.parametrize(
@@ -15,7 +15,7 @@ from .jpeg import check_jpeg, cv2_scale, pillow_draft_scale, pillow_scale, simpl
     [
         pytest.param(filename, scale, marks=pytest.mark.benchmark(group=f"scale_{filename}"))
         for filename in ("input.jpg", "input_lores.jpg")
-        for scale in (pillow_scale, pillow_draft_scale, cv2_scale, simplejpeg_scale, turbojpeg_scale, turbojpeg_native_scale)
+        for scale in (pillow_scale, pillow_draft_scale, cv2_scale, simplejpeg_scale)
     ],
 )
 def test_scale(benchmark, filename, scale):
@@ -24,5 +24,5 @@ def test_scale(benchmark, filename, scale):
     with Image.open(io.BytesIO(data)) as img:
         size = (img.width // 2, img.height // 2)
         reference = np.asarray(img.resize(size, Image.Resampling.LANCZOS))
-    rgb = check_jpeg(result, size, reencoded=scale is not turbojpeg_native_scale)
+    rgb = check_jpeg(result, size)
     benchmark.extra_info.update(output_bytes=len(result), psnr_db=cv2.PSNR(reference, rgb))

@@ -6,18 +6,10 @@ import numpy as np
 import pytest
 import simplejpeg
 from PIL import Image
-from turbojpeg import TJFLAG_ACCURATEDCT, TJFLAG_FASTDCT, TJSAMP_420
 
 from tests import ASSETS_PATH
 
-from .jpeg import QUALITY, check_jpeg, cv2_encode, pillow_encode, simplejpeg_encode, turbojpeg, turbojpeg_encode
-
-
-def turbojpeg_inplace_encode(frame, buffer):
-    result, length = turbojpeg.encode(frame, quality=QUALITY, jpeg_subsample=TJSAMP_420, flags=TJFLAG_ACCURATEDCT, dst=buffer)
-    if result is not buffer:
-        raise ValueError("TurboJPEG did not reuse the destination buffer")
-    return bytes(memoryview(buffer)[:length])
+from .jpeg import QUALITY, check_jpeg, cv2_encode, pillow_encode, simplejpeg_encode
 
 
 def pillow_encode_bgr(frame, fmt, **options):
@@ -53,15 +45,9 @@ def cases():
     # Include conversion from the camera format and return owned bytes in every case.
     encoders = {
         "jpeg": {
-            "turbojpeg": turbojpeg_encode,
-            "turbojpeg_inplace": turbojpeg_inplace_encode,
+            "simplejpeg": simplejpeg_encode,  # with the fast DCT, the others use the accurate one
             "opencv": cv2_encode,
             "pillow": partial(pillow_encode_bgr, fmt="JPEG"),
-        },
-        # SimpleJPEG does not expose TurboJPEG's explicit accurate DCT flag.
-        "jpeg_fast": {
-            "turbojpeg": partial(turbojpeg_encode, flags=TJFLAG_FASTDCT),
-            "simplejpeg": simplejpeg_encode,
         },
         "webp": {
             "opencv": partial(cv2_encode_bgr, ext=".webp", params=[cv2.IMWRITE_WEBP_QUALITY, QUALITY]),
@@ -76,10 +62,7 @@ def cases():
             "pillow": partial(pillow_encode_bgr, fmt="PNG", compress_level=1),
         },
         "avif": {"pillow": partial(pillow_encode_bgr, fmt="AVIF", quality=QUALITY, speed=10)},
-        "jpeg_i420": {
-            "simplejpeg": simplejpeg_yuv420_encode,
-            "turbojpeg": partial(turbojpeg.encode_from_yuv, quality=QUALITY, jpeg_subsample=TJSAMP_420, flags=TJFLAG_FASTDCT),
-        },
+        "jpeg_i420": {"simplejpeg": simplejpeg_yuv420_encode},
     }
     for resolution, filename in [("hires", "input.jpg"), ("lores", "input_lores.jpg")]:
         for codec, libraries in encoders.items():
@@ -90,13 +73,11 @@ def cases():
 
 @pytest.mark.parametrize("filename,codec,encode", list(cases()))
 def test_encode(benchmark, filename, codec, encode):
-    frame = turbojpeg.decode((ASSETS_PATH / filename).read_bytes())
+    frame = simplejpeg.decode_jpeg((ASSETS_PATH / filename).read_bytes(), colorspace="BGR")
     height, width = frame.shape[:2]
     if codec == "jpeg_i420":
         yuv = full_range_i420(frame)
         data = benchmark(encode, yuv, height, width)
-    elif encode is turbojpeg_inplace_encode:
-        data = benchmark(encode, frame, bytearray(turbojpeg.buffer_size(frame, TJSAMP_420)))
     else:
         data = benchmark(encode, frame)
 

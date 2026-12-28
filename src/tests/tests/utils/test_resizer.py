@@ -11,13 +11,6 @@ from tests import ASSETS_PATH
 
 from ..util import dummy_animation, get_exiforiented_jpeg, get_jpeg
 
-try:
-    from turbojpeg import TurboJPEG
-
-    turbojpeg = TurboJPEG()
-except Exception:
-    pytest.skip("turbojpeg is not avail on this system", allow_module_level=True)
-
 logger = logging.getLogger(name=None)
 
 
