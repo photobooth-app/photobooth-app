@@ -487,6 +487,7 @@ def _connect(monkeypatch: pytest.MonkeyPatch, links: dict[str, dict[str, str]], 
 VIDEO_CAPTURE, META_CAPTURE = 0x00000001, 0x00800000
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="device files of Linux")
 def test_discover_lists_only_devices_delivering_pictures(monkeypatch: pytest.MonkeyPatch):
     _connect(
         monkeypatch,
@@ -506,6 +507,7 @@ def test_discover_lists_only_devices_delivering_pictures(monkeypatch: pytest.Mon
     ]
 
 
+@pytest.mark.skipif(sys.platform != "linux", reason="device files of Linux")
 def test_discover_tells_identical_cameras_apart(monkeypatch: pytest.MonkeyPatch):
     """both have the same id, so it belongs to only one of them"""
     _connect(

@@ -241,4 +241,6 @@ def test_video(camera):
     ],
 )
 def test_live_view_size_follows_the_factor(config: dict, expected: tuple[int, int]):
-    assert Picamera2Driver(GroupCameraPicamera2(**config))._streams((2304, 1296))["lores"]["size"] == expected
+    driver = Picamera2Driver(GroupCameraPicamera2(**config))
+
+    assert driver._streams(driver._modes.video)["lores"]["size"] == expected
