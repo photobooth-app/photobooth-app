@@ -36,6 +36,7 @@ class FolderImageSource:
 
 class VirtualCameraDriver(CameraDriver):
     file_prefix = "virtualcamera"
+    can_preview_in_still_mode = True
     asset_file = Path(__file__).parent.joinpath("assets", "backend_virtualcamera", "video", "demovideo.mp4").resolve()
     asset_still_file = Path(__file__).parent.joinpath("assets", "backend_virtualcamera", "video", "hires.jpg").resolve()
     asset_nominal_fps = 25

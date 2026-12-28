@@ -75,6 +75,7 @@ class FrameTimes:
 
 class WigglecamDriver(CameraDriver):
     file_prefix = "wigglecam"
+    can_preview_in_still_mode = True
     CONNECT_TIMEOUT = 5.0  # seconds to reach all nodes, tried again later otherwise
     RESULT_TIMEOUT = 3.0  # seconds to wait for the next photo of a node after the trigger
     MAX_SPREAD = 20_000_000  # ns between the first and the last photo to consider them taken at the same time
@@ -137,7 +138,7 @@ class WigglecamDriver(CameraDriver):
         if mode is Mode.STANDBY:
             # without a subscriber the nodes do not send their streams
             self._stop_stream()
-        elif mode is Mode.PREVIEW and not self._lores:
+        elif not self._lores:  # STILL as well, the live view goes on during a countdown
             self._lores = self._subscriber(PORT_LORES, 1.0)
 
     def read_preview(self, timeout: float) -> Picture | None:

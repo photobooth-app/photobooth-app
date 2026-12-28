@@ -87,6 +87,18 @@ def test_photos_of_all_nodes_are_the_same_frame(nodes, monkeypatch: pytest.Monke
     assert all(timestamps[0] == timestamps[1] for timestamps in checked)
 
 
+def test_countdown_from_standby_shows_the_live_view(nodes):
+    driver = WigglecamDriver(_config())
+
+    with running_session(driver) as (session, loop):
+        session.request_mode(Mode.STANDBY)
+        assert wait_until(lambda: session.stats().mode == "standby")
+        session.prepare_still()
+
+        assert loop.run(session.next_frame(None, None, 5.0), timeout=8).data
+        assert session.stats().mode == "still"
+
+
 def test_standby_stops_the_streams(nodes):
     driver = WigglecamDriver(_config())
 

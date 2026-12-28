@@ -1,7 +1,6 @@
 import asyncio
 import io
 import logging
-import threading
 from unittest import mock
 from unittest.mock import patch
 
@@ -16,6 +15,8 @@ from photobooth.services.acquisition import AcquisitionService
 from photobooth.services.camera.framehub import Frame
 from photobooth.services.camera.session import CameraSession
 from photobooth.utils.exceptions import BackendNotRunning, CameraBusy, CameraUnavailable
+
+from ...util import wait_until
 
 logger = logging.getLogger(name=None)
 DUMMY_JPEG = b"\xff\xd8" + b"\x00" * 200 + b"\xff\xd9"
@@ -55,22 +56,18 @@ def test_aquire_still_exception(client: TestClient, error: Exception, status_cod
 def test_aquire_multiple_withmodechange(client: TestClient):
     camera = container.acquisition_service.get_camera(appconfig.cameras.backend_stills_id)
     assert isinstance(camera, CameraSession)
-    prepared = threading.Event()
 
-    with patch.object(camera.driver, "prepare_still", side_effect=prepared.set):
-        for _i in range(4):
-            prepared.clear()
+    for _i in range(4):
+        response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/capture")
+        assert response.status_code == 202
 
-            response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/capture")
-            assert response.status_code == 202
+        # virtual countdown, long enough to change the mode
+        assert wait_until(lambda: camera.stats().mode == "still", timeout=5)
 
-            # virtual countdown, long enough to change the mode
-            assert prepared.wait(timeout=5)
+        capture(client)
 
-            capture(client)
-
-            response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/video")
-            assert response.status_code == 202
+        response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/video")
+        assert response.status_code == 202
 
 
 def test_aquire_multiple_nomodechange(client: TestClient):
