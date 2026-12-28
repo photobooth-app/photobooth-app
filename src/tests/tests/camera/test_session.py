@@ -895,6 +895,53 @@ def test_service_prepares_the_stills_camera_on_countdown(_service_with_fake):
     assert wait_until(lambda: "STILL" in driver.calls)
 
 
+@pytest.mark.parametrize("recording", [False, True])
+def test_busy_countdowns_leave_lighting_alone_and_allow_later_capture(_service_with_fake, recording):
+    service, _ = _service_with_fake
+
+    def countdowns():
+        with patch.object(acquisition.pluggy_pm, "hook") as hooks, patch.object(service, "prepare_recording") as audio:
+            service.thrill_still()
+            service.thrill_multicam()
+            service.thrill_video(with_audio=True)
+            audio.assert_called_once()
+            with pytest.raises(CameraBusy):
+                service.capture_still_blocking()
+            hooks.acq_thrill.assert_not_called()
+            hooks.acq_thrill_still.assert_not_called()
+            hooks.acq_thrill_multicam.assert_not_called()
+            hooks.acq_thrill_video.assert_not_called()
+            hooks.acq_before_shot.assert_not_called()
+            hooks.acq_after_shot.assert_not_called()
+
+    if recording:
+        path = service.start_recording()
+        try:
+            countdowns()
+        finally:
+            service.stop_recording()
+            path.unlink(missing_ok=True)
+    else:
+        with patch.object(acquisition.pluggy_pm.hook, "acq_before_get_still", side_effect=countdowns) as before:
+            service.capture_still_blocking().unlink()
+            before.assert_called_once()
+
+    # Only the hooks were skipped. The job can take its photo once the camera is free.
+    service.capture_still_blocking().unlink()
+
+
+def test_free_camera_runs_countdown_hooks(_service_with_fake):
+    service, _ = _service_with_fake
+    with patch.object(acquisition.pluggy_pm, "hook") as hooks:
+        service.thrill_still()
+        service.thrill_multicam()
+        service.thrill_video()
+        assert hooks.acq_thrill.call_count == 3
+        hooks.acq_thrill_still.assert_called_once()
+        hooks.acq_thrill_multicam.assert_called_once()
+        hooks.acq_thrill_video.assert_called_once()
+
+
 def test_service_stop_ends_waiting_calls(_service_with_fake):
     service, driver = _service_with_fake
     driver.picture = lambda: None
@@ -1035,8 +1082,9 @@ def test_recording_protects_session_without_frame_requests():
             for mode in Mode:
                 with pytest.raises(CameraBusy):
                     session.request_mode(mode)
-            with pytest.raises(CameraBusy):
-                session.prepare_still()
+            assert not session.prepare_still()
+            assert not session.prepare_video()
+            assert session.stats().mode == "video"
             with pytest.raises(CameraBusy):
                 loop.run(session.reserve_recording())
             with pytest.raises(CameraBusy):
@@ -1048,10 +1096,9 @@ def test_recording_protects_session_without_frame_requests():
         assert wait_until(lambda: session.stats().mode == "standby")
         next_recording = loop.run(session.reserve_recording())
         recording.clear()  # a timed-out worker finally exits
-        with pytest.raises(CameraBusy):
-            session.prepare_still()
+        assert not session.prepare_still()
         next_recording.clear()
-        session.prepare_still()
+        assert session.prepare_still()
         assert wait_until(lambda: session.stats().mode == "still")
 
 
@@ -1062,6 +1109,8 @@ def test_active_photo_prevents_recording():
         shot = loop.submit(session.capture_still(None))
         try:
             assert wait_until(lambda: "capture" in driver.calls)
+            assert not session.prepare_video()
+            assert not session.prepare_still()
             with pytest.raises(CameraBusy):
                 loop.run(session.reserve_recording())
         finally:
@@ -1150,9 +1199,10 @@ def test_source_read_does_not_change_photo_countdown():
     with running_session(driver) as (session, loop):
         session.prepare_still()
         assert wait_until(lambda: session.stats().mode == "still")
-        frame = loop.run(session.next_source(None, 2))
-        assert frame.mode is Mode.STILL
-        assert not frame.picture.video_requested
+        with pytest.raises(TimeoutError):
+            loop.run(session.next_source(None, 0.1))
+        assert driver.reads > 0
+        assert session.stats().mode == "still"
         assert "PREVIEW" not in driver.calls
 
 

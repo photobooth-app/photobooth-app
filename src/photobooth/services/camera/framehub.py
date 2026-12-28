@@ -109,12 +109,12 @@ class FrameHub:
             await self._published[view].wait()
         raise BackendNotRunning("camera stopped")
 
-    async def next_source(self, view: int, after: int | None, timeout: float, *, video_only: bool = True) -> SourceFrame:
+    async def next_source(self, view: int, after: int | None, timeout: float) -> SourceFrame:
         async with asyncio.timeout(timeout):
             # A read started before the switch can still finish in photo mode.
             while True:
                 frame = await self._source(view, after)
-                if not video_only or frame.mode is Mode.PREVIEW:
+                if frame.mode is Mode.PREVIEW:
                     return frame
                 after = frame.seq
 

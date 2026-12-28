@@ -142,30 +142,31 @@ class AcquisitionService(BaseService):
 
     def thrill_still(self):
         """called by job processor when a countdown for stills is started"""
-        self.prepare_still()
-        pluggy_pm.hook.acq_thrill()
-        pluggy_pm.hook.acq_thrill_still()
+        # A busy camera can be free by shutter time. Leave its current lighting alone.
+        if self.prepare_still():
+            pluggy_pm.hook.acq_thrill()
+            pluggy_pm.hook.acq_thrill_still()
 
     def thrill_video(self, with_audio: bool = False):
         """called by job processor when a countdown for video is started"""
         if with_audio:
             self.prepare_recording()
-        if self._video_id and (camera := self._cameras.get(self._video_id)):
-            camera.prepare_video()
-        pluggy_pm.hook.acq_thrill()
-        pluggy_pm.hook.acq_thrill_video()
+        camera = self._cameras.get(self._video_id) if self._video_id else None
+        if camera is not None and camera.prepare_video():
+            pluggy_pm.hook.acq_thrill()
+            pluggy_pm.hook.acq_thrill_video()
 
     def thrill_multicam(self):
         """called by job processor when a countdown for multicam is started"""
-        self.prepare_still(self._multicam_id)
-        pluggy_pm.hook.acq_thrill()
-        pluggy_pm.hook.acq_thrill_multicam()
+        if self.prepare_still(self._multicam_id):
+            pluggy_pm.hook.acq_thrill()
+            pluggy_pm.hook.acq_thrill_multicam()
 
-    def prepare_still(self, camera_id: ConfigId | None = None):
-        """a photo follows soon, the camera can get ready. Does not block."""
+    def prepare_still(self, camera_id: ConfigId | None = None) -> bool:
+        """Ask the camera to get ready without reserving it or blocking the countdown."""
         camera_id = self._stills_id if camera_id is None else camera_id
-        if camera_id and (camera := self._cameras.get(camera_id)):
-            camera.prepare_still()
+        camera = self._cameras.get(camera_id) if camera_id else None
+        return camera is not None and camera.prepare_still()
 
     def prepare_recording(self):
         """a video with audio follows soon, the microphone can open. Does not block."""

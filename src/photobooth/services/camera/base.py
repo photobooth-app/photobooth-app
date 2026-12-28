@@ -61,11 +61,13 @@ class Camera(ABC):
     def request_mode(self, mode: Mode):  # noqa: B027, optional
         """switching is done automatically, this is to hint what comes next"""
 
-    def prepare_still(self):  # noqa: B027, optional
-        """a countdown is running, a photo follows soon"""
+    def prepare_still(self) -> bool:
+        """Return whether the camera accepted the photo countdown."""
+        return False
 
-    def prepare_video(self):  # noqa: B027, optional
-        """a countdown is running, a video follows soon"""
+    def prepare_video(self) -> bool:
+        """Return whether the camera accepted the video countdown."""
+        return False
 
     @abstractmethod
     def is_available(self) -> bool:

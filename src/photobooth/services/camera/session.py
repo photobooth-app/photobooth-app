@@ -211,15 +211,19 @@ class CameraSession(Camera):
         if self._state is State.STOPPED:
             raise BackendNotRunning(f"{self} stopped")
         self._demand()
-        return await self._hub.next_source(self.driver.video_view, after, timeout, video_only=self._recording.is_set())
+        return await self._hub.next_source(self.driver.video_view, after, timeout)
+
+    def _photo_busy(self, owner: asyncio.Task | None = None) -> bool:
+        pending = self._pending
+        reserved = self._photo_owner is not None and self._photo_owner is not owner
+        return reserved or self._active is not None or (pending is not None and pending.is_open)
 
     def _check_free(self, *, owner: asyncio.Task | None = None):
         if self._state is State.STOPPED:
             raise BackendNotRunning(f"{self} stopped")
         if self._recording.is_set():
             raise CameraBusy(f"{self} is recording a video")
-        reserved = self._photo_owner is not None and self._photo_owner is not owner
-        if reserved or self._active or (self._pending and self._pending.is_open):
+        if self._photo_busy(owner):
             raise CameraBusy(f"{self} is taking a photo already")
         if self._state in (State.FAILED, State.HUNG):
             raise CameraUnavailable(f"{self} is not available: {self._last_error}")
@@ -245,15 +249,20 @@ class CameraSession(Camera):
         return recording
 
     def request_mode(self, mode: Mode):
-        if self._recording.is_set() or self._photo_owner:
+        if not self._queue_mode(mode):
             raise CameraBusy(f"{self} is capturing")
+
+    def prepare_still(self) -> bool:
+        return self._queue_mode(Mode.STILL)
+
+    def prepare_video(self) -> bool:
+        return self._queue_mode(Mode.PREVIEW)
+
+    def _queue_mode(self, mode: Mode) -> bool:
+        if self._recording.is_set() or self._photo_busy():
+            return False
         self._loop.call_soon(self._apply_mode_request, mode)
-
-    def prepare_still(self):
-        self.request_mode(Mode.STILL)
-
-    def prepare_video(self):
-        self.request_mode(Mode.PREVIEW)
+        return True
 
     def reconnect(self):
         """close and open the camera again"""
@@ -311,7 +320,7 @@ class CameraSession(Camera):
         self._wake.set()
 
     def _apply_mode_request(self, mode: Mode):
-        if self._recording.is_set() or self._photo_owner:
+        if self._recording.is_set() or self._photo_busy():
             return  # a capture started while the command was queued
         if mode is Mode.STANDBY:
             self._last_demand = None
