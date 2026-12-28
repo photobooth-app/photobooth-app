@@ -1,52 +1,111 @@
-<h1 align="center"><img src="https://raw.githubusercontent.com/photobooth-app/photobooth-app/main/assets/logo/logo-text-blue-transparent.png" alt="photobooth app logo" /></h1>
+<!-- markdownlint-disable MD033 -->
+<h1 align="center">
+    <img src="assets/logo/logo-text-blue-transparent.png"
+      width="154"
+      alt="Photobooth-App">
+</h1>
 
-Welcome to your brand-new open-source photobooth-app! Written in Python 🐍, coming along with a modern Vue3 frontend.
+<p align="center">
+  <a href="https://pypi.org/project/photobooth-app/">
+    <img src="https://img.shields.io/pypi/v/photobooth-app"
+      alt="PyPI">
+  </a>
+  <a
+    href="https://github.com/photobooth-app/photobooth-app/actions/workflows/pytests.yml">
+    <img src="https://github.com/photobooth-app/photobooth-app/actions/workflows/pytests.yml/badge.svg"
+      alt="pytest">
+  </a>
+  <a href="https://codecov.io/gh/photobooth-app/photobooth-app">
+    <img src="https://codecov.io/gh/photobooth-app/photobooth-app/branch/main/graph/badge.svg?token=SBB5DGX17V"
+      alt="codecov">
+  </a>
+  <a href="https://crowdin.com/project/photobooth-app">
+    <img src="https://badges.crowdin.net/photobooth-app/localized.svg"
+      alt="crowdin">
+  </a>
+</p>
 
-[![PyPI](https://img.shields.io/pypi/v/photobooth-app)](https://pypi.org/project/photobooth-app/)
-[![lint](https://github.com/photobooth-app/photobooth-app/actions/workflows/linter.yml/badge.svg)](https://github.com/photobooth-app/photobooth-app/actions/workflows/linter.yml)
-[![pytest](https://github.com/photobooth-app/photobooth-app/actions/workflows/pytests.yml/badge.svg)](https://github.com/photobooth-app/photobooth-app/actions/workflows/pytests.yml)
-[![codecov](https://codecov.io/gh/photobooth-app/photobooth-app/branch/main/graph/badge.svg?token=SBB5DGX17V)](https://codecov.io/gh/photobooth-app/photobooth-app)
-[![crowdin](https://badges.crowdin.net/photobooth-app/localized.svg)](https://crowdin.com/project/photobooth-app)
+<p align="center">
+  <strong>Build your own open-source photo booth.</strong><br>
+  Start with a laptop and webcam or build a Raspberry Pi touchscreen booth.
+</p>
 
-**[Installation](https://photobooth-app.org/setup/installation)** - **[Documentation](https://photobooth-app.org/)** - **[PyPI package](https://pypi.org/project/photobooth-app/)** - **[3d printed box](https://photobooth-app.org/3dprintedphotobooth/)**
+<p align="center">
+  <a href="https://photobooth-app.org/setup/installation">
+    <strong>Installation</strong>
+  </a> ·
+  <a href="https://photobooth-app.org/">Documentation</a> ·
+  <a href="https://photobooth-app.org/3dprintedphotobooth/">
+    3D-printable cases
+  </a> ·
+  <a href="https://photobooth-app.org/tour/projects">
+    Example projects
+  </a>
+</p>
 
-## 😍 Features
+<p align="center">
+  <a href="https://photobooth-app.org/tour/screenshots">
+    <img src="assets/screenshots/frontpage.png"
+      width="640"
+      alt="Photobooth-App live camera preview and capture buttons">
+  </a>
+</p>
+<!-- markdownlint-enable MD033 -->
 
-📷 Capture stills, animated gif, collages, 🪃 boomerangs and 3d wigglegrams!  
-🫶 Supports DSLR, Raspberry Pi cameras and webcameras  
-🎉 Live preview during countdown and on the home screen  
-🛫 Optimized for speed, highly response UI  
-🫶 Combine multiple cameras, dedicate one for high quality stills and another one for the livestream  
-💡 Integrates with WLED to signal countdown using LED rings  
-🤝 Linux, Raspberry Pi and Windows platforms supported  
-🔓 Open-source, non-restrictive MIT license  
+## Features
 
-[![photobooth-app screenshot of the frontpage](https://raw.githubusercontent.com/photobooth-app/photobooth-app/main/assets/screenshots/frontpage.png)](https://photobooth-app.org/introduction/screenshots)
+- **Live preview** — Guests can frame their shot on the home screen and adjust
+  their pose throughout the countdown.
+- **Capture modes** — Take photos, assemble collages, record videos or create
+  animated GIFs, boomerangs and 3D wigglegrams.
+- **Custom layouts** — [Add frames, text and backgrounds][layouts] for each
+  event while keeping the original photos.
+- **Gallery** — Guests can browse their shots and
+  [print or email a copy][sharing] once you configure those options.
 
-[Find more screenshots in the documentation](https://photobooth-app.org/introduction/screenshots)
+## Build your own
 
-## 🔧 Build your own
+| Build | Hardware | Camera setup |
+| --- | --- | --- |
+| Desktop | Laptop and USB webcam | Use one camera for preview and photos. |
+| Compact | Raspberry Pi, camera module and touchscreen | Mount the camera just above the screen in a [printed case][cases]. |
+| DSLR | Supported DSLR and webcam | Webcam for preview, DSLR for stills. |
+| [WiggleCam][wigglecam] | Four Pi cameras in the reference design | Capture one pose from multiple angles to create a 3D wigglegram. |
 
-Following resources are helpful to start building your own photobooth:
+[Install Photobooth-App][install] on Raspberry Pi OS, Linux, Windows or macOS.
+No camera yet? [Take a test photo][demo] with the virtual camera.
 
-- [Requirements](https://photobooth-app.org/setup/installation#prerequisites)
-- [Installation instructions](https://photobooth-app.org/setup/installation)
-- [Camera specific setup](https://photobooth-app.org/setup/configuration/camera_setup)
+Before you build the enclosure, [check camera compatibility][cameras] and
+compare the live preview with a saved photo. With two cameras, test the edges of
+the frame so everyone in the preview makes it into the shot.
 
-You need inspiration first, have a look what others did:
+## Extend & customize
 
-- [3d-printed reference photobooth-box](https://photobooth-app.org/3dprintedphotobooth/)
-- [Example projects](https://photobooth-app.org/introduction/projects)
-- [Find screenshots in the documentation](https://photobooth-app.org/introduction/screenshots)
+- [GPIO][gpio] — Wire a physical shutter button to a Raspberry Pi.
+- [WLED][wled] — Show the countdown on an LED ring around the lens.
+- [REST API][api] — Trigger a capture from an external controller or stream the
+  preview to a second screen.
 
-### ©️ License
+## Contributing & support
 
-The software is licensed under the MIT license.
+Photobooth-App uses Python and FastAPI for the backend and Vue 3 for the
+[frontend][frontend]. The project is released under the [MIT license][license].
 
-### 🎉 Donation
+[Contribute code][contribute] · [Help translate][translate] ·
+[Donate via PayPal][donate]
 
-If you like my work and like to keep me motivated you can sponsor me:
-
-[![Donate](https://img.shields.io/badge/Donate-PayPal-green.svg)](https://www.paypal.com/donate/?hosted_button_id=8255Y566TBNEC)
-
-Or help [translate the software in your language](https://github.com/photobooth-app/photobooth-app/blob/main/CONTRIBUTING.md#help-translate-the-app).
+[layouts]: https://photobooth-app.org/setup/configuration/mediaprocessing
+[sharing]: https://photobooth-app.org/setup/configuration/share_print
+[cases]: https://photobooth-app.org/3dprintedphotobooth/
+[wigglecam]: https://photobooth-app.org/wigglegramcamera/
+[install]: https://photobooth-app.org/setup/installation
+[demo]: https://photobooth-app.org/setup/installation#take-your-first-photo
+[cameras]: https://photobooth-app.org/setup/configuration/camera_setup
+[gpio]: https://photobooth-app.org/setup/configuration/gpio
+[wled]: https://photobooth-app.org/setup/plugins/wled
+[api]: https://photobooth-app.org/reference/api
+[frontend]: https://github.com/photobooth-app/photobooth-frontend
+[license]: LICENSE.md
+[contribute]: CONTRIBUTING.md#setting-up-the-repo
+[translate]: CONTRIBUTING.md#help-translate-the-app
+[donate]: https://www.paypal.com/donate/?hosted_button_id=8255Y566TBNEC
