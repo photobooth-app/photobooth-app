@@ -1,4 +1,3 @@
-import time
 from functools import partial
 from pathlib import Path, PureWindowsPath
 from threading import Event
@@ -16,6 +15,8 @@ from photobooth.plugins.synchronizer.shareondemand import ShareOnDemandService
 from photobooth.plugins.synchronizer.synchronizer import Synchronizer
 from photobooth.plugins.synchronizer.types import CopyOperation, DeleteOperation, TaskDelete
 from photobooth.utils.backoff import Backoff
+
+from ..util import wait_until
 
 
 @pytest.fixture(scope="function")
@@ -351,9 +352,7 @@ def test_regularSync_uses_copy_for_upload_only_remotes():
 
     regular_sync = ThreadedRegularSync(rclone=rclone, fullsync_remotes=remotes, sync_interval_s=999)
     try:
-        deadline = time.monotonic() + 2.0
-        while time.monotonic() < deadline and rclone.job_list.call_count < 1:
-            time.sleep(0.01)
+        wait_until(lambda: rclone.job_list.call_count >= 1)
     finally:
         regular_sync.stop()
 
@@ -371,10 +370,7 @@ def test_regular_sync_stop_aborts_running_jobs():
     rclone.job_list.return_value = MagicMock(runningIds=[42])  # large transfer, never finishes during the test
 
     regular_sync = ThreadedRegularSync(rclone=rclone, fullsync_remotes=remotes, sync_interval_s=999, usb_drive_change_monitor=False)
-    deadline = time.monotonic() + 2.0
-    while time.monotonic() < deadline and rclone.job_list.call_count < 2:
-        time.sleep(0.01)
-    assert rclone.job_list.call_count >= 2, "worker is expected to wait while the job is running"
+    assert wait_until(lambda: rclone.job_list.call_count >= 2), "worker is expected to wait while the job is running"
 
     regular_sync.stop(timeout=1)
     assert not regular_sync._worker.is_alive()
@@ -476,13 +472,7 @@ def test_immediate_sync_submit_nonblocking_and_worker_skips_unavailable():
     pipeline = ThreadedImmediateSyncPipeline(rclone=rclone, remotes=remotes, max_concurrency=1, max_retries=3, retry_delay=0.01)
     try:
         pipeline.submit(TaskCopy(Path("media/test.jpg")))
-        deadline = time.monotonic() + 2.0
-        while time.monotonic() < deadline:
-            if pipeline.get_stats().failed == 1:
-                break
-            time.sleep(0.01)
-
-        assert pipeline.get_stats().failed == 1
+        assert wait_until(lambda: pipeline.get_stats().failed == 1)
         assert rclone.ls.call_count == 1
         rclone.copyfile_async.assert_not_called()
         assert pipeline.results[0].status == JobStatus.FAILED
@@ -510,9 +500,7 @@ def test_regular_sync_survives_exceptions_and_continues():
 
     regular_sync = ThreadedRegularSync(rclone=rclone, fullsync_remotes=remotes, sync_interval_s=999, usb_drive_change_monitor=False)
     try:
-        deadline = time.monotonic() + 2.0
-        while time.monotonic() < deadline and rclone.job_list.call_count < 1:
-            time.sleep(0.01)
+        wait_until(lambda: rclone.job_list.call_count >= 1)
 
         assert rclone.sync_async.call_count == 1
         assert rclone.job_list.call_count == 1

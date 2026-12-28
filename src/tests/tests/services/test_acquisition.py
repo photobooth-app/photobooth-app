@@ -16,7 +16,7 @@ from photobooth.services.camera.base import Camera, CameraStats
 from photobooth.services.camera.driver import Mode
 from photobooth.services.camera.session import CameraSession
 from photobooth.utils.exceptions import CameraBusy, CameraUnavailable
-from tests.tests.util import block_until_device_is_running, wait_until
+from tests.tests.util import wait_until
 
 logger = logging.getLogger(name=None)
 
@@ -190,7 +190,7 @@ def test_simulated_stop_exceptions(_acqs: AcquisitionService):
 def test_get_livestream_virtualcamera(_acqs: AcquisitionService):
     camera = _acqs.get_camera(appconfig.cameras.backend_video_id)
     assert isinstance(camera, CameraSession)
-    block_until_device_is_running(camera)
+    assert wait_until(camera.is_running, timeout=10)
 
     i = 0
     for i in range(10):  # frame is bytes

@@ -23,7 +23,6 @@ from sqlalchemy.orm import Session
 from photobooth import PATH_CAMERA_ORIGINAL, PATH_PROCESSED
 from photobooth.database.database import engine
 from photobooth.database.models import Mediaitem, ShareLimits
-from photobooth.services.camera.base import Camera
 from photobooth.services.camera.driver import CameraDriver, JpegPicture
 from photobooth.services.camera.framehub import SourceFrame
 from photobooth.services.camera.loop import CameraLoop
@@ -42,12 +41,6 @@ def wait_until(condition: Callable[[], bool], timeout: float = 2.0) -> bool:
         time.sleep(0.01)
 
     return True
-
-
-def block_until_device_is_running(camera: Camera):
-    """Mostly used for testing to ensure the device is up."""
-    if not wait_until(camera.is_running, timeout=10):
-        raise RuntimeError("abort waiting for startup!")
 
 
 def frame_source(get_jpeg: Callable[[], bytes]) -> Callable[[int | None], SourceFrame]:

@@ -16,7 +16,7 @@ from photobooth.services.processing import ACTION_TO_MODEL, ProcessingMachine, P
 from photobooth.services.recorder import audio
 from photobooth.utils.exceptions import ProcessMachineOccupiedError
 
-from ..util import FakeSounddevice, block_until_device_is_running, video_duration
+from ..util import FakeSounddevice, video_duration, wait_until
 
 logger = logging.getLogger(name=None)
 
@@ -27,7 +27,7 @@ def _container() -> Generator[Container, None, None]:
     container.reload()
 
     # ensure video backend is running, otherwise tests can fail on slower devices like rpi4
-    block_until_device_is_running(container.acquisition_service.get_camera(appconfig.cameras.backend_video_id))
+    assert wait_until(container.acquisition_service.get_camera(appconfig.cameras.backend_video_id).is_running, timeout=10)
 
     yield container
     container.stop()

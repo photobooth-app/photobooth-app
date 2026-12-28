@@ -19,18 +19,13 @@ from photobooth.plugins.synchronizer.synchronizer import Synchronizer
 from photobooth.plugins.synchronizer.transfers import remove_incomplete_file
 from photobooth.plugins.synchronizer.types import JobStatus, TaskCopy
 
+from ..util import wait_until
+
 FILE_SIZE = 20_000_000
 
 
 def _files(path: Path) -> dict[str, int]:
     return {p.relative_to(path).as_posix(): p.stat().st_size for p in path.rglob("*") if p.is_file()}
-
-
-def _wait_until(condition, timeout: float = 8):
-    deadline = time.monotonic() + timeout
-    while not condition():
-        assert time.monotonic() < deadline, "timeout waiting for condition"
-        time.sleep(0.02)
 
 
 @pytest.fixture(params=["local", "sftp", "webdav"])
@@ -62,7 +57,7 @@ def remote(request, tmp_path: Path) -> Generator[tuple[str, Path], None, None]:
             with socket.socket() as s:
                 return s.connect_ex(("127.0.0.1", port)) == 0
 
-        _wait_until(listening)
+        assert wait_until(listening, timeout=8)
         yield name, target
     finally:
         server.kill()
@@ -99,7 +94,7 @@ def test_stop_leaves_no_incomplete_file(synchronizer: Synchronizer, remote: tupl
     else:
         synchronizer._regular_sync = ThreadedRegularSync(rclone=rclone, fullsync_remotes=remotes, sync_interval_s=999, usb_drive_change_monitor=False)
 
-    _wait_until(lambda: any(0 < size < FILE_SIZE for size in _files(target).values()))
+    assert wait_until(lambda: any(0 < size < FILE_SIZE for size in _files(target).values()), timeout=8)
 
     started = time.monotonic()
     synchronizer.stop()
@@ -125,14 +120,14 @@ def test_immediate_delete_preserves_copy_only_backup(tmp_path: Path, synchronize
         file.parent.mkdir()
         file.write_bytes(b"image")
     synchronizer.collection_files_added(files, priority_modifier=0)
-    _wait_until(lambda: pipeline.get_stats().finished == 4)
+    assert wait_until(lambda: pipeline.get_stats().finished == 4, timeout=8)
     expected = {file.as_posix(): 5 for file in files}
     assert _files(mirror) == _files(backup) == expected
 
     for file in files:
         file.unlink()
     synchronizer.collection_files_deleted(files)
-    _wait_until(lambda: pipeline.get_stats().finished == 6)
+    assert wait_until(lambda: pipeline.get_stats().finished == 6, timeout=8)
     assert _files(mirror) == {}
     assert _files(backup) == expected
 
@@ -147,13 +142,13 @@ def test_immediate_copies_completely_and_reports_failure(tmp_path: Path, synchro
     synchronizer._immediate_pipeline = pipeline
 
     pipeline.submit(TaskCopy(Path("media/image.jpg")))
-    _wait_until(lambda: pipeline.get_stats().finished == 1)
+    assert wait_until(lambda: pipeline.get_stats().finished == 1, timeout=8)
     assert _files(target) == {"media/image.jpg": 5}
 
     (target / "media/blocked.jpg").mkdir()  # rclone cannot replace a directory by the file
     (tmp_path / "media/blocked.jpg").write_bytes(b"image")
     pipeline.submit(TaskCopy(Path("media/blocked.jpg")))
-    _wait_until(lambda: pipeline.get_stats().failed == 1)
+    assert wait_until(lambda: pipeline.get_stats().failed == 1, timeout=8)
     assert pipeline.results[1].status == JobStatus.FAILED
 
 
