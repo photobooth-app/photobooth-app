@@ -1,7 +1,6 @@
 import asyncio
 import logging
 from pathlib import Path
-from typing import Literal
 
 from fastapi import APIRouter, HTTPException, Request, WebSocket, status
 from fastapi.responses import FileResponse, StreamingResponse
@@ -9,7 +8,6 @@ from starlette.websockets import WebSocketDisconnect
 
 from ...appconfig import appconfig
 from ...container import container
-from ...services.camera.driver import Mode
 from ...services.camera.framehub import Frame
 from ...services.config.config_id import ConfigId
 from ...services.sse import sse_service
@@ -214,15 +212,4 @@ async def api_multicam_get() -> list[Path]:
     try:
         return await container.acquisition_service.capture_multicam()
     except Exception as exc:
-        raise _capture_error(exc) from exc
-
-
-@router.get("/mode/{backend_id}/{mode}", status_code=status.HTTP_202_ACCEPTED)
-def api_cmd_aquisition_capturemode_get(backend_id: ConfigId, mode: Literal["capture", "video", "standby"]):
-    """set backends to preview or capture mode (usually automatically switched as needed by processingservice)"""
-    _require_camera(backend_id)
-    modes = {"capture": Mode.STILL, "video": Mode.PREVIEW, "standby": Mode.STANDBY}
-    try:
-        container.acquisition_service.request_mode(backend_id, modes[mode])
-    except CameraBusy as exc:
         raise _capture_error(exc) from exc

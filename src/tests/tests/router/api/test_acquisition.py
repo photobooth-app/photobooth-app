@@ -10,14 +10,10 @@ from PIL import Image
 from starlette.websockets import WebSocketDisconnect
 
 from photobooth.appconfig import appconfig
-from photobooth.container import container
 from photobooth.services.acquisition import AcquisitionService
 from photobooth.services.camera.framehub import Frame
-from photobooth.services.camera.session import CameraSession
 from photobooth.services.sse.sse_ import SseEventTranslateableFrontendNotification
 from photobooth.utils.exceptions import BackendNotRunning, CameraBusy, CameraUnavailable
-
-from ...util import wait_until
 
 logger = logging.getLogger(name=None)
 DUMMY_JPEG = b"\xff\xd8" + b"\x00" * 200 + b"\xff\xd9"
@@ -35,14 +31,6 @@ def capture(client: TestClient):
     assert response.status_code == 200
 
 
-def test_aquire_still_capturemode(client: TestClient):
-    response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/capture")
-    assert response.status_code == 202
-
-    response = client.get("/aquisition/still")
-    assert response.status_code == 200
-
-
 @pytest.mark.parametrize(
     ("error", "status_code"),
     [(Exception("mock error"), 500), (CameraBusy("taking a photo already"), 409), (CameraUnavailable("not connected"), 503)],
@@ -54,40 +42,9 @@ def test_aquire_still_exception(client: TestClient, error: Exception, status_cod
         assert "detail" in response.json()
 
 
-def test_aquire_multiple_withmodechange(client: TestClient):
-    camera = container.acquisition_service.get_camera(appconfig.cameras.backend_stills_id)
-    assert isinstance(camera, CameraSession)
-
-    for _i in range(4):
-        response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/capture")
-        assert response.status_code == 202
-
-        # virtual countdown, long enough to change the mode
-        assert wait_until(lambda: camera.stats().mode == "still", timeout=5)
-
-        capture(client)
-
-        response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/video")
-        assert response.status_code == 202
-
-
-def test_aquire_multiple_nomodechange(client: TestClient):
+def test_aquire_multiple(client: TestClient):
     for _i in range(0, 4):
         capture(client)
-
-
-def test_invalid_test_all_modes(client: TestClient):
-    response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/capture")
-    assert response.is_success
-    response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/video")
-    assert response.is_success
-    response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/standby")
-    assert response.is_success
-
-
-def test_invalid_modechange(client: TestClient):
-    response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_stills_id}/invalidmode")
-    assert response.status_code == 422
 
 
 @patch(
@@ -217,18 +174,9 @@ def test_capture_multicamera(client: TestClient):
 
 
 def test_backend_id_api_rejects_indices_and_unknown_devices(client: TestClient):
-    assert client.get("/aquisition/mode/0/video").status_code == 422
-    assert client.get("/aquisition/mode/Unknown0/video").status_code == 404
     assert client.get("/aquisition/stream.mjpg?index_device=0").status_code == 422
     assert client.get("/aquisition/stream.mjpg?backend_id=1").status_code == 422
     assert client.get("/aquisition/stream.mjpg?backend_id=Unknown0").status_code == 404
-
-
-def test_mode_command_is_refused_while_recording(client: TestClient):
-    with patch("photobooth.services.acquisition.AcquisitionService.request_mode", side_effect=CameraBusy("recording a video")):
-        response = client.get(f"/aquisition/mode/{appconfig.cameras.backend_video_id}/standby")
-
-    assert response.status_code == 409
 
 
 @patch("photobooth.services.acquisition.AcquisitionService.next_frame", side_effect=[DUMMY_FRAME, BackendNotRunning("stop")])
