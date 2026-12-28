@@ -224,9 +224,13 @@ def test_video(camera):
     _, session, loop = camera
 
     recorder = SoftwareVideoRecorder(lambda after: loop.run(session.next_source(after, 5.0)), "Picamera2Driver")
-    path = recorder.start_recording(video_framerate=5)
-    time.sleep(2)
-    recorder.stop_recording()
+    recording = loop.run(session.reserve_recording())
+    try:
+        path = recorder.start_recording(video_framerate=5, recording=recording)
+        time.sleep(2)
+        recorder.stop_recording()
+    finally:
+        recording.clear()
 
     assert path and path.is_file() and path.stat().st_size > 0
 

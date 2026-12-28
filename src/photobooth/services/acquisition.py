@@ -75,11 +75,9 @@ class AcquisitionService(BaseService):
 
             self._cameras[cfg.id] = camera
 
-        video_camera = self._cameras[self._video_id]
         self._recorder = SoftwareVideoRecorder(
             next_frame=self._next_video_source,
-            name=video_camera.name,
-            reserve_camera=video_camera.reserve_recording,
+            name=self._cameras[self._video_id].name,
         )
 
         super().started()
@@ -131,11 +129,6 @@ class AcquisitionService(BaseService):
         assert camera_id
 
         return self._loop, self._cameras[camera_id]
-
-    def _camera_for_capture(self, camera_id: ConfigId | None, default_id: ConfigId | None) -> tuple[CameraLoop, Camera]:
-        loop, camera = self._camera_for(camera_id, default_id)
-        camera.check_not_recording()
-        return loop, camera
 
     def stats(self):
         """
@@ -222,42 +215,38 @@ class AcquisitionService(BaseService):
         return loop.run(camera.next_frame(view, after, timeout))
 
     async def capture_still(self, camera_id: ConfigId | None = None, view: int | None = None) -> Path:
-        loop, camera = self._camera_for_capture(camera_id, self._stills_id)
-
-        # plugins may block, so the hooks must not run in the event loop
-        await asyncio.to_thread(self._before_still)
-        try:
-            return await loop.run_async(self._attempts(lambda: camera.capture_still(view)))
-        finally:
-            # ensure even if failed, the wled is set to standby again
-            await asyncio.to_thread(pluggy_pm.hook.acq_after_shot)
+        loop, camera = self._camera_for(camera_id, self._stills_id)
+        return await loop.run_async(self._capture(camera, self._before_still, lambda: camera.capture_still(view)))
 
     def capture_still_blocking(self, camera_id: ConfigId | None = None, view: int | None = None) -> Path:
-        loop, camera = self._camera_for_capture(camera_id, self._stills_id)
-
-        self._before_still()
-        try:
-            return loop.run(self._attempts(lambda: camera.capture_still(view)))
-        finally:
-            pluggy_pm.hook.acq_after_shot()
+        loop, camera = self._camera_for(camera_id, self._stills_id)
+        return loop.run(self._capture(camera, self._before_still, lambda: camera.capture_still(view)))
 
     async def capture_multicam(self, camera_id: ConfigId | None = None) -> list[Path]:
-        loop, camera = self._camera_for_capture(camera_id, self._multicam_id)
-
-        await asyncio.to_thread(self._before_multicam)
-        try:
-            return await loop.run_async(self._attempts(camera.capture_multicam))
-        finally:
-            await asyncio.to_thread(pluggy_pm.hook.acq_after_shot)
+        loop, camera = self._camera_for(camera_id, self._multicam_id)
+        return await loop.run_async(self._capture(camera, self._before_multicam, camera.capture_multicam))
 
     def capture_multicam_blocking(self, camera_id: ConfigId | None = None) -> list[Path]:
-        loop, camera = self._camera_for_capture(camera_id, self._multicam_id)
+        loop, camera = self._camera_for(camera_id, self._multicam_id)
+        return loop.run(self._capture(camera, self._before_multicam, camera.capture_multicam))
 
-        self._before_multicam()
+    async def _capture(self, camera: Camera, before: Callable[[], None], capture: Callable[[], Awaitable[T]]) -> T:
+        with camera.reserve_photo():
+            try:
+                await self._run_hook(before)
+                return await self._attempts(capture)
+            finally:
+                await self._run_hook(pluggy_pm.hook.acq_after_shot)
+
+    @staticmethod
+    async def _run_hook(hook: Callable):
+        # Cancelling the caller cannot stop a plugin thread. Keep the reservation until it finishes.
+        task = asyncio.create_task(asyncio.to_thread(hook))
         try:
-            return loop.run(self._attempts(camera.capture_multicam))
-        finally:
-            pluggy_pm.hook.acq_after_shot()
+            await asyncio.shield(task)
+        except asyncio.CancelledError:
+            await task
+            raise
 
     @staticmethod
     def _before_still():
@@ -282,15 +271,18 @@ class AcquisitionService(BaseService):
         """audio_delay in ms, the setting of the cameras if None"""
         assert self._recorder, "service needs to be started before using the recorder"
 
-        pluggy_pm.hook.acq_before_shot()
-        pluggy_pm.hook.acq_before_get_video()
-
-        delay = appconfig.cameras.audio_delay if audio_delay is None else audio_delay
+        loop, camera = self._camera_for(None, self._video_id)
+        recording = loop.run(camera.reserve_recording())
         try:
-            return self._recorder.start_recording(video_framerate, with_audio, delay / 1000)
-        except Exception:
-            # no video, so no stop_recording() that would set the wled to standby again
-            pluggy_pm.hook.acq_after_shot()
+            pluggy_pm.hook.acq_before_shot()
+            pluggy_pm.hook.acq_before_get_video()
+            delay = appconfig.cameras.audio_delay if audio_delay is None else audio_delay
+            return self._recorder.start_recording(video_framerate, with_audio, delay / 1000, recording=recording)
+        except BaseException:
+            try:
+                pluggy_pm.hook.acq_after_shot()
+            finally:
+                recording.clear()
             raise
 
     def stop_recording(self) -> bool:

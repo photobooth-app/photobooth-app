@@ -1014,9 +1014,11 @@ def test_recorder_skips_photo_read_already_in_progress():
     with running_session(driver) as (session, loop):
         session.prepare_still()
         assert wait_until(lambda: session.stats().mode == "still")
+        recording = loop.run(session.reserve_recording())
         first = loop.submit(session.next_source(None, 2))
         loop.call_soon(driver.unblock_read.set)
         frame = first.result(timeout=3)
+        recording.clear()
         assert frame.picture.to_jpeg() == b"PREVIEW"
         assert frame.picture.video_requested
 
@@ -1026,7 +1028,7 @@ def test_recording_protects_session_without_frame_requests():
     driver.default_mode = Mode.STILL
     driver.can_preview_in_still_mode = True
     with running_session(driver) as (session, loop):
-        release = session.reserve_recording()
+        recording = loop.run(session.reserve_recording())
         try:
             assert wait_until(lambda: driver.reads >= 10)
             assert session.stats().mode == "video"
@@ -1036,19 +1038,19 @@ def test_recording_protects_session_without_frame_requests():
             with pytest.raises(CameraBusy):
                 session.prepare_still()
             with pytest.raises(CameraBusy):
-                session.reserve_recording()
+                loop.run(session.reserve_recording())
             with pytest.raises(CameraBusy):
                 loop.run(session.capture_still(None))
             with pytest.raises(CameraBusy):
                 loop.run(session.capture_multicam())
         finally:
-            release()
+            recording.clear()
         assert wait_until(lambda: session.stats().mode == "standby")
-        release_next = session.reserve_recording()
-        release()  # a timed-out worker finally exits
+        next_recording = loop.run(session.reserve_recording())
+        recording.clear()  # a timed-out worker finally exits
         with pytest.raises(CameraBusy):
             session.prepare_still()
-        release_next()
+        next_recording.clear()
         session.prepare_still()
         assert wait_until(lambda: session.stats().mode == "still")
 
@@ -1061,37 +1063,97 @@ def test_active_photo_prevents_recording():
         try:
             assert wait_until(lambda: "capture" in driver.calls)
             with pytest.raises(CameraBusy):
-                session.reserve_recording()
+                loop.run(session.reserve_recording())
         finally:
             driver.release_capture.set()
         shot.result(timeout=5).unlink()
-        release = session.reserve_recording()
-        release()
+        recording = loop.run(session.reserve_recording())
+        recording.clear()
 
 
 @pytest.mark.parametrize("multicam", [False, True])
 @pytest.mark.parametrize("blocking", [False, True])
 @pytest.mark.asyncio
-async def test_recording_starts_during_photo_hook(_service_with_fake, multicam, blocking):
+async def test_photo_reserves_before_hooks_and_until_cleanup(_service_with_fake, multicam, blocking):
     service, driver = _service_with_fake
     hook = "_before_multicam" if multicam else "_before_still"
-    recordings: list[Path] = []
-    with patch.object(service, hook, side_effect=lambda: recordings.append(service.start_recording())):
+    driver.num_views = 2
+    driver.capture_multicam = lambda: [driver.capture_still(0), driver.capture_still(1)]
+
+    def try_video():
+        with pytest.raises(CameraBusy):
+            service.start_recording()
+
+    with (
+        patch.object(service, hook, side_effect=try_video) as before,
+        patch.object(acquisition.pluggy_pm.hook, "acq_before_get_video") as video,
+        patch.object(acquisition.pluggy_pm.hook, "acq_after_shot", side_effect=try_video) as after,
+    ):
+        if blocking:
+            result = service.capture_multicam_blocking() if multicam else service.capture_still_blocking()
+        else:
+            result = await service.capture_multicam() if multicam else await service.capture_still()
+        before.assert_called_once()
+        after.assert_called_once()
+        video.assert_not_called()
+        for path in result if isinstance(result, list) else [result]:
+            path.unlink()
+
+    assert driver.calls.count("capture") == (2 if multicam else 1)
+
+
+def test_video_reserves_before_hooks(_service_with_fake):
+    service, driver = _service_with_fake
+
+    def try_photo():
+        with pytest.raises(CameraBusy):
+            service.capture_still_blocking()
+        with pytest.raises(CameraBusy):
+            service.capture_multicam_blocking()
+
+    with (
+        patch.object(acquisition.pluggy_pm.hook, "acq_before_get_video", side_effect=try_photo) as video,
+        patch.object(acquisition.pluggy_pm.hook, "acq_before_shot") as before,
+        patch.object(acquisition.pluggy_pm.hook, "acq_after_shot") as after,
+    ):
+        path = service.start_recording()
         try:
-            with pytest.raises(CameraBusy):
-                if blocking:
-                    capture = service.capture_multicam_blocking if multicam else service.capture_still_blocking
-                    capture()
-                else:
-                    capture_async = service.capture_multicam if multicam else service.capture_still
-                    await capture_async()
+            video.assert_called_once()
+            before.assert_called_once()
+            after.assert_not_called()
             assert "capture" not in driver.calls
-            with pytest.raises(CameraBusy):
-                service.prepare_still()
         finally:
             service.stop_recording()
-        recordings[0].unlink(missing_ok=True)
+            path.unlink(missing_ok=True)
+        after.assert_called_once()
+
+
+@pytest.mark.parametrize("video", [False, True])
+def test_failed_hook_releases_camera(_service_with_fake, video):
+    service, _ = _service_with_fake
+    with (
+        patch.object(acquisition.pluggy_pm.hook, "acq_before_shot", side_effect=RuntimeError("broken hook")),
+        patch.object(acquisition.pluggy_pm.hook, "acq_after_shot") as after,
+        pytest.raises(RuntimeError, match="broken hook"),
+    ):
+        if video:
+            service.start_recording()
+        else:
+            service.capture_still_blocking()
+    after.assert_called_once()
     service.capture_still_blocking().unlink()
+
+
+def test_source_read_does_not_change_photo_countdown():
+    driver = FakeDriver()
+    driver.can_preview_in_still_mode = True
+    with running_session(driver) as (session, loop):
+        session.prepare_still()
+        assert wait_until(lambda: session.stats().mode == "still")
+        frame = loop.run(session.next_source(None, 2))
+        assert frame.mode is Mode.STILL
+        assert not frame.picture.video_requested
+        assert "PREVIEW" not in driver.calls
 
 
 def test_failed_recorder_releases_session_before_stop(_service_with_fake):
@@ -1109,3 +1171,51 @@ def test_failed_recorder_releases_session_before_stop(_service_with_fake):
         with pytest.raises(RecordingFailed):
             service.stop_recording()
         path.unlink(missing_ok=True)
+
+
+@pytest.mark.asyncio
+async def test_cancelled_photo_keeps_reservation_until_hook_returns(_service_with_fake):
+    service, driver = _service_with_fake
+    entered, finish, cleaned = threading.Event(), threading.Event(), threading.Event()
+
+    def before():
+        entered.set()
+        assert finish.wait(5)
+
+    with (
+        patch.object(service, "_before_still", side_effect=before),
+        patch.object(acquisition.pluggy_pm.hook, "acq_after_shot", side_effect=cleaned.set),
+    ):
+        shot = asyncio.create_task(service.capture_still())
+        try:
+            assert await asyncio.to_thread(entered.wait, 2)
+            shot.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await shot
+            with pytest.raises(CameraBusy):
+                service.start_recording()
+            assert not cleaned.is_set()
+        finally:
+            finish.set()
+        assert await asyncio.to_thread(cleaned.wait, 2)
+
+    assert "capture" not in driver.calls
+
+
+def test_failed_video_start_keeps_reservation_through_cleanup(_service_with_fake, monkeypatch):
+    service, _ = _service_with_fake
+    assert service._recorder
+    monkeypatch.setattr(service._recorder, "START_TIMEOUT", 0.15)
+
+    def cleanup():
+        with pytest.raises(CameraBusy):
+            service.capture_still_blocking()
+
+    with (
+        patch.object(service._recorder, "_start_stream", side_effect=RuntimeError("encoder failed")),
+        patch.object(acquisition.pluggy_pm.hook, "acq_after_shot", side_effect=cleanup) as after,
+        pytest.raises(RuntimeError, match="did not start"),
+    ):
+        service.start_recording()
+    after.assert_called_once()
+    service.capture_still_blocking().unlink()

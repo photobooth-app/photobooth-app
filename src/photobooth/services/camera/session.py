@@ -10,8 +10,9 @@ import queue
 import threading
 import time
 from collections import Counter
-from collections.abc import Callable
+from collections.abc import Callable, Generator
 from concurrent.futures import Future
+from contextlib import contextmanager
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -118,6 +119,7 @@ class CameraSession(Camera):
         # what a countdown, a photo or the recorder ask for, afterwards the camera is in its default mode again
         self._wanted_mode = Mode.STILL
         self._recording = threading.Event()
+        self._photo_owner: asyncio.Task | None = None
         self._wanted_until = 0.0
         self._last_picture = 0.0
         self._interrupted_since: float | None = None
@@ -208,42 +210,43 @@ class CameraSession(Camera):
     async def next_source(self, after: int | None, timeout: float) -> SourceFrame:
         if self._state is State.STOPPED:
             raise BackendNotRunning(f"{self} stopped")
-        if self._recording.is_set():
-            self._demand()
-            return await self._hub.next_source(self.driver.video_view, after, timeout)
+        self._demand()
+        return await self._hub.next_source(self.driver.video_view, after, timeout, video_only=self._recording.is_set())
 
-        # A standalone source reader needs video mode only for the duration of this read.
-        release = await self._reserve_recording()
-        try:
-            return await self._hub.next_source(self.driver.video_view, after, timeout)
-        finally:
-            release()
-
-    def check_not_recording(self):
-        if self._recording.is_set():
-            raise CameraBusy(f"{self} is recording a video")
-
-    def reserve_recording(self) -> Callable[[], None]:
-        return self._loop.run(self._reserve_recording())
-
-    async def _reserve_recording(self) -> Callable[[], None]:
-        # Serialized with _submit on the camera loop. No await between checking and reserving.
+    def _check_free(self, *, owner: asyncio.Task | None = None):
         if self._state is State.STOPPED:
             raise BackendNotRunning(f"{self} stopped")
-        self.check_not_recording()
-        if self._active or (self._pending and self._pending.is_open):
+        if self._recording.is_set():
+            raise CameraBusy(f"{self} is recording a video")
+        reserved = self._photo_owner is not None and self._photo_owner is not owner
+        if reserved or self._active or (self._pending and self._pending.is_open):
             raise CameraBusy(f"{self} is taking a photo already")
+        if self._state in (State.FAILED, State.HUNG):
+            raise CameraUnavailable(f"{self} is not available: {self._last_error}")
 
-        # A late release from a timed-out worker must never release the next recording.
+    @contextmanager
+    def reserve_photo(self) -> Generator[None, None, None]:
+        # Only this task may submit a capture while its hooks and retries are running.
+        self._check_free()
+        self._photo_owner = asyncio.current_task()
+        try:
+            yield
+        finally:
+            self._photo_owner = None
+
+    async def reserve_recording(self) -> threading.Event:
+        # Serialized with photo reservations and _submit on the camera loop.
+        self._check_free()
         recording = threading.Event()
         recording.set()
         self._recording = recording
         self._wanted_until = 0.0
         self._demand()
-        return recording.clear
+        return recording
 
     def request_mode(self, mode: Mode):
-        self.check_not_recording()
+        if self._recording.is_set() or self._photo_owner:
+            raise CameraBusy(f"{self} is capturing")
         self._loop.call_soon(self._apply_mode_request, mode)
 
     def prepare_still(self):
@@ -285,15 +288,9 @@ class CameraSession(Camera):
     # ---------------------------------------------------------
 
     async def _submit(self, view: int, multicam: bool) -> list[Path]:
-        self.check_not_recording()
+        self._check_free(owner=asyncio.current_task())
         if multicam and self.driver.num_views < 2:
             raise RuntimeError(f"cannot get multicam files as {self} has only {self.driver.num_views} subdevices but needs at least 2.")
-        if self._state is State.STOPPED:
-            raise BackendNotRunning(f"{self} stopped")
-        if self._state in (State.FAILED, State.HUNG):
-            raise CameraUnavailable(f"{self} is not available: {self._last_error}")
-        if any(request and request.is_open for request in (self._pending, self._active)):
-            raise CameraBusy(f"{self} is taking a photo already")
 
         request = _Request(view, multicam, asyncio.get_running_loop().create_future())
         self._pending = request
@@ -314,8 +311,8 @@ class CameraSession(Camera):
         self._wake.set()
 
     def _apply_mode_request(self, mode: Mode):
-        if self._recording.is_set():
-            return  # recording started while the command was queued
+        if self._recording.is_set() or self._photo_owner:
+            return  # a capture started while the command was queued
         if mode is Mode.STANDBY:
             self._last_demand = None
             self._wanted_until = 0.0
