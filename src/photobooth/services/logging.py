@@ -168,8 +168,6 @@ class LoggingService(BaseService):
 
         for name in [
             "pywifi",
-            "v4l2py",
-            "linuxpy",
             "httpcore2",
             "httpx2",
         ]:

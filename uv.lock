@@ -859,18 +859,6 @@ wheels = [
 ]
 
 [[package]]
-name = "linuxpy"
-version = "0.25.0"
-source = { registry = "https://pypi.org/simple" }
-dependencies = [
-    { name = "typing-extensions", marker = "python_full_version < '3.12'" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/2c/b0/742fb50fd38b473b2d0335f6ec894618baaeb572380968f73c974b130f50/linuxpy-0.25.0.tar.gz", hash = "sha256:7b234291babc6176a1fe239624f8e1907fc89dc5f7397809360e50e0531c7752", size = 457407, upload-time = "2026-08-20T06:55:47.437Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/18/28/06061c91bda0e992c8fc44de0b69aa7148f2114f130b1fabf5f3dd205cc3/linuxpy-0.25.0-py3-none-any.whl", hash = "sha256:ab94bde0d3902effa0d385e27eee898fcd2253edce1f738fa52abd9f23f0afd0", size = 460752, upload-time = "2026-08-20T06:55:45.502Z" },
-]
-
-[[package]]
 name = "mako"
 version = "1.4.3"
 source = { registry = "https://pypi.org/simple" }
@@ -1275,7 +1263,6 @@ dependencies = [
     { name = "gpiozero" },
     { name = "httpx2" },
     { name = "jsonref" },
-    { name = "linuxpy", marker = "sys_platform == 'linux'" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "olympuswifi" },
@@ -1332,7 +1319,6 @@ requires-dist = [
     { name = "gpiozero", specifier = "~=2.0.0" },
     { name = "httpx2" },
     { name = "jsonref", specifier = ">=1.1.0" },
-    { name = "linuxpy", marker = "sys_platform == 'linux'", specifier = ">=0.10.0" },
     { name = "numpy", specifier = ">=2.0.0" },
     { name = "olympuswifi", specifier = ">=1.0.2" },
     { name = "onnxruntime", specifier = ">=1.29.0,<1.33.0" },

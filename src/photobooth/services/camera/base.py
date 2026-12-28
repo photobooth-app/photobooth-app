@@ -54,9 +54,12 @@ class Camera(ABC):
     def prepare_still(self):  # noqa: B027, optional
         """a countdown is running, a photo follows soon"""
 
-    def is_interrupted(self) -> bool:
-        """true if missing preview frames are expected for a while"""
-        return False
+    def prepare_video(self):  # noqa: B027, optional
+        """a countdown is running, a video follows soon"""
+
+    @abstractmethod
+    def is_available(self) -> bool:
+        """false once the camera is given up on, until then missing preview frames are no failure"""
 
     @abstractmethod
     def is_running(self) -> bool: ...
@@ -92,6 +95,9 @@ class UnavailableCamera(Camera):
     async def next_source(self, after: int | None, timeout: float) -> SourceFrame:
         await asyncio.sleep(timeout)
         raise TimeoutError(self._error)
+
+    def is_available(self) -> bool:
+        return False
 
     def is_running(self) -> bool:
         return False

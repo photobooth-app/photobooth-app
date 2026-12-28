@@ -52,11 +52,10 @@ def test_enabled_if_refers_to_a_switch_without_cycles(model):
 
 
 def test_switches_of_inherited_models_are_complete():
-    v4l2 = _flags(_schema(cameras.GroupCameraV4l2)["properties"])
+    webcam = _flags(_schema(cameras.GroupCameraPyav)["properties"])
     button = _flags(_schema(AppConfig)["properties"]["triggers"]["properties"]["buttons"]["items"]["properties"])
 
-    assert v4l2["camera_standby_when_inactive_time"] == "camera_standby_when_inactive"
-    assert v4l2["HIRES_CAM_RESOLUTION_WIDTH"] == "switch_to_high_resolution_for_stills"
+    assert webcam["camera_standby_when_inactive_time"] == "camera_standby_when_inactive"
     assert button["custom_color"] == "use_custom_color"
     assert button["use_custom_color"] == "enabled"
 

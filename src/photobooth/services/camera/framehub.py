@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from ...utils.exceptions import BackendNotRunning
 from .driver import Picture
 from .encoder import PreviewEncoder
+from .framerate import FrameRateLimiter
 
 # one numbering for all cameras: a consumer may ask for a newer frame after the services were restarted
 _sequence = itertools.count(1)
@@ -36,9 +37,19 @@ class SourceFrame:
 
 
 class FrameHub:
-    """One latest picture per view. Only JPEG consumers trigger encoding, on the camera loop."""
+    """One latest picture per view. Only JPEG consumers trigger encoding, on the camera loop, limited to their framerate."""
 
-    def __init__(self, num_views: int, encoder: PreviewEncoder, orientation: int, on_preview: Callable[[int | None, Exception | None], None]):
+    def __init__(
+        self,
+        num_views: int,
+        encoder: PreviewEncoder,
+        orientation: int,
+        on_preview: Callable[[int | None, Exception | None], None],
+        framerate: int | None = None,
+    ):
+        # pictures encoded per second at most, others are skipped. Per view, like the encoding jobs
+        self._framerate = framerate
+        self._limiters: dict[int | None, FrameRateLimiter] = {}
         self._on_preview = on_preview
         self._generation = 0
         self._encoder = encoder
@@ -73,6 +84,7 @@ class FrameHub:
         for _, task in self._jobs.values():
             task.cancel()
         self._jobs.clear()
+        self._limiters.clear()
 
     def close(self):
         self._closed = True
@@ -100,6 +112,16 @@ class FrameHub:
         async with asyncio.timeout(timeout):
             return await self._source(view, after)
 
+    def _is_due(self, key: int | None, source: SourceFrame) -> bool:
+        if self._framerate is None:
+            return True
+
+        limiter = self._limiters.get(key)
+        if limiter is None:
+            limiter = self._limiters[key] = FrameRateLimiter(self._framerate)
+
+        return limiter.should_process_frame(round(source.timestamp * 1_000_000_000))
+
     async def next(self, view: int, after: int | None, timeout: float) -> Frame:
         async with asyncio.timeout(timeout):
             while True:
@@ -108,6 +130,9 @@ class FrameHub:
                 key = source.picture.view
                 job = self._jobs.get(key)
                 if job is None or (job[0] != source.seq and job[1].done()):
+                    if not self._is_due(key, source):
+                        after = source.seq
+                        continue
                     job = self._jobs[key] = (source.seq, asyncio.create_task(self._encode(source)))
 
                 # wait() keeps the shared job alive if a client disconnects or times out.

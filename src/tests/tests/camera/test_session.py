@@ -19,8 +19,10 @@ from PIL import Image
 from photobooth.appconfig import appconfig
 from photobooth.services import acquisition
 from photobooth.services.acquisition import AcquisitionService
+from photobooth.services.backends.virtualcamera import VirtualCameraDriver
 from photobooth.services.camera.driver import CameraDriver, JpegPicture, Mode, Picture
 from photobooth.services.camera.session import CameraSession, State
+from photobooth.services.config.groups.cameras import GroupCameraVirtual
 from photobooth.utils.exceptions import BackendNotRunning, CameraBusy, CameraConfigError, CameraUnavailable, CaptureFailed
 
 from ..util import running_session, wait_until
@@ -64,9 +66,6 @@ class FakeDriver(CameraDriver):
 
     def set_mode(self, mode: Mode):
         self.calls.append(mode.name)
-
-    def prepare_still(self):
-        self.calls.append("prepare")
 
     def read_preview(self, timeout: float) -> Picture | None:
         if self.block_read.is_set():
@@ -380,17 +379,18 @@ def test_cancelled_capture_leaves_no_file():
             save.assert_not_called()
 
 
-def test_prepare_still_is_forwarded_and_expires():
+def test_countdown_keeps_the_preview_mode_without_still_mode_support():
     driver = FakeDriver()
     with running_session(driver) as (session, loop):
-        session.PREPARE_HOLD = 0.1
+        first = _frame(session, loop)
         session.prepare_still()
+        assert wait_until(lambda: session._wanted_until > 0)
 
-        assert wait_until(lambda: "prepare" in driver.calls)
-        # no photo follows, so the preview is configured again
-        assert wait_until(lambda: driver.calls[driver.calls.index("prepare") :].count("PREVIEW") == 1)
-        assert "STILL" not in driver.calls
-        _frame(session, loop)
+        _frame(session, loop, after=first.seq)
+        assert "STILL" not in driver.calls  # the live view goes on as it is, until the photo is taken
+
+        _capture(session, loop)
+        assert driver.calls[driver.calls.index("capture") - 1] == "STILL"
 
 
 def test_prepare_still_right_after_start_is_not_lost():
@@ -406,7 +406,7 @@ def test_prepare_still_right_after_start_is_not_lost():
         time.sleep(0.05)  # switching to standby now
         session.prepare_still()
 
-        assert wait_until(lambda: "prepare" in driver.calls)
+        assert wait_until(lambda: session._wanted_until > 0)
 
 
 def test_stalled_preview_reconnects():
@@ -478,12 +478,12 @@ def test_preview_stays_in_still_mode_between_photos(idle_timeout: float | None):
         assert wait_until(lambda: session.stats().mode == "still")
         _capture(session, loop)
         _frame(session, loop)
-        assert not session.is_interrupted()
+        assert session.is_available()
 
         # The next countdown starts inside the hold but lasts longer than it.
         now += 1
         session.prepare_still()
-        assert wait_until(lambda: session._ready_until == now + session.PREPARE_HOLD)
+        assert wait_until(lambda: session._wanted_until == now + session.PREPARE_HOLD)
         now += session.AFTER_PHOTO_HOLD
         _frame(session, loop)
         _capture(session, loop)
@@ -596,7 +596,7 @@ def test_single_broken_picture_is_skipped():
         assert driver.calls.count("open") == 1
 
 
-def test_only_broken_pictures_are_no_expected_interruption():
+def test_camera_with_only_broken_pictures_is_given_up():
     """the live view must report an error after a while, not show the last frame forever"""
 
     class Broken(Picture):
@@ -611,7 +611,7 @@ def test_only_broken_pictures_are_no_expected_interruption():
         driver.picture = Broken
         waiting = loop.submit(session.next_frame(None, None, 3))
         try:
-            assert wait_until(lambda: session.stats().state == "reconnecting" and not session.is_interrupted(), timeout=2)
+            assert wait_until(lambda: session.stats().state == "reconnecting" and not session.is_available(), timeout=2)
         finally:
             waiting.cancel()
 
@@ -626,10 +626,54 @@ def test_abandoned_capture_does_not_hide_an_outage():
             _capture(session, loop)
         time.sleep(0.2)
 
-        assert not session.is_interrupted()
+        assert not session.is_available()
 
 
-def test_camera_hanging_in_a_capture_is_no_expected_interruption():
+@pytest.mark.parametrize("can_preview_in_still_mode", [False, True])
+def test_pause_of_the_live_view_is_no_failure(can_preview_in_still_mode: bool):
+    """a camera may deliver nothing for a while, during a countdown or after a photo, without being defective"""
+    driver = FakeDriver()
+    driver.can_preview_in_still_mode = can_preview_in_still_mode
+    with running_session(driver) as (session, loop):
+        _frame(session, loop)
+        driver.picture = lambda: None
+        session.prepare_still()
+        assert session.is_available()
+        _capture(session, loop)
+        with pytest.raises(TimeoutError):
+            _frame(session, loop, timeout=0.3)
+
+        assert session.is_available()
+        assert driver.calls.count("open") == 1
+
+
+def test_silent_camera_is_given_up_until_it_delivers_again():
+    driver = FakeDriver()
+    driver.stall_timeout = 0.1
+    with running_session(driver, retry_delay=0.05) as (session, loop):
+        session.backoff.maximum = 0.05
+        session.INTERRUPTION_GRACE = 0.3
+        _frame(session, loop)
+        driver.picture = lambda: None
+
+        waiting = loop.submit(session.next_frame(None, None, 0.01))  # keeps the camera awake
+        assert wait_until(lambda: session.stats().state == "reconnecting")
+        assert session.is_available()  # connecting again takes a while
+        waiting.cancel()
+
+        def given_up() -> bool:
+            session._loop.call_soon(session._demand)
+            return not session.is_available()
+
+        assert wait_until(given_up, timeout=3)
+
+        driver.picture = lambda: JpegPicture(JPEG)
+        assert wait_until(lambda: session.stats().state == "running")
+        _frame(session, loop)
+        assert session.is_available()
+
+
+def test_camera_hanging_in_a_capture_is_not_available():
     driver = FakeDriver()
     driver.call_timeout = 0.2
     driver.block_capture.set()
@@ -637,11 +681,11 @@ def test_camera_hanging_in_a_capture_is_no_expected_interruption():
         with pytest.raises(CameraUnavailable, match="does not respond"):
             _capture(session, loop)
 
-        assert not session.is_interrupted()
+        assert not session.is_available()
         driver.release_capture.set()
 
 
-def test_failed_camera_is_no_expected_interruption():
+def test_failed_camera_is_not_available():
     driver = FakeDriver()
     driver.capture_errors = [CameraConfigError("unsupported format")]
     with running_session(driver) as (session, loop):
@@ -649,7 +693,7 @@ def test_failed_camera_is_no_expected_interruption():
             _capture(session, loop)
 
         assert wait_until(lambda: session.stats().state == "failed")
-        assert not session.is_interrupted()
+        assert not session.is_available()
 
 
 class SlowOpen(FakeDriver):
@@ -844,10 +888,11 @@ def test_service_gives_up_after_the_configured_attempts(_service_with_fake):
 
 def test_service_prepares_the_stills_camera_on_countdown(_service_with_fake):
     service, driver = _service_with_fake
+    driver.can_preview_in_still_mode = True  # switches at the start of the countdown
 
     service.thrill_still()
 
-    assert wait_until(lambda: "prepare" in driver.calls)
+    assert wait_until(lambda: "STILL" in driver.calls)
 
 
 def test_service_stop_ends_waiting_calls(_service_with_fake):
@@ -931,3 +976,19 @@ def test_traceback_of_a_repeated_error_is_logged_once(caplog: pytest.LogCaptureF
     assert tracebacks == ["not there", "busy"]
     assert len(attempts) == 4
     assert all(attempt.endswith(("not there", "busy")) for attempt in attempts)
+
+
+def test_live_view_is_limited_to_its_framerate_but_not_the_recorder():
+    with running_session(VirtualCameraDriver(GroupCameraVirtual()), livestream_framerate=10) as (session, loop):
+        _frame(session, loop)
+
+        def rate(next_picture) -> float:
+            seq, stamps = None, []
+            for _ in range(8):
+                picture = loop.run(next_picture(seq), timeout=10)
+                seq = picture.seq
+                stamps.append(picture.timestamp)
+            return 7 / (stamps[-1] - stamps[0])
+
+        assert rate(lambda after: session.next_frame(None, after, 5)) <= 11
+        assert rate(lambda after: session.next_source(after, 5)) > 12  # the virtual camera delivers 25, less under load

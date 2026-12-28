@@ -67,23 +67,20 @@ class Framerate:
 class FrameRateLimiter:
     """Select frames from a continuously read stream without blocking the camera thread."""
 
-    TOLERANCE_NS = 2_000_000  # allow 2 ms of jitter around the scheduled time
-
     def __init__(self, target_fps: int):
         if target_fps <= 0:
             raise ValueError("target_fps must be positive")
         self._interval_ns = 1_000_000_000 // target_fps
+        # cameras running at the target rate deliver some frames early; the schedule still caps the average rate
+        self._tolerance_ns = self._interval_ns // 4
         self._next_frame_ns: int | None = None
-
-    def reset(self):
-        self._next_frame_ns = None
 
     def should_process_frame(self, timestamp_ns: int | None = None) -> bool:
         now = time.monotonic_ns() if timestamp_ns is None else timestamp_ns
         deadline = self._next_frame_ns
         if deadline is None or now - deadline >= self._interval_ns:
             deadline = now  # first frame or a missed interval, do not catch up after a stall
-        elif now + self.TOLERANCE_NS < deadline:
+        elif now + self._tolerance_ns < deadline:
             return False
 
         # Keep the cadence even when the camera delivers a frame a little late.

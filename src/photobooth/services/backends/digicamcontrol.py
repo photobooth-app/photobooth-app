@@ -83,6 +83,18 @@ class DigicamcontrolClient:
         return response
 
 
+def _connected_cameras(url: str) -> list[str]:
+    """serial numbers of the cameras of the digiCamControl at this address, none if it is not available"""
+    client = DigicamcontrolClient(url, timeout=1.0)
+    try:
+        return client.cameras()
+    except (requests.RequestException, ConnectionError) as exc:
+        logger.info(f"digiCamControl is not available on {url}: {exc}")
+        return []
+    finally:
+        client.close()
+
+
 class DigicamcontrolDriver(CameraDriver):
     file_prefix = "digicamcontrol"
     # not every camera has a live view, so it runs only if asked for and never just because a photo was taken
@@ -120,16 +132,9 @@ class DigicamcontrolDriver(CameraDriver):
     def discover(cls) -> list[DiscoveredCamera]:
         """digiCamControl is asked at its default address only"""
         url = GroupCameraDigicamcontrol.model_fields["base_url"].default
-        client = DigicamcontrolClient(url, timeout=1.0)
-        try:
-            cameras = client.cameras()
-        except (requests.RequestException, ConnectionError) as exc:
-            logger.info(f"digiCamControl is not available on {url}: {exc}")
-            return []
-        finally:
-            client.close()
+        serials = _connected_cameras(url)
 
-        return [DiscoveredCamera(value=url, label=f"digiCamControl: {', '.join(cameras)} ({url})")] if cameras else []
+        return [DiscoveredCamera(value=url, label=f"digiCamControl: {', '.join(serials)} ({url})")] if serials else []
 
     def open(self):
         self._streaming = False

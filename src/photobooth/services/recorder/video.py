@@ -39,7 +39,7 @@ class SoftwareVideoRecorder:
     - is controlled externally
     """
 
-    START_TIMEOUT = 2.0
+    START_TIMEOUT = 5.0  # a camera resting in the photo resolution may need to switch first
     ABORT_JOIN_TIMEOUT = 3.0  # max seconds to wait for the thread to end if the recording did not start
     STOP_JOIN_TIMEOUT = 20.0  # finishing the file takes a moment, but a call never returning must not hang the job
     MICROPHONE_TIMEOUT = 1.0  # max seconds to wait for the microphone before recording without audio

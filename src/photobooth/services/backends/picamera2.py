@@ -129,10 +129,17 @@ class Picamera2Picture(Picture):
         return piexif.dump({"0th": image_ifd, "Exif": exif_ifd})
 
 
+def _connected_cameras() -> list[tuple[int, str]]:
+    """number and model of each"""
+    # libcamera knows webcams too, but there are better backends for them
+    return [(camera["Num"], camera["Model"]) for camera in Picamera2.global_camera_info() if "/usb" not in camera["Id"]]
+
+
 class Picamera2Driver(CameraDriver):
     file_prefix = "picamera2"
     can_preview_in_still_mode = True
     FRAME_WAIT = 1.5  # e.g. out of CMA memory after switching the mode, the camera stops delivering
+    ENCODER_MAX = 1920  # the JPEG encoder of the Pi 4 cuts off what is wider
     CAPTURE_WAIT = 5.0  # seconds to wait for the frame of a photo
 
     def __init__(self, config: GroupCameraPicamera2):
@@ -140,6 +147,7 @@ class Picamera2Driver(CameraDriver):
         super().__init__(
             orientation="1: 0°",
             idle_timeout=config.camera_standby_when_inactive_time if config.camera_standby_when_inactive else None,
+            resting_mode=config.default_mode,
         )
         self._config: GroupCameraPicamera2 = config
 
@@ -161,11 +169,7 @@ class Picamera2Driver(CameraDriver):
 
     @classmethod
     def discover(cls) -> list[DiscoveredCamera]:
-        return [
-            DiscoveredCamera(value=str(camera["Num"]), label=f"{camera['Model']} ({camera['Num']})")
-            for camera in Picamera2.global_camera_info()
-            if "/usb" not in camera["Id"]  # libcamera knows webcams too, but there are better backends for them
-        ]
+        return [DiscoveredCamera(value=str(number), label=f"{model} ({number})") for number, model in _connected_cameras()]
 
     def open(self):
         tuning = None
@@ -180,12 +184,12 @@ class Picamera2Driver(CameraDriver):
 
         # used for photos and the live view during the countdown
         self._configurations[Mode.STILL] = self._camera.create_still_configuration(
-            **self._streams((self._config.CAPTURE_CAM_RESOLUTION_WIDTH, self._config.CAPTURE_CAM_RESOLUTION_HEIGHT)),
+            **self._streams((self._config.cam_resolution_width, self._config.cam_resolution_height)),
             controls=self._controls(self._config.framerate_still_mode),
         )
         # used for the permanent live view
         self._configurations[Mode.PREVIEW] = self._camera.create_video_configuration(
-            **self._streams((self._config.PREVIEW_CAM_RESOLUTION_WIDTH, self._config.PREVIEW_CAM_RESOLUTION_HEIGHT)),
+            **self._streams((self._config.video_resolution_width, self._config.video_resolution_height)),
             controls=self._controls(self._config.framerate_video_mode),
         )
         self._encoder = MJPEGEncoder()
@@ -284,10 +288,24 @@ class Picamera2Driver(CameraDriver):
             camera.stop_encoder()
             camera.stop()
 
+    def _lores_size(self) -> tuple[int, int]:
+        """
+        The size of the live view and the videos, the same in both modes. It is smaller than the photo by the factor set,
+        further if it did not fit into the frame of the video mode or the hardware encoder.
+        """
+        config = self._config
+        width = config.cam_resolution_width / config.preview_resolution_reduce_factor
+        height = config.cam_resolution_height / config.preview_resolution_reduce_factor
+        max_width = min(config.cam_resolution_width, config.video_resolution_width, self.ENCODER_MAX)
+        max_height = min(config.cam_resolution_height, config.video_resolution_height, self.ENCODER_MAX)
+        scale = min(1.0, max_width / width, max_height / height)
+
+        return int(width * scale) & ~1, int(height * scale) & ~1
+
     def _streams(self, main_size: tuple[int, int]) -> dict:
         return {
             "main": {"size": main_size},
-            "lores": {"size": (self._config.LIVEVIEW_RESOLUTION_WIDTH, self._config.LIVEVIEW_RESOLUTION_HEIGHT)},
+            "lores": {"size": self._lores_size()},
             "encode": "lores",
             "display": "lores",
             "buffer_count": 3,

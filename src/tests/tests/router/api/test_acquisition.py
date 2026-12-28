@@ -14,6 +14,7 @@ from photobooth.container import container
 from photobooth.services.acquisition import AcquisitionService
 from photobooth.services.camera.framehub import Frame
 from photobooth.services.camera.session import CameraSession
+from photobooth.services.sse.sse_ import SseEventTranslateableFrontendNotification
 from photobooth.utils.exceptions import BackendNotRunning, CameraBusy, CameraUnavailable
 
 from ...util import wait_until
@@ -232,17 +233,18 @@ def test_stream_selects_backend_by_id(mock_stream, client: TestClient):
 
 
 @pytest.mark.asyncio
-async def test_websocket_sends_no_outdated_frame_while_camera_is_interrupted():
+async def test_websocket_sends_no_outdated_frame_while_the_camera_is_silent():
     from photobooth.routers.api.acquisition import websocket_endpoint
 
     new_frame = Frame(b"new", seq=2, timestamp=1.0)
     ws = mock.AsyncMock()
     ws.query_params = {}
-    ws.receive_text.side_effect = ["ready", WebSocketDisconnect()]
+    # nothing to read while waiting for the frame: TimeoutError, once per attempt
+    ws.receive_text.side_effect = ["ready", *[TimeoutError] * 6, WebSocketDisconnect()]
 
     with (
         patch("photobooth.services.acquisition.AcquisitionService.next_frame", side_effect=[DUMMY_FRAME, *[TimeoutError] * 6, new_frame]),
-        patch("photobooth.services.acquisition.AcquisitionService.is_interrupted", return_value=True),
+        patch("photobooth.services.acquisition.AcquisitionService.is_available", return_value=True),
     ):
         await websocket_endpoint(ws)
 
@@ -252,24 +254,25 @@ async def test_websocket_sends_no_outdated_frame_while_camera_is_interrupted():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("interrupted", "frames", "delivered"),
+    ("available", "frames", "delivered"),
     [
-        ([True, True], [TimeoutError] * 6 + [DUMMY_FRAME], True),
-        ([True, False], [TimeoutError] * 6, False),  # the camera does not come back
-        ([True], [RuntimeError("no such view")] * 3, False),  # waiting does not help
+        ([True] * 6, [TimeoutError] * 6 + [DUMMY_FRAME], True),
+        ([True, True, False], [TimeoutError] * 3, False),  # the camera does not come back
+        ([], [RuntimeError("no such view")] * 3, False),  # waiting does not help
     ],
 )
-async def test_websocket_opened_while_camera_is_interrupted(interrupted: list[bool], frames: list, delivered: bool):
+async def test_websocket_opened_while_the_camera_is_silent(available: list[bool], frames: list, delivered: bool):
     """there is no last frame to show yet, e.g. during a photo that takes long"""
     from photobooth.routers.api.acquisition import websocket_endpoint
 
     ws = mock.AsyncMock()
     ws.query_params = {}
-    ws.receive_text.side_effect = [WebSocketDisconnect()]
+    # nothing to read while waiting for the frame, afterwards the client leaves
+    ws.receive_text.side_effect = [*[TimeoutError] * 6, WebSocketDisconnect()] if delivered else TimeoutError
 
     with (
         patch("photobooth.services.acquisition.AcquisitionService.next_frame", side_effect=frames),
-        patch("photobooth.services.acquisition.AcquisitionService.is_interrupted", side_effect=interrupted),
+        patch("photobooth.services.acquisition.AcquisitionService.is_available", side_effect=available),
     ):
         await websocket_endpoint(ws)
 
@@ -279,3 +282,25 @@ async def test_websocket_opened_while_camera_is_interrupted(interrupted: list[bo
     else:
         ws.send_bytes.assert_not_awaited()
         ws.close.assert_awaited_once_with(code=1011, reason="camera failed")
+
+
+@pytest.mark.asyncio
+async def test_websocket_stops_waiting_for_a_client_that_left():
+    """a camera that is fine but silent would otherwise be asked for frames forever"""
+    from photobooth.routers.api.acquisition import websocket_endpoint
+
+    ws = mock.AsyncMock()
+    ws.query_params = {}
+    ws.receive_text.side_effect = [TimeoutError, WebSocketDisconnect()]
+
+    with (
+        patch("photobooth.services.acquisition.AcquisitionService.next_frame", side_effect=[TimeoutError] * 6) as next_frame,
+        patch("photobooth.services.acquisition.AcquisitionService.is_available", return_value=True),
+        patch("photobooth.routers.api.acquisition.sse_service.dispatch_event") as dispatch_event,
+    ):
+        await websocket_endpoint(ws)
+
+    assert next_frame.call_count == 2
+    ws.close.assert_not_awaited()
+    # the log records are sent as events as well, but no error is shown to anybody
+    assert not [c for c in dispatch_event.call_args_list if isinstance(c.args[0], SseEventTranslateableFrontendNotification)]

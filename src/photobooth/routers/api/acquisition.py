@@ -48,38 +48,47 @@ async def websocket_endpoint(websocket: WebSocket, backend_id: ConfigId | None =
 
     last_frame: Frame | None = None
 
+    async def client_left() -> bool:
+        # the client sends nothing while it waits for a frame, so reading only tells whether it closed the connection
+        try:
+            await asyncio.wait_for(websocket.receive_text(), timeout=0.01)
+        except WebSocketDisconnect:
+            return True
+        except TimeoutError:
+            pass
+        return False
+
     async def acquire_frame_with_retries() -> bytes | None:
         nonlocal last_frame
 
-        interrupted = True
-        while interrupted:
-            timed_out = False
+        errors = 0
+        while True:
+            try:
+                last_frame = await container.acquisition_service.next_frame(backend_id, index_subdevice, after=last_frame.seq if last_frame else None)
+                return last_frame.data  # success
+            except TimeoutError:
+                # A photo, mode switch or reconnect stops the live view for a while. Wait on instead of closing the connection until
+                # the camera is given up on, the stream continues as soon as it delivers frames again. The last frame is not sent
+                # again meanwhile, the client hides the live view if no frames arrive and would show the outdated one for a moment.
+                if not container.acquisition_service.is_available(backend_id):
+                    break
+                logger.debug("camera livestream timeout")
+            except BackendNotRunning:
+                logger.info("backend stopped, closing stream")
+                await websocket.close(code=1001, reason="backend stopped")
+                return None
+            except Exception as exc:
+                logger.error(exc)
+                errors += 1  # these return immediately, waiting longer does not help
+                if errors == retries:
+                    break
 
-            for attempt in range(retries):
-                try:
-                    last_frame = await container.acquisition_service.next_frame(
-                        backend_id, index_subdevice, after=last_frame.seq if last_frame else None
-                    )
-                    return last_frame.data  # success
-                except TimeoutError:  # backend timeout (mode switching, ...)
-                    logger.debug(f"camera livestream timeout ({attempt + 1}/{retries})")
-                    timed_out = True
-                    continue  # retry
-                except BackendNotRunning:
-                    logger.info("backend stopped, closing stream")
-                    await websocket.close(code=1001, reason="backend stopped")
-                    return None
-                except Exception as exc:
-                    logger.error(exc)
-                    continue  # retry, but likely to fail and then exhaust the retry loop crit
+            # nobody would notice otherwise, and asking for frames keeps the camera awake
+            if await client_left():
+                logger.debug("client disconnected while waiting for a frame")
+                return None
 
-            # A still capture, mode switch or reconnect stops the live view for a while. Wait on instead of closing the connection,
-            # the stream continues as soon as the camera delivers frames again. The last frame is not sent again meanwhile, the client
-            # hides the live view if no frames arrive and would show the outdated one for a moment.
-            # Other errors return immediately, no need to repeat them.
-            interrupted = timed_out and container.acquisition_service.is_interrupted(backend_id)
-
-        logger.error("failed to get frame after max retries, closing stream")
+        logger.error("failed to get a frame, closing stream")
         sse_service.dispatch_event(SseEventTranslateableFrontendNotification(color="negative", message_key="acquisition.stream_error"))
         await websocket.close(code=1011, reason="camera failed")
         return None

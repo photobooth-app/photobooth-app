@@ -8,7 +8,7 @@ from photobooth.appconfig import AppConfig
 from photobooth.plugins.filter_ai_restyler.config import AiStyle, ComfyUIProviderConfig, FilterAiRestylerConfig
 from photobooth.plugins.synchronizer.config import SynchronizerConfig
 from photobooth.services.config.groups.actions import MulticameraProcessing, MultiImageJobControl, VideoProcessing
-from photobooth.services.config.groups.cameras import GroupBackend, GroupCameraPicamera2, GroupCameraPyav, GroupCameras, GroupCameraV4l2
+from photobooth.services.config.groups.cameras import GroupBackend, GroupCameraPicamera2, GroupCameraPyav, GroupCameras
 from photobooth.services.config.groups.share import ShareProcessing
 from photobooth.services.config.migrations.cameras import migrate_indices
 from photobooth.services.config.models.models import AnimationMergeDefinition, ImageElementConfig, TextElementConfig
@@ -162,7 +162,6 @@ def test_file_clear_and_empty_text_remain_distinct():
     ("model", "field"),
     [
         (GroupCameraPicamera2, "camera_num"),
-        (GroupCameraPyav, "cam_framerate"),
         (MultiImageJobControl, "approve_autoconfirm_timeout"),
         (ShareProcessing, "share_blocked_time"),
     ],
@@ -302,10 +301,8 @@ def test_invalid_dimensions_fail_during_model_validation(value):
 @pytest.mark.parametrize(
     ("model", "width", "height"),
     [
-        (GroupCameraPicamera2, "CAPTURE_CAM_RESOLUTION_WIDTH", "CAPTURE_CAM_RESOLUTION_HEIGHT"),
+        (GroupCameraPicamera2, "cam_resolution_width", "cam_resolution_height"),
         (GroupCameraPyav, "cam_resolution_width", "cam_resolution_height"),
-        (GroupCameraV4l2, "CAM_RESOLUTION_WIDTH", "CAM_RESOLUTION_HEIGHT"),
-        (GroupCameraV4l2, "HIRES_CAM_RESOLUTION_WIDTH", "HIRES_CAM_RESOLUTION_HEIGHT"),
     ],
 )
 def test_camera_dimensions_must_be_positive(model, width, height):
@@ -314,11 +311,9 @@ def test_camera_dimensions_must_be_positive(model, width, height):
     assert {error["loc"] for error in exc.value.errors()} == {(width,), (height,)}
 
 
-def test_v4l2_frame_rate_defaults_and_slider():
-    assert GroupCameraV4l2.model_validate({"backend_type": "WebcamV4l"}).framerate == 15
-    field = GroupCameraV4l2.model_json_schema()["properties"]["framerate"]
-    assert (field["minimum"], field["maximum"]) == (5, 25)
-    assert field["ui_schema_extra"]["slider"]
+def test_webcam_frame_rates_default_to_the_camera():
+    config = GroupCameraPyav.model_validate({})
+    assert (config.framerate_still_mode, config.framerate_video_mode) == (0, 0)
 
 
 def test_dimension_schema_and_new_collage_defaults():
@@ -361,3 +356,9 @@ def test_nested_secret_defaults_are_not_editable_placeholders():
     assert properties["entries"]["items"]["default"] == {"name": "example"}
     assert "private" not in json.dumps(schema)
     assert "********" not in json.dumps(schema)
+
+
+@pytest.mark.parametrize(("model", "device"), [(GroupCameraPicamera2, "camera_num"), (GroupCameraPyav, "device_identifier")])
+def test_camera_is_chosen_before_its_resolutions(model, device):
+    fields = list(model.model_fields)
+    assert fields.index(device) < fields.index("cam_resolution_width")

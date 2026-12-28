@@ -63,10 +63,12 @@ def frame_source(get_jpeg: Callable[[], bytes]) -> Callable[[int | None], Source
 
 
 @contextmanager
-def running_session(driver: CameraDriver, retry_delay: float = 0.01) -> Generator[tuple[CameraSession, CameraLoop]]:
+def running_session(
+    driver: CameraDriver, retry_delay: float = 0.01, livestream_framerate: int | None = None
+) -> Generator[tuple[CameraSession, CameraLoop]]:
     """the driver served by a session like in the acquisition service"""
     loop = CameraLoop()
-    session = CameraSession(driver, loop)
+    session = CameraSession(driver, loop, livestream_framerate)
     session.RETRY_DELAY = retry_delay
     session.start()
     try:

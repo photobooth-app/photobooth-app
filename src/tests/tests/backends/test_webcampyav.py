@@ -4,6 +4,7 @@ import logging
 import sys
 from collections.abc import Generator
 from fractions import Fraction
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal
 from unittest.mock import MagicMock
@@ -16,13 +17,15 @@ from av.video.reformatter import ColorRange, VideoReformatter
 from PIL import Image
 
 from photobooth.services.backends import webcampyav
-from photobooth.services.backends.webcampyav import (
+from photobooth.services.backends.utils import webcam_devices, webcam_pictures
+from photobooth.services.backends.utils.webcam_pictures import (
+    LiveView,
     PyavPreviewPicture,
     PyavRawStillPicture,
     StreamFormat,
-    WebcamPyavDriver,
     encode_preview_frame,
 )
+from photobooth.services.backends.webcampyav import WebcamPyavDriver
 from photobooth.services.camera.driver import DiscoveredCamera, JpegPicture, Mode
 from photobooth.services.camera.loop import CameraLoop
 from photobooth.services.camera.session import CameraSession
@@ -38,6 +41,11 @@ def _jpeg(size: tuple[int, int]) -> bytes:
     buffer = io.BytesIO()
     Image.new("RGB", size, (10, 20, 30)).save(buffer, format="JPEG")
     return buffer.getvalue()
+
+
+def _preview_picture(data: bytes, stream: StreamFormat, reduce_factor: int) -> PyavPreviewPicture:
+    live_view = LiveView((stream.width, stream.height), (0, 0), reduce_factor)
+    return PyavPreviewPicture(data, stream, reduce_factor, live_view)
 
 
 class _Packet:
@@ -191,14 +199,11 @@ def test_preview_continues_in_still_mode(monkeypatch: pytest.MonkeyPatch):
         assert len(opened) == 1
 
 
-def test_preview_offers_every_packet(monkeypatch: pytest.MonkeyPatch):
-    _fake_open(monkeypatch, _FakeInput(b"jpeg"))
-    driver = WebcamPyavDriver(GroupCameraPyav())
-    driver.set_mode(Mode.PREVIEW)
+@pytest.mark.parametrize(("still", "video", "expected"), [(0, 0, None), (10, 25, "25"), (10, 0, None)])
+def test_camera_is_asked_for_a_framerate_serving_both_modes(still: int, video: int, expected: str | None):
+    driver = WebcamPyavDriver(GroupCameraPyav(framerate_still_mode=still, framerate_video_mode=video))
 
-    pictures = [driver.read_preview(1.0) for _ in range(7)]
-
-    assert all(picture is not None for picture in pictures)
+    assert driver._options().get("framerate") == expected
 
 
 def test_empty_packet_is_no_picture(monkeypatch: pytest.MonkeyPatch):
@@ -246,10 +251,10 @@ def test_unscaled_mjpeg_preview_skips_decoding(monkeypatch: pytest.MonkeyPatch):
     jpeg = _jpeg((64, 48))
     stream = StreamFormat("mjpeg", 64, 48, "yuvj420p", ColorRange.JPEG)
     decode = MagicMock()
-    monkeypatch.setattr(webcampyav, "decode_packet", decode)
+    monkeypatch.setattr(webcam_pictures, "decode_packet", decode)
 
-    monkeypatch.setattr(webcampyav, "_scaled_mjpeg_preview", MagicMock(side_effect=AssertionError))
-    assert PyavPreviewPicture(jpeg, stream, reduce_factor=1).to_jpeg() is jpeg
+    monkeypatch.setattr(webcam_pictures, "_scaled_mjpeg_preview", MagicMock(side_effect=AssertionError))
+    assert _preview_picture(jpeg, stream, 1).to_jpeg() is jpeg
     decode.assert_not_called()
 
 
@@ -257,8 +262,8 @@ def test_unscaled_mjpeg_preview_skips_decoding(monkeypatch: pytest.MonkeyPatch):
 @pytest.mark.parametrize("color_range", [ColorRange.JPEG, ColorRange.UNSPECIFIED])
 def test_scaled_mjpeg_preview_uses_packet_dimensions_without_pyav(monkeypatch: pytest.MonkeyPatch, factor: int, color_range: ColorRange):
     stream = StreamFormat("mjpeg", 320, 240, "yuvj420p", color_range)
-    monkeypatch.setattr(webcampyav, "decode_packet", MagicMock(side_effect=AssertionError))
-    picture = PyavPreviewPicture(_jpeg((128, 96)), stream, factor)
+    monkeypatch.setattr(webcam_pictures, "decode_packet", MagicMock(side_effect=AssertionError))
+    picture = _preview_picture(_jpeg((128, 96)), stream, factor)
     with Image.open(io.BytesIO(picture.to_jpeg())) as img:
         assert img.size == (128 // factor, 96 // factor)
         assert img.getpixel((0, 0)) == pytest.approx((10, 20, 30), abs=3)
@@ -268,8 +273,8 @@ def test_scaled_mjpeg_preview_uses_packet_dimensions_without_pyav(monkeypatch: p
 def test_mjpeg_preview_retries_with_pyav(monkeypatch: pytest.MonkeyPatch, operation: str):
     stream = StreamFormat("mjpeg", 64, 48, "yuvj420p", ColorRange.JPEG)
     failure = MagicMock(side_effect=ValueError("unsupported JPEG"))
-    monkeypatch.setattr(webcampyav.simplejpeg, operation, failure)
-    with Image.open(io.BytesIO(PyavPreviewPicture(_jpeg((64, 48)), stream, 2).to_jpeg())) as img:
+    monkeypatch.setattr(webcam_pictures.simplejpeg, operation, failure)
+    with Image.open(io.BytesIO(_preview_picture(_jpeg((64, 48)), stream, 2).to_jpeg())) as img:
         assert img.size == (32, 24)
     failure.assert_called_once()
 
@@ -277,8 +282,8 @@ def test_mjpeg_preview_retries_with_pyav(monkeypatch: pytest.MonkeyPatch, operat
 @pytest.mark.parametrize("size,color_range", [((642, 482), ColorRange.JPEG), ((640, 480), ColorRange.MPEG)])
 def test_mjpeg_preview_uses_pyav_for_even_rounding_or_limited_range(monkeypatch: pytest.MonkeyPatch, size: tuple[int, int], color_range: ColorRange):
     stream = StreamFormat("mjpeg", *size, "yuvj420p", color_range)
-    monkeypatch.setattr(webcampyav.simplejpeg, "decode_jpeg", MagicMock(side_effect=AssertionError))
-    with Image.open(io.BytesIO(PyavPreviewPicture(_jpeg(size), stream, 2).to_jpeg())) as img:
+    monkeypatch.setattr(webcam_pictures.simplejpeg, "decode_jpeg", MagicMock(side_effect=AssertionError))
+    with Image.open(io.BytesIO(_preview_picture(_jpeg(size), stream, 2).to_jpeg())) as img:
         assert img.size == (320, 240)
 
 
@@ -290,11 +295,11 @@ def test_mjpeg_preview_uses_pyav_for_even_rounding_or_limited_range(monkeypatch:
     ],
 )
 def test_pictures_are_converted(stream: StreamFormat, data: bytes):
-    video = PyavPreviewPicture(data, stream, reduce_factor=2).to_video_frame()
+    video = _preview_picture(data, stream, 2).to_video_frame()
     assert (video.width, video.height, video.format.name) == (32, 24, "yuv420p")
     assert video.color_range == ColorRange.MPEG
 
-    for picture, size in ((PyavPreviewPicture(data, stream, reduce_factor=2), (32, 24)), (PyavRawStillPicture(data, stream), (64, 48))):
+    for picture, size in ((_preview_picture(data, stream, 2), (32, 24)), (PyavRawStillPicture(data, stream), (64, 48))):
         with Image.open(io.BytesIO(picture.to_jpeg())) as img:
             assert img.size == size
 
@@ -309,7 +314,7 @@ def test_raw_pictures_keep_the_color_range(color_range: ColorRange, grays: tuple
     for luma, gray in zip((16, 235), grays, strict=True):
         data = bytes([luma, 128]) * (64 * 48)
 
-        for picture in (PyavPreviewPicture(data, stream, reduce_factor=1), PyavRawStillPicture(data, stream)):
+        for picture in (_preview_picture(data, stream, 1), PyavRawStillPicture(data, stream)):
             with Image.open(io.BytesIO(picture.to_jpeg())) as img:
                 assert img.convert("L").getpixel((32, 24)) == pytest.approx(gray, abs=3)
 
@@ -330,6 +335,8 @@ def _raw_red_above_blue(layout: str) -> bytes:
     y, u, v = np.split(frame.reformat(format="yuv420p").to_ndarray().reshape(-1), [64 * 48, 64 * 48 * 5 // 4])
     if layout == "nv12":
         return y.tobytes() + np.stack([u, v], axis=1).tobytes()
+    if layout == "yu12":
+        return y.tobytes() + u.tobytes() + v.tobytes()
     assert layout == "yv12"
     return y.tobytes() + v.tobytes() + u.tobytes()
 
@@ -340,6 +347,7 @@ def _raw_red_above_blue(layout: str) -> bytes:
         ("yuyv422", "yuyv422", "YUY2", None),
         ("uyvy422", "uyvy422", "UYVY", None),
         ("nv12", "nv12", "NV12", None),
+        ("yu12", "yuv420p", "I420", None),  # what FFmpeg tells for a YU12 camera on Linux
         ("yv12", "yuv420p", "YV12", None),  # u and v are swapped, only the tag tells
         ("bgr24 bottom up", "bgr24", "\0\0\0\0", b"BottomUp\0"),  # dshow, only the extradata tells
     ],
@@ -390,8 +398,8 @@ def test_close_without_open():
 
 def test_discover_uses_the_names_of_the_system_on_mac(monkeypatch: pytest.MonkeyPatch):
     output = "Camera:\n\n    HD Webcam:\n\n      Model ID: HD Webcam\n      Unique ID: 0x123\n\n    OBS Camera:\n\n      Unique ID: 1\n"
-    monkeypatch.setattr(webcampyav.sys, "platform", "darwin")
-    monkeypatch.setattr(webcampyav.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout=output))
+    monkeypatch.setattr(webcam_devices.sys, "platform", "darwin")
+    monkeypatch.setattr(webcam_devices.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(stdout=output))
 
     cameras = WebcamPyavDriver.discover()
 
@@ -405,7 +413,7 @@ def test_discover_uses_the_names_of_directshow_on_windows(monkeypatch: pytest.Mo
         SimpleNamespace(description="OBS Virtual Camera", media_types=["video"]),
         SimpleNamespace(description="Microphone", media_types=["audio"]),
     ]
-    monkeypatch.setattr(webcampyav.sys, "platform", "win32")
+    monkeypatch.setattr(webcam_devices.sys, "platform", "win32")
     monkeypatch.setattr(av, "enumerate_input_devices", lambda format_name: devices)
 
     cameras = WebcamPyavDriver.discover()
@@ -417,7 +425,7 @@ def test_discover_finds_nothing_if_directshow_fails_on_windows(monkeypatch: pyte
     def enumerate_input_devices(format_name: str):
         raise av.error.OSError(errno.EIO, "I/O error")
 
-    monkeypatch.setattr(webcampyav.sys, "platform", "win32")
+    monkeypatch.setattr(webcam_devices.sys, "platform", "win32")
     monkeypatch.setattr(av, "enumerate_input_devices", enumerate_input_devices)
 
     assert WebcamPyavDriver.discover() == []
@@ -428,6 +436,7 @@ def test_discover_finds_nothing_if_directshow_fails_on_windows(monkeypatch: pyte
     [
         ("linux", "auto", "input_format", "mjpeg"),
         ("linux", "nv12", "input_format", "nv12"),
+        ("linux", "yuv420p", "input_format", "yuv420p"),  # YU12
         ("win32", "nv12", "pixel_format", "nv12"),
         ("win32", "auto", "pixel_format", None),  # dshow cannot be asked for mjpeg
         pytest.param(
@@ -437,7 +446,7 @@ def test_discover_finds_nothing_if_directshow_fails_on_windows(monkeypatch: pyte
     ],
 )
 def test_pixel_format_is_requested(
-    platform: str, pixel_format: Literal["auto", "mjpeg", "nv12"], option: str, value: str | None, monkeypatch: pytest.MonkeyPatch
+    platform: str, pixel_format: Literal["auto", "mjpeg", "nv12", "yuv420p"], option: str, value: str | None, monkeypatch: pytest.MonkeyPatch
 ):
     monkeypatch.setattr(webcampyav.sys, "platform", platform)
 
@@ -460,6 +469,167 @@ def test_device_name(platform: str, device: str, expected: str, monkeypatch: pyt
     monkeypatch.setattr(webcampyav.sys, "platform", platform)
 
     assert WebcamPyavDriver(GroupCameraPyav(device_identifier=device))._device_name_platform() == expected
+
+
+def _connect(monkeypatch: pytest.MonkeyPatch, links: dict[str, dict[str, str]], devices: dict[str, tuple[str, str, int] | OSError]):
+    """fake the device files and the persistent names of Linux"""
+
+    def query_capability(file: Path) -> tuple[str, str, int]:
+        capability = devices[str(file)]
+        if isinstance(capability, OSError):
+            raise capability
+        return capability
+
+    monkeypatch.setattr(webcam_devices.sys, "platform", "linux")
+    monkeypatch.setattr(webcam_devices, "_video_devices", lambda: [Path(file) for file in devices])
+    monkeypatch.setattr(webcam_devices, "_query_capability", query_capability)
+    monkeypatch.setattr(webcam_devices, "_device_links", lambda folder: {Path(file): link for file, link in links.get(folder, {}).items()})
+
+
+VIDEO_CAPTURE, META_CAPTURE = 0x00000001, 0x00800000
+
+
+def test_discover_lists_only_devices_delivering_pictures(monkeypatch: pytest.MonkeyPatch):
+    _connect(
+        monkeypatch,
+        {"/dev/v4l/by-id": {"/dev/video0": "/dev/v4l/by-id/webcam-index0", "/dev/video1": "/dev/v4l/by-id/webcam-index1"}},
+        {
+            "/dev/video10": ("Virtual", "platform:v4l2loopback-000", VIDEO_CAPTURE),
+            "/dev/video0": ("Webcam", "usb-1", VIDEO_CAPTURE),
+            "/dev/video1": ("Webcam", "usb-1", META_CAPTURE),
+            "/dev/video2": ("unicam", "platform:fe801000.csi", VIDEO_CAPTURE),
+            "/dev/video3": OSError("gone meanwhile"),
+        },
+    )
+
+    assert WebcamPyavDriver.discover() == [
+        DiscoveredCamera(value="/dev/v4l/by-id/webcam-index0", label="Webcam (/dev/video0)"),
+        DiscoveredCamera(value="/dev/video10", label="Virtual (/dev/video10)"),
+    ]
+
+
+def test_discover_tells_identical_cameras_apart(monkeypatch: pytest.MonkeyPatch):
+    """both have the same id, so it belongs to only one of them"""
+    _connect(
+        monkeypatch,
+        {
+            "/dev/v4l/by-id": {"/dev/video2": "/dev/v4l/by-id/webcam", "/dev/video4": "/dev/v4l/by-id/other"},
+            "/dev/v4l/by-path": {"/dev/video0": "/dev/v4l/by-path/port1", "/dev/video2": "/dev/v4l/by-path/port2"},
+        },
+        {
+            "/dev/video0": ("Webcam", "usb-1", VIDEO_CAPTURE),
+            "/dev/video2": ("Webcam", "usb-2", VIDEO_CAPTURE),
+            "/dev/video4": ("Other", "usb-3", VIDEO_CAPTURE),
+        },
+    )
+
+    assert [camera.value for camera in WebcamPyavDriver.discover()] == [
+        "/dev/v4l/by-path/port1",
+        "/dev/v4l/by-path/port2",
+        "/dev/v4l/by-id/other",
+    ]
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="asks the Linux kernel")
+def test_capability_of_a_device_is_read(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    import fcntl
+
+    def ioctl(fd: int, request: int, buffer: bytearray):
+        assert request == 0x80685600  # VIDIOC_QUERYCAP
+        assert len(buffer) == 104  # struct v4l2_capability
+        buffer[16:48] = b"Webcam ".ljust(32, b"\0")
+        buffer[48:80] = b"usb-1".ljust(32, b"\0")
+        buffer[88:92] = (0x04200001).to_bytes(4, sys.byteorder)
+
+    monkeypatch.setattr(fcntl, "ioctl", ioctl)
+    device = tmp_path / "video0"
+    device.touch()
+
+    assert webcam_devices._query_capability(device) == ("Webcam", "usb-1", 0x04200001)
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="asks the Linux kernel")
+def test_a_file_that_is_no_video_device_is_skipped(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
+    file = tmp_path / "video0"
+    file.touch()
+    monkeypatch.setattr(webcam_devices, "_video_devices", lambda: [file])
+
+    assert webcam_devices._capture_devices() == {}
+
+
+@pytest.mark.parametrize(("video_size", "expected"), [((0, 0), 2), ((3840, 2160), 2), ((1920, 1080), 1), ((1280, 720), 1)])
+def test_live_view_is_not_reduced_below_its_size(video_size: tuple[int, int], expected: int):
+    live_view = LiveView((3840, 2160), video_size, 2)
+
+    assert live_view.reduce_factor(live_view.size(Mode.STILL)) == 2
+    assert live_view.reduce_factor(live_view.size(Mode.PREVIEW)) == expected
+
+
+@pytest.mark.parametrize("video_wanted", [False, True])
+def test_preview_and_video_are_reduced(video_wanted: bool):
+    buffer = io.BytesIO()
+    Image.new("RGB", (320, 240), (200, 40, 40)).save(buffer, format="JPEG")
+    picture = _preview_picture(buffer.getvalue(), StreamFormat("mjpeg", 320, 240, "yuvj420p", ColorRange.JPEG), 2)
+    if video_wanted:
+        picture.to_video_frame()
+
+    video = picture.to_video_frame()
+    assert (video.width, video.height) == (160, 120)
+    assert tuple(video.to_ndarray(format="rgb24")[60, 80].tolist()) == pytest.approx((200, 40, 40), abs=8)
+    with Image.open(io.BytesIO(picture.to_jpeg())) as img:
+        assert img.size == (160, 120)
+        assert img.getpixel((80, 60)) == pytest.approx((200, 40, 40), abs=8)
+
+
+def test_camera_is_reopened_for_another_photo_resolution(monkeypatch: pytest.MonkeyPatch):
+    asked: list[str] = []
+
+    def fake_open(*args, options: dict[str, str], **kwargs):
+        asked.append(options["video_size"])
+        return _FakeInput(_jpeg((320, 240)))
+
+    monkeypatch.setattr(av, "open", fake_open)
+    driver = WebcamPyavDriver(GroupCameraPyav(video_resolution_width=640, video_resolution_height=480))
+
+    for mode in (Mode.PREVIEW, Mode.STILL, Mode.PREVIEW):
+        driver.set_mode(mode)
+
+    assert asked == ["640x480", "1920x1080", "640x480"]
+    driver.close()
+
+
+def test_framerate_of_the_mode_is_asked_for_when_switching(monkeypatch: pytest.MonkeyPatch):
+    asked: list[str] = []
+
+    def fake_open(*args, options: dict[str, str], **kwargs):
+        asked.append(options["framerate"])
+        return _FakeInput(_jpeg((320, 240)))
+
+    monkeypatch.setattr(av, "open", fake_open)
+    config = GroupCameraPyav(video_resolution_width=640, video_resolution_height=480, framerate_still_mode=10, framerate_video_mode=25)
+    driver = WebcamPyavDriver(config)
+
+    for mode in (Mode.PREVIEW, Mode.STILL):
+        driver.set_mode(mode)
+
+    assert asked == ["25", "10"]
+    driver.close()
+
+
+@pytest.mark.parametrize(("default_mode", "rest", "countdown"), [("video", "video", "still"), ("photo", "still", "video")])
+def test_camera_rests_in_the_configured_mode(monkeypatch: pytest.MonkeyPatch, default_mode: Literal["video", "photo"], rest: str, countdown: str):
+    _fake_open(monkeypatch, _FakeInput(_jpeg((320, 240))))
+    config = GroupCameraPyav(default_mode=default_mode, video_resolution_width=640, video_resolution_height=480)
+
+    def mode_is(mode: str) -> bool:
+        session.request_mode(Mode.PREVIEW)  # keeps the camera awake, like somebody watching
+        return session.stats().mode == mode
+
+    with running_session(WebcamPyavDriver(config)) as (session, _):
+        session.VIDEO_HOLD = 0.2
+        assert wait_until(lambda: mode_is(rest))
+        session.prepare_still() if default_mode == "video" else session.prepare_video()
+        assert wait_until(lambda: mode_is(countdown))
 
 
 ## tests with a camera

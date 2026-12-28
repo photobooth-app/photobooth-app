@@ -1,28 +1,23 @@
-import io
 import logging
-import re
-import subprocess
 import sys
-import threading
 import time
 from collections import deque
 from collections.abc import Generator
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from typing import cast
 
 import av
 import av.error
-import simplejpeg
 from av.codec import Capabilities, Codec
 from av.codec.codec import UnknownCodecError
 from av.container import InputContainer
-from av.video.codeccontext import VideoCodecContext
-from av.video.reformatter import ColorRange, Interpolation, VideoReformatter
+from av.video.reformatter import ColorRange
 
 from ...utils.exceptions import CameraConfigError
 from ..camera.driver import CameraDriver, DiscoveredCamera, JpegPicture, Mode, Picture, device_timestamp
-from ..camera.video import decode_jpeg, yuv420
 from ..config.groups.cameras import GroupCameraPyav
+from .utils.webcam_devices import connected_cameras
+from .utils.webcam_pictures import LiveView, PyavPreviewPicture, PyavRawStillPicture, StreamFormat, target_preview_dimensions
 
 logger = logging.getLogger(__name__)
 
@@ -39,187 +34,27 @@ elif sys.platform == "linux":
     input_ffmpeg_device = "v4l2"
 
 
-@dataclass(frozen=True)
-class StreamFormat:
-    """what is needed to decode a packet without the stream it was read from"""
-
-    codec_name: str  # mjpeg or rawvideo
-    width: int
-    height: int
-    pix_fmt: str | None
-    color_range: int
-    # rawvideo only, without them YV12 has swapped colors and RGB from Windows is upside down
-    codec_tag: str = "\0\0\0\0"
-    extradata: bytes | None = None
-
-
-# decoders and reformatter must not be shared between threads, each encoder thread has its own
-_thread_local = threading.local()
-
-
-def decode_packet(data: bytes, stream: StreamFormat) -> av.VideoFrame:
-    if stream.codec_name == "mjpeg":
-        return decode_jpeg(data)
-
-    decoders: dict[StreamFormat, VideoCodecContext] = _thread_local.__dict__.setdefault("decoders", {})
-
-    decoder = decoders.get(stream)
-    if decoder is None:
-        decoder = decoders[stream] = cast(VideoCodecContext, av.CodecContext.create(stream.codec_name, "r"))
-        decoder.thread_count = 1  # no frame delay
-        assert stream.pix_fmt
-        decoder.width = stream.width
-        decoder.height = stream.height
-        decoder.pix_fmt = stream.pix_fmt
-        decoder.codec_tag = stream.codec_tag
-        decoder.extradata = stream.extradata
-        decoder.color_range = stream.color_range
-
-    try:
-        return decoder.decode(av.Packet(data))[0]
-    except Exception as exc:
-        del decoders[stream]
-        raise RuntimeError(f"Error decoding camera frame! Ensure the settings are correct (device name, fps, resolution, ...) {exc}") from exc
-
-
-def target_preview_dimensions(width: int, height: int, reduce_factor: int) -> tuple[int, int]:
-    # yuv420p requires even width and height
-    target_w = max(2, (width // reduce_factor) & ~1)
-    target_h = max(2, (height // reduce_factor) & ~1)
-    return target_w, target_h
-
-
-def encode_preview_frame(reformatter: VideoReformatter, frame: av.VideoFrame, src_color_range: int, reduce_factor: int) -> bytes:
-    target_w, target_h = target_preview_dimensions(frame.width, frame.height, reduce_factor)
-
-    if (target_w, target_h) != (frame.width, frame.height):
-        reformatted = reformatter.reformat(
-            frame,
-            width=target_w,
-            height=target_h,
-            interpolation=Interpolation.BILINEAR,
-            format="yuv420p",
-            src_color_range=src_color_range,
-            dst_color_range=ColorRange.JPEG,  # simplejpeg is full range
-        )
-    else:
-        reformatted = reformatter.reformat(
-            frame,
-            format="yuv420p",
-            src_color_range=src_color_range,
-            dst_color_range=ColorRange.JPEG,  # simplejpeg is full range
-        )
-
-    out_w, out_h = reformatted.width, reformatted.height
-    out_frame = reformatted.to_ndarray()
-
-    # compress raw YUV420p to JPEG
-    return simplejpeg.encode_jpeg_yuv_planes(
-        Y=out_frame[:out_h],
-        U=out_frame.reshape(out_h * 3, out_w // 2)[out_h * 2 : out_h * 2 + out_h // 2],
-        V=out_frame.reshape(out_h * 3, out_w // 2)[out_h * 2 + out_h // 2 :],
-        quality=85,
-        fastdct=True,
-    )
-
-
-def _scaled_mjpeg_preview(data: bytes, reduce_factor: int) -> bytes | None:
-    """Use JPEG decoder scaling only when it can produce the exact preview size."""
-    if reduce_factor not in (2, 4, 8):
-        return None
-
-    try:
-        # Camera packets can differ from the negotiated stream dimensions.
-        height, width, *_ = simplejpeg.decode_jpeg_header(data)
-        target_w, target_h = target_preview_dimensions(width, height, reduce_factor)
-        if (target_w * reduce_factor, target_h * reduce_factor) != (width, height):
-            return None
-
-        rgb = simplejpeg.decode_jpeg(data, colorspace="RGB", min_width=target_w, min_height=target_h)
-        if rgb.shape[:2] != (target_h, target_w):
-            return None
-        return simplejpeg.encode_jpeg(rgb, colorspace="RGB", colorsubsampling="420", quality=85, fastdct=True)
-    except (ValueError, RuntimeError):
-        # PyAV can handle some camera JPEGs rejected by libjpeg.
-        logger.debug("SimpleJPEG preview failed, retrying with PyAV", exc_info=True)
-        return None
-
-
-class PyavPreviewPicture(Picture):
-    """Keep the original packet until a consumer requests a conversion."""
-
-    def __init__(self, data: bytes, stream: StreamFormat, reduce_factor: int, timestamp: float | None = None):
-        super().__init__(timestamp=timestamp)
-        self.data = data
-        self.stream = stream
-        self.reduce_factor = reduce_factor
-
-    def to_jpeg(self) -> bytes:
-        if self.stream.codec_name == "mjpeg":
-            if self.reduce_factor == 1:
-                return self.data
-            # SimpleJPEG assumes full range. Leave explicit video-range conversion to PyAV.
-            if self.stream.color_range != ColorRange.MPEG:
-                preview = _scaled_mjpeg_preview(self.data, self.reduce_factor)
-                if preview is not None:
-                    return preview
-
-        reformatter: VideoReformatter = _thread_local.__dict__.setdefault("reformatter", VideoReformatter())
-
-        return encode_preview_frame(reformatter, decode_packet(self.data, self.stream), self.stream.color_range, self.reduce_factor)
-
-    def to_video_frame(self) -> av.VideoFrame:
-        frame = decode_packet(self.data, self.stream)
-        width, height = target_preview_dimensions(frame.width, frame.height, self.reduce_factor)
-        return yuv420(frame, width, height)
-
-
-class PyavRawStillPicture(Picture):
-    """a photo of an uncompressed stream"""
-
-    def __init__(self, data: bytes, stream: StreamFormat, timestamp: float | None = None):
-        super().__init__(timestamp=timestamp)
-        self.data = data
-        self.stream = stream
-
-    def to_jpeg(self) -> bytes:
-        image_bytesio = io.BytesIO()
-        decode_packet(self.data, self.stream).to_image().save(image_bytesio, format="JPEG", quality=90)
-
-        return image_bytesio.getvalue()
-
-
-def _camera_names_windows() -> list[str]:
-    # Only the names of DirectShow open a camera. Windows may call the same one differently elsewhere, e.g. the built-in
-    # cameras of a Surface, and virtual cameras are no devices for Windows at all.
-    try:
-        devices = av.enumerate_input_devices("dshow")
-    except OSError as exc:  # FFmpeg fails if there is no camera, and also if there is no audio input at all
-        logger.info(f"DirectShow lists no devices: {exc}")
-        return []
-
-    return sorted({device.description for device in devices if "video" in device.media_types})
-
-
-# The names are asked from the system. PyAV could list the devices as well, but changes the log level of the whole app meanwhile.
-def _camera_names_darwin() -> list[str]:
-    result = subprocess.run(["system_profiler", "SPCameraDataType"], capture_output=True, text=True)
-
-    # Match lines with exactly 4 spaces, ending with a colon, with no additional colons inside
-    names: list[str] = re.findall(r"^\s{4}([^\n:]+):\s*$", result.stdout, re.MULTILINE)
-    return [name.strip() for name in names]
-
-
 class WebcamPyavDriver(CameraDriver):
     file_prefix = "pyav"
     can_preview_in_still_mode = True
+    STILL_READ_TIMEOUT = 5.0  # seconds to get a frame taken after the trigger
 
     def __init__(self, config: GroupCameraPyav):
         super().__init__(
             orientation=config.orientation,
             idle_timeout=config.camera_standby_when_inactive_time if config.camera_standby_when_inactive else None,
+            resting_mode=config.default_mode,
         )
         self._config: GroupCameraPyav = config
+        self._live_view = LiveView(
+            (config.cam_resolution_width, config.cam_resolution_height),
+            (config.video_resolution_width, config.video_resolution_height),
+            config.preview_resolution_reduce_factor,
+            config.framerate_still_mode,
+            config.framerate_video_mode,
+        )
+        self._mode = Mode.PREVIEW
+        self._size = self._live_view.photo_size  # asked for while streaming
 
         self._input: InputContainer | None = None  # set while streaming
         self._stream: av.VideoStream | None = None
@@ -236,14 +71,7 @@ class WebcamPyavDriver(CameraDriver):
 
     @classmethod
     def discover(cls) -> list[DiscoveredCamera]:
-        if sys.platform == "linux":
-            from .webcamv4l import WebcamV4lDriver
-
-            return WebcamV4lDriver.discover()
-
-        names = _camera_names_windows() if sys.platform == "win32" else _camera_names_darwin()
-
-        return [DiscoveredCamera(value=name, label=name) for name in names]
+        return [DiscoveredCamera(value=value, label=f"{name} ({location})" if location else name) for value, name, location in connected_cameras()]
 
     def _device_name_platform(self) -> str:
         device = self._config.device_identifier
@@ -267,24 +95,38 @@ class WebcamPyavDriver(CameraDriver):
         if mode is Mode.STANDBY:
             self._close_stream()
         else:
-            # photo and preview use the same stream
+            self._mode = mode
+            size = self._live_view.size(mode)
+            if size != self._size:
+                self._close_stream()
+                self._size = size
             self._open_stream()
 
     def read_preview(self, timeout: float) -> Picture | None:
         packet = self._next_packet()
 
         assert self._format
-        return PyavPreviewPicture(bytes(packet), self._format, self._config.preview_resolution_reduce_factor, self._timestamp(packet))
+        reduce_factor = self._live_view.reduce_factor(self._size)
+
+        return PyavPreviewPicture(bytes(packet), self._format, reduce_factor, self._live_view, self._timestamp(packet))
 
     def capture_still(self, view: int) -> Picture:
-        packet = self._next_packet()
+        # the running stream, but not a picture from before the trigger that waited in the buffer
+        triggered = time.monotonic()
+        while True:
+            packet = self._next_packet()
+            timestamp = self._timestamp(packet)
+            if timestamp >= triggered:
+                break
+            if time.monotonic() - triggered > self.STILL_READ_TIMEOUT:
+                raise TimeoutError(f"{self} delivered no new frame within {self.STILL_READ_TIMEOUT}s")
 
         assert self._format
         if self._format.codec_name == "mjpeg":
             # the packet is the jpeg already
-            return JpegPicture(bytes(packet), timestamp=self._timestamp(packet))
+            return JpegPicture(bytes(packet), timestamp=timestamp)
 
-        return PyavRawStillPicture(bytes(packet), self._format, self._timestamp(packet))
+        return PyavRawStillPicture(bytes(packet), self._format, timestamp)
 
     def _timestamp(self, packet: av.Packet) -> float:
         if packet.pts is None or packet.time_base is None:
@@ -301,7 +143,7 @@ class WebcamPyavDriver(CameraDriver):
 
     def _options(self) -> dict[str, str]:
         options = {
-            "video_size": f"{self._config.cam_resolution_width}x{self._config.cam_resolution_height}",
+            "video_size": f"{self._size[0]}x{self._size[1]}",
         }
 
         if sys.platform == "darwin":
@@ -322,10 +164,10 @@ class WebcamPyavDriver(CameraDriver):
             else:
                 options["input_format"] = self._config.pixel_format
 
-        if self._config.cam_framerate > 0:
-            # avfoundation has ntsc as default. webcams refuse to work with that framerate, so allow to set it explicit
-            # dshow/v4l usually dont need this configured because their default seems reasonable.
-            options["framerate"] = str(self._config.cam_framerate)
+        # avfoundation has ntsc as default, webcams refuse to work with that. dshow and avfoundation fail to open with a
+        # framerate the camera does not offer, v4l2 takes the closest one.
+        if framerate := self._live_view.device_framerate(self._mode):
+            options["framerate"] = str(framerate)
 
         return options
 
@@ -354,8 +196,8 @@ class WebcamPyavDriver(CameraDriver):
 
         self._format = StreamFormat(
             codec_name=codec_name,
-            width=context.width or self._config.cam_resolution_width,
-            height=context.height or self._config.cam_resolution_height,
+            width=context.width or self._size[0],
+            height=context.height or self._size[1],
             pix_fmt=context.pix_fmt,
             color_range=context.color_range,
         )
@@ -366,7 +208,7 @@ class WebcamPyavDriver(CameraDriver):
                     f"the camera delivers {context.pix_fmt} instead of MJPEG, on Windows it cannot be requested. "
                     "Setting a frame rate that only the MJPEG mode of the camera offers may help."
                 )
-        preview_w, preview_h = target_preview_dimensions(self._format.width, self._format.height, self._config.preview_resolution_reduce_factor)
+        preview_w, preview_h = target_preview_dimensions(self._format.width, self._format.height, self._live_view.reduce_factor(self._size))
 
         # 1 loop to spit out packet and frame information
         logger.info(f"input_device: {self._input}")

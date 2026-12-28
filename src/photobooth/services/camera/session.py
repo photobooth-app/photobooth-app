@@ -90,14 +90,17 @@ class CameraSession(Camera):
     MAX_BROKEN_PICTURES = 5  # in a row, fewer are skipped
     PREPARE_HOLD = 30.0  # back to the preview or standby if no photo follows prepare_still
     AFTER_PHOTO_HOLD = 3.0  # stays ready that long after a photo, the next countdown of a series follows at once
+    VIDEO_HOLD = 2.0  # the video configuration is kept that long after the recorder asked for a frame
     STOP_TIMEOUT = 10.0  # a call into hardware may never return, that must not hang the app
-    INTERRUPTION_GRACE = 30.0  # seconds of reconnecting before missing frames count as failure
+    INTERRUPTION_GRACE = 30.0  # seconds from losing the connection until the camera is given up on, unless it delivers again
 
-    def __init__(self, driver: CameraDriver, loop: CameraLoop):
+    def __init__(self, driver: CameraDriver, loop: CameraLoop, livestream_framerate: int | None = None):
+        """livestream_framerate: pictures per second of the live view at most, None passes all on"""
         self.driver = driver
         self.name = driver.__class__.__name__
 
         self._loop = loop
+        self._livestream_framerate = livestream_framerate
         # created on start
         self.backoff: Backoff
         self._host: DriverHost
@@ -110,13 +113,12 @@ class CameraSession(Camera):
 
         self._state = State.STOPPED
         self._mode: Mode | None = None  # None: the camera needs to be configured
-        self._switching = False
         self._pending: _Request | None = None
         self._active: _Request | None = None
         self._last_demand: float | None = None
-        self._prepare_requested = False
-        self._prepared_at: float | None = None
-        self._ready_until = 0.0  # keep the photo configuration during a countdown and briefly after capture
+        # what a countdown, a photo or the recorder ask for, afterwards the camera is in its default mode again
+        self._wanted_mode = Mode.STILL
+        self._wanted_until = 0.0
         self._last_picture = 0.0
         self._interrupted_since: float | None = None
         self._broken_pictures: Counter[int | None] = Counter()  # per view, in a row
@@ -150,11 +152,11 @@ class CameraSession(Camera):
 
     async def _start(self):
         encoder = PreviewEncoder(self.name, self.driver.orientation)
-        self._hub = FrameHub(self.driver.num_views, encoder, parse_orientation(self.driver.orientation), self._on_preview)
+        self._hub = FrameHub(self.driver.num_views, encoder, parse_orientation(self.driver.orientation), self._on_preview, self._livestream_framerate)
         self.backoff = Backoff(self.RETRY_DELAY, self.MAX_RETRY_DELAY, self.STABLE_AFTER)
         self._mode = None
         self._last_demand = None
-        self._ready_until = 0.0
+        self._wanted_until = 0.0
         self._interrupted_since = None
         self._set_state(State.CONNECTING)
         self._task = asyncio.create_task(self._run(), name=f"session {self}")
@@ -209,6 +211,7 @@ class CameraSession(Camera):
         if self._state is State.STOPPED:
             raise BackendNotRunning(f"{self} stopped")
         self._demand()
+        self._want(Mode.PREVIEW, self.VIDEO_HOLD)
         return await self._hub.next_source(self.driver.video_view, after, timeout)
 
     def request_mode(self, mode: Mode):
@@ -217,24 +220,21 @@ class CameraSession(Camera):
     def prepare_still(self):
         self.request_mode(Mode.STILL)
 
+    def prepare_video(self):
+        self._loop.call_soon(self._apply_video_request)
+
     def reconnect(self):
         """close and open the camera again"""
         self._loop.call_soon(self._set_fault, self._generation, RuntimeError("reconnect requested"))
 
-    def is_interrupted(self) -> bool:
+    def is_available(self) -> bool:
+        # A photo, another mode or a camera slow to deliver pause the live view, none of that is a failure. Only the
+        # session knows whether the camera is lost: it connects again, and gives up if that takes too long.
         if self._state in (State.STOPPED, State.FAILED, State.HUNG):
             return False  # no telling when or whether frames come again
 
-        # requests answered or given up on may still be referenced
-        capturing = any(request and request.is_open for request in (self._pending, self._active))
-        if capturing or self._switching or (self._mode is Mode.STILL and not self.driver.can_preview_in_still_mode):
-            return True
-
-        if self._state in (State.CONNECTING, State.RECONNECTING):
-            since = self._interrupted_since
-            return since is not None and time.monotonic() - since < self.INTERRUPTION_GRACE
-
-        return False
+        since = self._interrupted_since  # set while the camera is connected again, until it delivers a picture
+        return since is None or time.monotonic() - since < self.INTERRUPTION_GRACE
 
     def is_running(self) -> bool:
         return self._state is State.RUNNING
@@ -284,14 +284,17 @@ class CameraSession(Camera):
     def _apply_mode_request(self, mode: Mode):
         if mode is Mode.STANDBY:
             self._last_demand = None
-            self._ready_until = 0.0
-            self._prepare_requested = False
+            self._wanted_until = 0.0
             self._wake.set()
             return
 
         if mode is Mode.STILL:
-            self._prepare_requested = True
+            self._want(Mode.STILL, self.PREPARE_HOLD)
         self._demand(for_still=mode is Mode.STILL)
+
+    def _apply_video_request(self):
+        self._want(Mode.PREVIEW, self.PREPARE_HOLD)
+        self._demand()
 
     def _set_state(self, state: State):
         if state in (State.CONNECTING, State.RECONNECTING) and self._interrupted_since is None:
@@ -401,29 +404,20 @@ class CameraSession(Camera):
         if mode is self._mode:
             return
 
-        self._switching = True
-        try:
-            await self._call(self.driver.set_mode, mode)
-        finally:
-            self._switching = False
-
+        await self._call(self.driver.set_mode, mode)
         logger.debug(f"{self} switched to {mode.name}")
         self._mode = mode
         self._last_picture = time.monotonic()
 
-    def _stay_ready(self, seconds: float):
-        self._ready_until = time.monotonic() + seconds
-
-    def _prepare_countdown(self):
-        if self._prepare_requested:
-            self._prepare_requested = False
-            self._stay_ready(self.PREPARE_HOLD)
+    def _want(self, mode: Mode, seconds: float):
+        self._wanted_mode = mode
+        self._wanted_until = time.monotonic() + seconds
 
     async def _rest(self):
         """nobody asks for the live view: wait in standby, or ready for the next photo"""
-        self._prepare_countdown()
-        remaining = self._ready_until - time.monotonic()
-        if self._ready_until and self.driver.idle_timeout is None:
+        ready_until = self._wanted_until if self._wanted_mode is Mode.STILL else 0.0
+        remaining = ready_until - time.monotonic()
+        if ready_until and self.driver.idle_timeout is None:
             remaining = math.inf  # disabled standby keeps an idle camera ready indefinitely
         mode = Mode.STILL if remaining > 0 else Mode.STANDBY
         if mode is not self._mode:
@@ -431,7 +425,6 @@ class CameraSession(Camera):
 
         await self._switch(mode)
         self._hub.clear()
-        self._prepared_at = None
         self._interrupted_since = None
 
         try:
@@ -441,7 +434,6 @@ class CameraSession(Camera):
             pass  # no photo followed
 
     async def _capture(self, request: _Request):
-        self._prepare_requested = False
         try:
             await self._switch(Mode.STILL)
             if not request.is_open:  # the caller gave up while the camera was switching
@@ -460,9 +452,8 @@ class CameraSession(Camera):
             raise
         finally:
             self._active = None
-            self._prepared_at = None
             self._last_picture = time.monotonic()
-            self._stay_ready(self.AFTER_PHOTO_HOLD)
+            self._want(Mode.STILL, self.AFTER_PHOTO_HOLD)
             self._demand(for_still=True)  # another photo might follow
 
         if request.is_open:
@@ -496,18 +487,10 @@ class CameraSession(Camera):
 
     async def _preview(self):
         if self.driver.can_preview_in_still_mode:
-            self._prepare_countdown()
-            await self._switch(Mode.STILL if time.monotonic() < self._ready_until else Mode.PREVIEW)
+            mode = self._wanted_mode if time.monotonic() < self._wanted_until else self.driver.default_mode
         else:
-            await self._switch(Mode.PREVIEW)
-            if self._prepare_requested:
-                self._prepare_requested = False
-                await self._call(self.driver.prepare_still)
-                self._prepared_at = time.monotonic()
-            elif self._prepared_at and time.monotonic() - self._prepared_at > self.PREPARE_HOLD:
-                self._prepared_at = None
-                self._mode = None  # configure the preview again
-                return
+            mode = Mode.PREVIEW  # STILL only once the photo is taken
+        await self._switch(mode)
 
         picture = await self._call(self.driver.read_preview, 1.0)
         if picture:

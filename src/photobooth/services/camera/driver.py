@@ -80,12 +80,16 @@ class CameraDriver(ABC):
     # stream the preview before and after photos as well, so the next one is quick. False: only if the live view is asked for,
     # otherwise the camera is in the mode STILL during a countdown, and after a photo if the standby is disabled.
     stream_for_stills: bool = True
-    # read_preview also works in STILL, so the session can keep the photo configuration between shots.
+    # read_preview also works in STILL, so the session switches at the start of a countdown and stays in STILL between shots.
+    # False: the live view needs PREVIEW, the session switches to STILL only once the photo is taken.
     can_preview_in_still_mode: bool = False
+    # PREVIEW or STILL, the mode between actions, if can_preview_in_still_mode. The other one is used for a countdown.
+    default_mode: Mode
 
-    def __init__(self, orientation: Orientation, idle_timeout: float | None):
+    def __init__(self, orientation: Orientation, idle_timeout: float | None, resting_mode: str = "video"):
         self.orientation: Orientation = orientation
         self.idle_timeout = idle_timeout  # seconds without demand until standby, None to never go back to standby
+        self.default_mode = Mode.STILL if resting_mode == "photo" else Mode.PREVIEW
 
     def __str__(self):
         return self.__class__.__name__
@@ -97,6 +101,8 @@ class CameraDriver(ABC):
 
         Unlike the other methods it is called from any thread, also while a camera is in use, which has to be found as well.
         So only ask what is connected: do not start a stream, claim a device or change a setting.
+
+        Drivers ask the system in a function connected_cameras and only build the suggestions here.
         """
         return []
 
@@ -110,9 +116,6 @@ class CameraDriver(ABC):
 
     def set_mode(self, mode: Mode):  # noqa: B027, optional
         """Configure the camera. STANDBY has to really stop the stream, so the camera can cool down."""
-
-    def prepare_still(self):  # noqa: B027, optional
-        """A countdown is running, a photo follows soon. The preview goes on."""
 
     @abstractmethod
     def read_preview(self, timeout: float) -> Picture | None:

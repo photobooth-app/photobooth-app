@@ -113,7 +113,7 @@ class AcquisitionService(BaseService):
 
         try:
             driver = cast(Callable[..., CameraDriver], load_driver(name))
-            return CameraSession(driver(backend_config), self._loop)
+            return CameraSession(driver(backend_config), self._loop, appconfig.cameras.livestream_framerate)
         except Exception as exc:
             logger.critical(f"could not load camera backend {name}: {exc}", exc_info=exc)
             return UnavailableCamera(name, exc)
@@ -150,6 +150,8 @@ class AcquisitionService(BaseService):
         """called by job processor when a countdown for video is started"""
         if with_audio:
             self.prepare_recording()
+        if self._video_id and (camera := self._cameras.get(self._video_id)):
+            camera.prepare_video()
         pluggy_pm.hook.acq_thrill()
         pluggy_pm.hook.acq_thrill_video()
 
@@ -178,12 +180,12 @@ class AcquisitionService(BaseService):
     def request_mode(self, camera_id: ConfigId, mode: Mode):
         self._cameras[camera_id].request_mode(mode)
 
-    def is_interrupted(self, camera_id: ConfigId | None = None) -> bool:
-        """true while the camera is busy capturing, switching or reconnecting, so missing preview frames are expected"""
+    def is_available(self, camera_id: ConfigId | None = None) -> bool:
+        """false once the camera is given up on, until then missing preview frames are no reason to close a stream"""
         camera_id = self._video_id if camera_id is None else camera_id
         camera = self._cameras.get(camera_id) if camera_id else None
 
-        return camera.is_interrupted() if camera else False
+        return camera.is_available() if camera else False
 
     async def next_frame(
         self,

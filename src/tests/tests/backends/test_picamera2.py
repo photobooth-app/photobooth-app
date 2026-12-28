@@ -229,3 +229,16 @@ def test_video(camera):
     recorder.stop_recording()
 
     assert path and path.is_file() and path.stat().st_size > 0
+
+
+@pytest.mark.parametrize(
+    ("config", "expected"),
+    [
+        ({}, (1152, 648)),
+        ({"preview_resolution_reduce_factor": 2}, (1920, 1080)),  # not wider than the encoder takes
+        ({"preview_resolution_reduce_factor": 1}, (1920, 1080)),
+        ({"cam_resolution_width": 3280, "cam_resolution_height": 2464}, (820, 616)),
+    ],
+)
+def test_live_view_size_follows_the_factor(config: dict, expected: tuple[int, int]):
+    assert Picamera2Driver(GroupCameraPicamera2(**config))._lores_size() == expected

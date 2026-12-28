@@ -3,7 +3,7 @@ import pytest
 from av.video.reformatter import Interpolation, VideoReformatter
 from simplejpeg import encode_jpeg_yuv_planes
 
-from photobooth.services.backends.webcampyav import PyavPreviewPicture, StreamFormat, decode_packet, encode_preview_frame
+from photobooth.services.backends.utils.webcam_pictures import LiveView, PyavPreviewPicture, StreamFormat, decode_packet, encode_preview_frame
 
 from .jpeg import QUALITY, check_jpeg, cv2_encode, cv2_scale, pillow_scale, simplejpeg_scale, turbojpeg_native_scale, turbojpeg_scale
 
@@ -73,7 +73,8 @@ def test_mjpeg_preview(benchmark, implementation):
         stream = container.streams.video[0]
         codec = stream.codec_context
         fmt = StreamFormat("mjpeg", codec.width, codec.height, codec.pix_fmt, codec.color_range)
-        pictures = [PyavPreviewPicture(bytes(packet), fmt, 2) for packet in container.demux(stream) if packet.size]
+        live_view = LiveView((codec.width, codec.height), (0, 0), 2)
+        pictures = [PyavPreviewPicture(bytes(packet), fmt, 2, live_view) for packet in container.demux(stream) if packet.size]
 
     scaler = VideoReformatter()
 
